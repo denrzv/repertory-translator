@@ -10,6 +10,59 @@ Discovery is complete. These counts describe the inspected files only. On regist
 
 Use stable read-only snapshots, isolated workspace storage and allowlisted tables. Fail on schema drift, invalid encoding or unexpected mutation. Record anomalies without silently merging rows. Keep original Unicode and ordering metadata. Derived sorting must be explicit. Test with synthetic fixtures only. Do not copy account or case content.
 
+## Adapter contracts (M1)
+
+Both adapters produce a snapshot of source rubrics in source order. Each rubric has a row key, unique within the snapshot, and a native ID kept as a typed value and never used as a key. Supplied Russian values are stored verbatim and separately from the source text, as imported values with no claim of review.
+
+### Synthesis SQLite (`--adapter synthesis`, version 1)
+
+- **Reading.** SQLite never opens the input. A `-wal`, `-shm` or `-journal` file beside it rejects the import; this is checked before and after the input digest is taken, after reading, and before an already registered snapshot is reported. The adapter copies the input into the workspace `tmp/` while hashing it, opens the copy with `mode=ro&immutable=1` and `query_only`, and deletes it afterwards. The encoding must be UTF-8 and `PRAGMA quick_check` must return `ok`. The input's digest, size, file identity and modification time must not change during the import.
+- **Schema contract.** Exactly these tables and columns, with these declared types and keys; column order is not compared. Every table must be a rowid table. Other tables, views and indexes are never read.
+
+| Table | Columns (declared type) | Allowed storage classes |
+|---|---|---|
+| `chapter` | `id integer primary key`, `name text`, `name_ru text` | `id` integer; `name` text; `name_ru` text or null |
+| `rubric` | `id int`, `parent_id int`, `chapter_id int`, `level int`, `text text`, `see_also text`, `n_remedies int`, `n_children int`, `text_ru text`, `comment_ru text`, `text_ru_source text` | `parent_id` integer or null; `text` text; `see_also`, `text_ru`, `comment_ru`, `text_ru_source` text or null; others integer |
+| `rubric_remedy` | `rubric_id int`, `remedy_code int`, `grade int`, `author_code int`, `flags int` | integer |
+| `remedy` | `code integer primary key`, `abbreviation text`, `full_name text`, `name_source text` | `code` integer; others text or null |
+| `author` | `code integer primary key`, `tag text`, `name_source text` | `code` integer; others text or null |
+| `note` | `rubric_id int`, `remedy_code int`, `grade int`, `author_code int`, `type int`, `text text` | `remedy_code`, `grade`, `author_code` integer or null; `rubric_id`, `type` integer; `text` text |
+| `rubric_image` | `rubric_id int`, `file text` | `rubric_id` integer; `file` text |
+
+  A missing table or column, an extra column, a changed declared type or key, a `WITHOUT ROWID` table, another storage class or invalid UTF-8 is a hard error naming the table, column and rowid, never the value.
+- **Rows.** Tables are read in rowid order. A rubric's row key is `r<rowid>` and its source position is the rowid. `parent_id IS NULL` marks a root; any other value, including 0, is resolved as a native ID. Chapters 2–42 form the `MAIN` scope; every other chapter is its own scope `CHAPTER:<id>`, by the rubric's own `chapter_id`. `see_also` is kept and not resolved.
+- **Links and references.** Every `rubric_remedy` row is kept in order, including identical rows, and attached by `rubric_id` to the matching native ID. `remedy`, `author`, `note` and `rubric_image` records are kept verbatim as reference records; their references are not resolved in M1 and never count as labels.
+
+### Strict JSONL (`--adapter jsonl`, version 1)
+
+- **Reading.** UTF-8 bytes, one JSON object per line, split on `\n` with a trailing `\r` removed. A byte order mark, invalid UTF-8, an unpaired surrogate, a blank line (other than one final newline), a duplicate key, trailing tokens, an unknown field or a wrong value type is a hard error naming the line and field.
+- **Record contract.**
+
+| Field | Required | Type |
+|---|---|---|
+| `datasetId`, `rowKey`, `structure`, `sourceLanguage`, `sourceText` | yes | string |
+| `rubricId` | yes | string or integer |
+| `parentId`, `chapterId` | no | string, integer or null |
+| `ordinal`, `level` | no | integer or null |
+| `textRu`, `commentRu`, `textRuSource` | no | string or null |
+| `metadata` | no | object or null, stored as compact JSON with key order kept |
+
+- **Rows.** Only records whose `datasetId` equals `--dataset` are imported; others are validated, counted and used only to detect `PARENT_OUT_OF_SCOPE`. The row key is `rowKey` and must be unique; the source position is the line number. `structure` (`EXPLICIT_PARENT` or `FLAT_PATH`) and `sourceLanguage` must be the same for every record of the dataset. A root has a null or absent `parentId`. In a `FLAT_PATH` dataset `parentId` and `level` must be null or absent, and each row's text is a complete path that is never split. There is one scope, `ALL`. A file with no records for the dataset is rejected.
+
+### Graph checks and quarantine
+
+- **Hard errors** reject the import with exit code 3 and publish nothing: a duplicate row key, a cycle in parent links (naming its row keys), or a path deeper than 256 rows.
+- **Anomalies** keep every row and are recorded with the row keys and source position involved: `DUPLICATE_NATIVE_ID`, `MISSING_PARENT`, `AMBIGUOUS_PARENT`, `PARENT_OUT_OF_SCOPE`, `LEVEL_MISMATCH`, `CHAPTER_MISMATCH`, and for links `AMBIGUOUS_REFERENCE`, `MISSING_REFERENCE` and `GRADE_OUT_OF_RANGE` (grades outside 1–4).
+- **Paths.** Rows are ordered topologically, independent of source order. A row with a missing, ambiguous or out-of-scope parent, and its descendants, get an `UNRESOLVED` path. Level and chapter mismatches keep the path resolved; depth comes from the ancestry, never from `level`.
+- **Eligibility.** Every row and link is `ELIGIBLE` or `QUARANTINED`. A row with an anomaly is quarantined with that reason, and its descendants with `ANCESTOR_QUARANTINED`; a link is quarantined by its own anomaly only. Nothing is repaired, inferred or dropped. Later milestones must not process quarantined rows or links automatically without an explicit override.
+
+### Digests
+
+- **Snapshot reference** `<dataset>:<adapter>:<adapter-version>:<sha256>`, with the full digest of the input bytes.
+- **Content digest** (`canon-v1`): a typed, length-prefixed SHA-256 encoding of a header (dataset, adapter and version, structure kind, source language, schema fingerprint) and the chapters, rubrics, paths, links, references and anomalies in source order. It excludes the input digest, file name, size, rights, edition, license evidence and import time, so two files with the same contracted content have the same content digest.
+- **Path digest** (`repertory-path-v1`): over the typed native ID and source text of every row from the root to the row.
+- **Schema fingerprint:** over the contract tables (Synthesis, `synthesis-schema-v1`) or the record-contract fields (JSONL, `jsonl-record-v1`).
+
 ## Optional real Synthesis snapshot check
 
 Default builds and CI use synthetic fixtures only. A developer who holds a licensed local Synthesis SQLite file

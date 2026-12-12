@@ -146,7 +146,7 @@ The contract is one immutable value in `adapter.in.source.synthesis`. Its canoni
 | `rubric_path` | `(snapshot_id, row_key)` | `kind` (`RESOLVED`, `UNRESOLVED`, `FLAT`), `parent_row_key`, `depth`, `ancestors_json`, `path_digest`, `unresolved_reason`, `eligibility` (`ELIGIBLE`, `QUARANTINED`), `quarantine_reasons_json`. A composite FK `(snapshot_id, parent_row_key)` to `source_rubric` enforces that parents stay inside the snapshot. |
 | `source_remedy_link` | `(snapshot_id, source_position)` | `rubric_native_id`, `remedy_native_id`, `grade`, `author_code`, `flags`, `raw_json`, `resolved_row_key` (composite FK), `resolution` (`RESOLVED`, `AMBIGUOUS`, `MISSING`), `eligibility`, `quarantine_reasons_json` |
 | `source_reference_record` | `(snapshot_id, table_name, source_position)` | `record_json` |
-| `import_anomaly` | `(snapshot_id, seq)` | `type`, `row_keys_json`, `native_id`, `line`, `detail` (never label text) |
+| `import_anomaly` | `(snapshot_id, seq)` | `type`, `row_keys_json`, `native_id`, `source_position` (the line for JSONL, the rowid for Synthesis), `detail` (never label text) |
 
 Supplied values live in `source_rubric` and `source_chapter` columns rather than in a translation table. They are source facts, and the M4–M5 candidate tables will reference them as `IMPORTED` evidence. `raw_json` holds the full typed record for verbatim preservation. It is not the digest input (D7). No `ON DELETE CASCADE`: cleanup deletes explicitly in batches, so the transactions stay short.
 
@@ -185,7 +185,7 @@ There is no REAL tag: M1 contracts admit no floating-point values. A record is t
 | `path` | row key, kind, parent row key, depth, ancestors as LIST of TEXT, path digest, unresolved reason, eligibility, quarantine reasons as LIST of TEXT in name order |
 | `remedy_link` | source position, every contract column in name order, resolution, resolved row key, eligibility, quarantine reasons |
 | `reference` | table name, source position, every contract column in name order (tables in name order) |
-| `anomaly` | sequence, type, row keys as LIST, native ID, line, detail |
+| `anomaly` | sequence, type, row keys as LIST, native ID, source position, detail |
 
 Absent values are NULL, never an empty string. The input digest, file size, rights, edition, license evidence, file name, import time and workspace identifiers are excluded, so the digest describes content only and is identical across workspaces.
 
@@ -195,7 +195,7 @@ Absent values are NULL, never an empty string. The input digest, file size, righ
 
 `dataset_snapshot.content_digest_version` stores `canon-v1`.
 
-**Input digest:** over the raw file bytes. **Schema fingerprint:** the `canon-v1` digest of a LIST of tables in name order, each a LIST of `(name, columns)` where columns is a LIST of `(name, declared type in lower case, primary-key position)` in name order, plus the per-column allowed storage classes.
+**Input digest:** over the raw file bytes. **Schema fingerprint:** for Synthesis, the `canon-v1` digest of the TEXT `synthesis-schema-v1` and a LIST of tables in name order, each a LIST of `(name, columns)` where columns is a LIST of `(name, declared type in lower case, primary-key position, allowed storage classes as LIST of TEXT in name order)` in name order. For JSONL, the digest of the TEXT `jsonl-record-v1` and the record-contract field table in name order.
 
 ### D8 — Graph validation
 
