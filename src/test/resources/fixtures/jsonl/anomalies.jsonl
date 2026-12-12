@@ -1,0 +1,7 @@
+{"datasetId": "demo", "rowKey": "p1", "rubricId": "7", "level": 1, "chapterId": 2, "structure": "EXPLICIT_PARENT", "sourceLanguage": "en", "sourceText": "P1"}
+{"datasetId": "demo", "rowKey": "p2", "rubricId": "7", "level": 1, "chapterId": 2, "structure": "EXPLICIT_PARENT", "sourceLanguage": "en", "sourceText": "P2"}
+{"datasetId": "demo", "rowKey": "c", "rubricId": "8", "parentId": "7", "level": 2, "chapterId": 2, "structure": "EXPLICIT_PARENT", "sourceLanguage": "en", "sourceText": "C", "textRu": "Ц"}
+{"datasetId": "demo", "rowKey": "g", "rubricId": "9", "parentId": "8", "level": 3, "chapterId": 2, "structure": "EXPLICIT_PARENT", "sourceLanguage": "en", "sourceText": "G"}
+{"datasetId": "demo", "rowKey": "m", "rubricId": "10", "parentId": "404", "level": 2, "chapterId": 2, "structure": "EXPLICIT_PARENT", "sourceLanguage": "en", "sourceText": "M"}
+{"datasetId": "demo", "rowKey": "root", "rubricId": "20", "level": 1, "chapterId": 2, "structure": "EXPLICIT_PARENT", "sourceLanguage": "en", "sourceText": "Root", "textRu": "Корень"}
+{"datasetId": "demo", "rowKey": "child", "rubricId": "21", "parentId": "20", "level": 3, "chapterId": 2, "structure": "EXPLICIT_PARENT", "sourceLanguage": "en", "sourceText": "Child", "textRu": "Ребёнок"}

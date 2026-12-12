@@ -1,0 +1,2 @@
+{"datasetId": "demo", "rowKey": "a", "rubricId": "0", "structure": "EXPLICIT_PARENT", "sourceLanguage": "en", "sourceText": "Day"}
+{"datasetId": "demo", "rowKey": "b", "rubricId": "1", "structure": "FLAT_PATH", "sourceLanguage": "en", "sourceText": "Night"}

@@ -1,0 +1,3 @@
+{"datasetId": "demo", "rowKey": "b", "rubricId": "0", "structure": "EXPLICIT_PARENT", "sourceLanguage": "en", "sourceText": "Day"}
+{"datasetId": "demo", "rowKey": "x", "rubricId": "1", "structure": "EXPLICIT_PARENT", "sourceLanguage": "en", "sourceText": "Weather"}
+{"datasetId": "demo", "rowKey": "b", "rubricId": "2", "structure": "EXPLICIT_PARENT", "sourceLanguage": "en", "sourceText": "Rain"}
