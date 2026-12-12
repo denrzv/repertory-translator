@@ -29,7 +29,7 @@ Both adapters produce a snapshot of source rubrics in source order. Each rubric 
 | `note` | `rubric_id int`, `remedy_code int`, `grade int`, `author_code int`, `type int`, `text text` | `remedy_code`, `grade`, `author_code` integer or null; `rubric_id`, `type` integer; `text` text |
 | `rubric_image` | `rubric_id int`, `file text` | `rubric_id` integer; `file` text |
 
-  A missing table or column, an extra column, a changed declared type or key, a `WITHOUT ROWID` table, another storage class or invalid UTF-8 is a hard error naming the table, column and rowid, never the value.
+  A missing table or column, an extra column, a generated or hidden column (checked with `pragma_table_xinfo`), a changed declared type or key, a `WITHOUT ROWID` table, another storage class or invalid UTF-8 is a hard error naming the table, column and rowid, never the value.
 - **Rows.** Tables are read in rowid order. A rubric's row key is `r<rowid>` and its source position is the rowid. `parent_id IS NULL` marks a root; any other value, including 0, is resolved as a native ID. Chapters 2–42 form the `MAIN` scope; every other chapter is its own scope `CHAPTER:<id>`, by the rubric's own `chapter_id`. `see_also` is kept and not resolved.
 - **Links and references.** Every `rubric_remedy` row is kept in order, including identical rows, and attached by `rubric_id` to the matching native ID. `remedy`, `author`, `note` and `rubric_image` records are kept verbatim as reference records; their references are not resolved in M1 and never count as labels.
 

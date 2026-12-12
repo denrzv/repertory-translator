@@ -68,6 +68,13 @@
 - [x] 10.5 MINOR-02: JSONL record-level rules (valid `structure`, the `FLAT_PATH` rule) run before dataset filtering; cross-record consistency stays per selected dataset. Verify with tests for an invalid `structure`, a `FLAT_PATH` `parentId` and a `FLAT_PATH` `level` in another dataset, and for another dataset with a different structure and language being accepted.
 - [x] 10.6 Run `./mvnw -B -ntp clean verify`, `openspec validate import-synthesis --strict`, `gitleaks git --redact .` and the opt-in real Synthesis snapshot IT; record the results, push to the PR branch and update the PR description.
 
+## 11. Codex review of `98a6b28`
+
+- [x] 11.1 P1: `SchemaVerifier` uses `pragma_table_xinfo` and rejects generated and hidden columns (design D4). Verify with the `generated-rowid` fixture patch, a generated column named `rowid` that shadows the physical rowid: rejected as schema drift, nothing published. Before the fix it imported computed row keys (`duplicate row key r-42 at source positions -42 and -42`).
+- [x] 11.2 P2: reading commands reject a `-wal` file and a WAL-mode header before SQLite opens the database, never read immutably, and keep working during an active import (design D5). Verify with tests: coverage of a compatible and an incompatible WAL-mode workspace and of a pending write-ahead log is rejected with every workspace file unchanged and no file created; a read during an uncommitted write sees only committed rows.
+- [x] 11.3 P2: the preflight is skipped only for a possibly hot journal (journal magic present); the writing connection then checks history after recovery and before `journal_mode` and `synchronous` (design D5). Verify with tests: an altered WAL-mode workspace with an empty or zeroed-header journal is rejected with every file unchanged; a crash-left hot journal is rolled back and opens; a hot journal with altered history is rejected.
+- [x] 11.4 Run `./mvnw -B -ntp clean verify`, `openspec validate import-synthesis --strict` and `gitleaks git --redact .`; push, reply to each review thread and request another Codex review.
+
 ## Workflow follow-up
 
 - Independent read-only review of the diff and artifacts against issue #2, M1 and AGENTS.md by the second agent.

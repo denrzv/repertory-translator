@@ -106,12 +106,19 @@ The adapter SHALL require these tables with exactly these columns, declared type
 - **AND** the process exits with code 3
 
 ### Requirement: Schema drift rejected
-Column order SHALL NOT be compared. A missing allowlisted table, a missing or extra column, a changed declared type or primary key, or a `WITHOUT ROWID` table SHALL be schema drift: a hard error that names the table and column. Tables, views and indexes outside the allowlist SHALL never be read.
+Column order SHALL NOT be compared. A missing allowlisted table, a missing or extra column, a changed declared type or primary key, a generated or hidden column, or a `WITHOUT ROWID` table SHALL be schema drift: a hard error that names the table and column. Tables, views and indexes outside the allowlist SHALL never be read.
 
 #### Scenario: Changed declared type
 - **GIVEN** a Synthesis-shaped file whose `rubric.level` is declared `text`
 - **WHEN** it is imported
 - **THEN** stderr names `rubric.level` and its declared type as drift
+- **AND** the process exits with code 3
+
+#### Scenario: Generated column shadowing the rowid
+- **GIVEN** a Synthesis-shaped file whose `rubric` table has an extra generated column named `rowid`
+- **WHEN** it is imported
+- **THEN** stderr names `rubric.rowid` as a generated or hidden column
+- **AND** nothing is published
 - **AND** the process exits with code 3
 
 #### Scenario: Unrelated objects ignored

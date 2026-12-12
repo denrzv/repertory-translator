@@ -12,8 +12,8 @@ import java.util.Map;
 
 /**
  * Checks the private copy against contract version 1: encoding, quick integrity check, then each allowlisted
- * table's rowid status and its exact column names, declared types and primary-key positions. Column order is not
- * compared, and objects outside the allowlist are never read.
+ * table's rowid status and its exact column names, declared types and primary-key positions, with generated and
+ * hidden columns rejected. Column order is not compared, and objects outside the allowlist are never read.
  */
 final class SchemaVerifier {
 
@@ -51,11 +51,17 @@ final class SchemaVerifier {
             }
         }
         Map<String, SynthesisContract.Column> actual = new HashMap<>();
+        // table_xinfo, unlike table_info, also lists generated and hidden columns. A generated column can shadow
+        // the physical rowid, which is the row locator and source position, so any such column is drift.
         try (PreparedStatement statement = connection.prepareStatement(
-                "SELECT name, type, pk FROM pragma_table_info(?)")) {
+                "SELECT name, type, pk, hidden FROM pragma_table_xinfo(?)")) {
             statement.setString(1, table.name());
             try (ResultSet rows = statement.executeQuery()) {
                 while (rows.next()) {
+                    if (rows.getInt(4) != 0) {
+                        throw new InputRejected(DRIFT + table.name() + "." + rows.getString(1)
+                                + " is a generated or hidden column");
+                    }
                     actual.put(rows.getString(1), new SynthesisContract.Column(rows.getString(1),
                             rows.getString(2).strip().toLowerCase(Locale.ROOT), rows.getInt(3), java.util.Set.of()));
                 }

@@ -242,4 +242,126 @@ class SqliteWorkspaceTest {
             assertThat(strings(connection, "PRAGMA foreign_keys")).containsExactly("1");
         }
     }
+
+    /** Writes a rollback journal that is not hot: empty, or with a zeroed header. */
+    private void staleJournal(boolean empty) throws IOException {
+        Files.write(workspace.resolve(SqliteWorkspace.DATABASE + "-journal"), empty ? new byte[0] : new byte[512]);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(booleans = {true, false})
+    void incompatibleWalWorkspaceWithStaleJournalIsRejectedUnchanged(boolean emptyJournal)
+            throws SQLException, IOException {
+        sqlite.openForWrite(workspace).close();
+        rawExecute("PRAGMA journal_mode = WAL",
+                "UPDATE schema_migration SET sha256 = '" + "0".repeat(64) + "'");
+        staleJournal(emptyJournal);
+        var before = directoryState();
+
+        assertThatThrownBy(() -> sqlite.openForWrite(workspace)).isInstanceOf(WorkspaceRejected.class)
+                .hasMessageContaining("migration 1");
+
+        assertThat(directoryState()).isEqualTo(before);
+        assertThat(fileFormatVersion()).isEqualTo(2);
+    }
+
+    @Test
+    void readingWalModeWorkspaceIsRejectedAndCreatesNothing() throws SQLException, IOException {
+        sqlite.openForWrite(workspace).close();
+        rawExecute("PRAGMA journal_mode = WAL");
+        var before = directoryState();
+
+        assertThatThrownBy(() -> sqlite.openForRead(workspace)).isInstanceOf(WorkspaceRejected.class)
+                .hasMessageContaining("WAL journal mode");
+
+        assertThat(directoryState()).isEqualTo(before);
+        assertThat(fileFormatVersion()).isEqualTo(2);
+    }
+
+    @Test
+    void readingIncompatibleWalModeWorkspaceIsRejectedAndCreatesNothing() throws SQLException, IOException {
+        sqlite.openForWrite(workspace).close();
+        rawExecute("PRAGMA journal_mode = WAL",
+                "INSERT INTO schema_migration VALUES (999, 'future', 'x', '2030-01-01T00:00:00Z')");
+        var before = directoryState();
+
+        assertThatThrownBy(() -> sqlite.openForRead(workspace)).isInstanceOf(WorkspaceRejected.class);
+
+        assertThat(directoryState()).isEqualTo(before);
+    }
+
+    @Test
+    void readingWorkspaceWithPendingWriteAheadLogIsRejectedUnchanged() throws SQLException, IOException {
+        sqlite.openForWrite(workspace).close();
+        try (Connection holder = raw(); Statement statement = holder.createStatement()) {
+            statement.execute("PRAGMA journal_mode = WAL");
+            statement.execute("PRAGMA wal_autocheckpoint = 0");
+            statement.execute("INSERT INTO dataset VALUES ('demo')");
+            var before = directoryState();
+
+            assertThatThrownBy(() -> sqlite.openForRead(workspace)).isInstanceOf(WorkspaceRejected.class)
+                    .hasMessageContaining("write-ahead log");
+
+            assertThat(directoryState()).isEqualTo(before);
+        }
+    }
+
+    @Test
+    void readingDuringAnUncommittedWriteSeesOnlyCommittedRows() throws SQLException {
+        sqlite.openForWrite(workspace).close();
+        try (Connection writer = sqlite.openForWrite(workspace); Statement statement = writer.createStatement()) {
+            writer.setAutoCommit(false);
+            statement.execute("INSERT INTO dataset VALUES ('demo')");
+            assertThat(workspace.resolve(SqliteWorkspace.DATABASE + "-journal")).exists();
+
+            try (Connection reader = sqlite.openForRead(workspace)) {
+                assertThat(strings(reader, "SELECT count(*) FROM dataset")).containsExactly("0");
+            }
+            writer.rollback();
+        }
+    }
+
+    /**
+     * Copies the database and its journal while a transaction that has spilled pages into the main file is still
+     * open, which is the on-disk state a crash leaves behind: a hot journal.
+     */
+    private Path crashedCopy(String committedChange) throws SQLException, IOException {
+        sqlite.openForWrite(workspace).close();
+        if (committedChange != null) {
+            rawExecute(committedChange);
+        }
+        Path crashed = Files.createDirectory(workspace.resolve("crashed"));
+        try (Connection writer = raw(); Statement statement = writer.createStatement()) {
+            statement.execute("PRAGMA cache_size = 1");
+            writer.setAutoCommit(false);
+            statement.execute("INSERT INTO dataset WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n"
+                    + " WHERE i < 5000) SELECT 'd' || i || '" + "x".repeat(200) + "' FROM n");
+            for (String name : List.of(SqliteWorkspace.DATABASE, SqliteWorkspace.DATABASE + "-journal")) {
+                Files.copy(workspace.resolve(name), crashed.resolve(name));
+            }
+            writer.rollback();
+        }
+        assertThat(SqliteWorkspace.isPossiblyHotJournal(crashed.resolve(SqliteWorkspace.DATABASE + "-journal")))
+                .isTrue();
+        return crashed;
+    }
+
+    @Test
+    void hotJournalLeftByACrashIsRolledBackAndTheWorkspaceOpens() throws SQLException, IOException {
+        Path crashed = crashedCopy(null);
+
+        try (Connection connection = sqlite.openForWrite(crashed)) {
+            assertThat(strings(connection, "SELECT count(*) FROM dataset")).containsExactly("0");
+            assertThat(strings(connection, "PRAGMA integrity_check")).containsExactly("ok");
+        }
+        assertThat(crashed.resolve(SqliteWorkspace.DATABASE + "-journal")).doesNotExist();
+    }
+
+    @Test
+    void hotJournalWithAlteredHistoryIsRejectedAfterRecovery() throws SQLException, IOException {
+        Path crashed = crashedCopy("UPDATE schema_migration SET sha256 = '" + "0".repeat(64) + "'");
+
+        assertThatThrownBy(() -> sqlite.openForWrite(crashed)).isInstanceOf(WorkspaceRejected.class)
+                .hasMessageContaining("migration 1");
+    }
 }

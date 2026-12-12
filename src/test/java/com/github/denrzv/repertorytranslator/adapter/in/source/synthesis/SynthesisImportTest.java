@@ -356,6 +356,7 @@ class SynthesisImportTest {
     @CsvSource(delimiter = '|', value = {
         "missing-column | schema drift: missing column rubric.text_ru_source",
         "extra-column | schema drift: unexpected column rubric_remedy.weight",
+        "generated-rowid | schema drift: rubric.rowid is a generated or hidden column",
         "missing-table | schema drift: missing table rubric_image",
         "changed-type | schema drift: rubric.level is declared text, expected int",
         "without-rowid | schema drift: rubric is a WITHOUT ROWID table",

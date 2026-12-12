@@ -61,6 +61,18 @@ The migration integrity check SHALL run before any operation that could change a
 - **THEN** the process exits with code 3
 - **AND** the workspace directory has the same files with the same bytes as before, and the database is still in WAL mode
 
+#### Scenario: Stale journal beside an altered workspace in WAL mode
+- **GIVEN** a workspace in WAL journal mode with altered migration history and an empty or zeroed-header `workspace.sqlite-journal`
+- **WHEN** an import opens the workspace
+- **THEN** the process exits with code 3
+- **AND** every workspace file is byte-for-byte unchanged, and the database is still in WAL mode
+
+#### Scenario: Crash recovery before the history check
+- **GIVEN** a workspace left by a crash with a hot rollback journal
+- **WHEN** an import opens the workspace
+- **THEN** the interrupted transaction is rolled back and the migration history is checked before any journal mode change
+- **AND** a compatible workspace opens, and an altered one is rejected with exit code 3
+
 #### Scenario: Pending write-ahead log
 - **GIVEN** a workspace whose `workspace.sqlite-wal` file holds uncheckpointed changes
 - **WHEN** an import opens the workspace
@@ -117,13 +129,25 @@ Abandoned staged snapshots and managed temporary files SHALL be removed only by 
 - **THEN** the import succeeds and exits with code 0
 
 ### Requirement: Reads without the lock
-Reading commands SHALL NOT take the workspace lock or create the lock file, and SHALL see only published snapshots.
+Reading commands SHALL NOT take the workspace lock or create the lock file, and SHALL see only published snapshots. They SHALL NOT read the workspace as immutable, because an import may be changing it. A workspace database in WAL journal mode or with a `workspace.sqlite-wal` file SHALL be rejected with exit code 3 before SQLite opens it, and SHALL be left unchanged with no file created.
 
 #### Scenario: Coverage during an active import
 - **GIVEN** a workspace with one published snapshot and a separate process that holds the lock with a staged snapshot
 - **WHEN** the user runs `repertory coverage` for that dataset
 - **THEN** the report covers only the published snapshot
 - **AND** the process exits with code 0
+
+#### Scenario: Coverage of a workspace in WAL mode
+- **GIVEN** a workspace switched to WAL journal mode outside the application, with compatible or incompatible migration history
+- **WHEN** the user runs `repertory coverage`
+- **THEN** the process exits with code 3
+- **AND** the workspace directory has the same files with the same bytes as before, with no `-wal` or `-shm` file created
+
+#### Scenario: Coverage with a pending write-ahead log
+- **GIVEN** a workspace whose `workspace.sqlite-wal` file holds uncheckpointed changes
+- **WHEN** the user runs `repertory coverage`
+- **THEN** stderr states that the workspace database has a write-ahead log
+- **AND** the process exits with code 3 and every workspace file is unchanged
 
 ### Requirement: Managed temporary files
 The application SHALL create temporary files only directly inside the workspace's `tmp` directory, under a reserved name pattern, with an exclusive create that never follows or replaces an existing entry.
