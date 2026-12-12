@@ -240,4 +240,19 @@ class JsonlImportTest {
         assertThat(result.snapshot().counts().rubrics()).isEqualTo(1);
         assertThat(result.snapshot().counts().otherDatasetRecords()).isEqualTo(1);
     }
+
+    @Test
+    void metadataNumbersArePreservedExactly() throws IOException, SQLException {
+        String metadata = "{\"precise\":0.1234567890123456789,\"scaled\":1.50,\"huge\":1E+400,"
+                + "\"tiny\":-4.9E-400,\"big\":123456789012345678901234567890,\"nested\":[2.000,{\"x\":0.10}]}";
+        Path file = Files.writeString(dir.resolve("numbers.jsonl"),
+                VALID.replace("}", ", \"metadata\": " + metadata + "}") + "\n", StandardCharsets.UTF_8);
+
+        importFile(JSONL, DEMO, file, workspace());
+
+        // The stored text is compared as text, so no lossy number parsing takes part in the check.
+        String raw = rows(workspace(), "SELECT raw_json FROM source_rubric").getFirst();
+        String stored = JsonMapper.builder().build().readTree(raw).get("metadata").stringValue();
+        assertThat(stored).isEqualTo(metadata);
+    }
 }

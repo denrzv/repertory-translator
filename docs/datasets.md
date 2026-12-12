@@ -45,7 +45,7 @@ Both adapters produce a snapshot of source rubrics in source order. Each rubric 
 | `parentId`, `chapterId` | no | string, integer or null |
 | `ordinal`, `level` | no | integer or null |
 | `textRu`, `commentRu`, `textRuSource` | no | string or null |
-| `metadata` | no | object or null, stored as compact JSON with key order kept |
+| `metadata` | no | object or null, stored as compact JSON with key order kept and numbers exact (decimal value and scale, never rounded to `double`) |
 
 - **Rows.** Only records whose `datasetId` equals `--dataset` are imported; others pass the same record-level validation (including `structure` and the `FLAT_PATH` rule), are counted and are used only to detect `PARENT_OUT_OF_SCOPE`. The row key is `rowKey` and must be unique; the source position is the line number. `structure` (`EXPLICIT_PARENT` or `FLAT_PATH`) and `sourceLanguage` must be the same for every record of the dataset. A root has a null or absent `parentId`. In a `FLAT_PATH` dataset `parentId` and `level` must be null or absent, and each row's text is a complete path that is never split. There is one scope, `ALL`. A file with no records for the dataset is rejected.
 

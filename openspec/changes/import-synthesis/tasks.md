@@ -75,6 +75,11 @@
 - [x] 11.3 P2: the preflight is skipped only for a possibly hot journal (journal magic present); the writing connection then checks history after recovery and before `journal_mode` and `synchronous` (design D5). Verify with tests: an altered WAL-mode workspace with an empty or zeroed-header journal is rejected with every file unchanged; a crash-left hot journal is rolled back and opens; a hot journal with altered history is rejected.
 - [x] 11.4 Run `./mvnw -B -ntp clean verify`, `openspec validate import-synthesis --strict` and `gitleaks git --redact .`; push, reply to each review thread and request another Codex review.
 
+## 12. Codex review of `db73142`
+
+- [x] 12.1 P2: the JSONL parser reads floating-point numbers as `BigDecimal` with their scale kept, so `metadata` numbers are stored exactly (design D6, jsonl-source-adapter *Metadata and supplied values preserved*). Verify with a test that compares the stored metadata text, not a re-parsed value: before the fix `0.1234567890123456789` became `0.12345678901234568`, `1.50` became `1.5`, `1E+400` became the string `"Infinity"` and `-4.9E-400` became `-0.0`. Golden JSONL content digests are unchanged.
+- [x] 12.2 Run `./mvnw -B -ntp clean verify`, `openspec validate import-synthesis --strict` and `gitleaks git --redact .`; push, reply to the review thread and request another Codex review.
+
 ## Workflow follow-up
 
 - Independent read-only review of the diff and artifacts against issue #2, M1 and AGENTS.md by the second agent.

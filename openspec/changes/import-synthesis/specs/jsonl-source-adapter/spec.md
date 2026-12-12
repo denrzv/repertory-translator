@@ -114,9 +114,14 @@ In a `FLAT_PATH` dataset, `parentId` and `level` SHALL be null or absent, or the
 - **AND** the process exits with code 3
 
 ### Requirement: Metadata and supplied values preserved
-`metadata` SHALL be stored as an equivalent JSON object, with the same keys, values and nesting. `textRu`, `commentRu` and `textRuSource` SHALL be stored verbatim as supplied values in target language `ru`, separately from the source text.
+`metadata` SHALL be stored as an equivalent JSON object, with the same keys, values and nesting. Numbers SHALL keep their exact value and scale: no rounding to binary floating point, overflow to infinity or underflow to zero. `textRu`, `commentRu` and `textRuSource` SHALL be stored verbatim as supplied values in target language `ru`, separately from the source text.
 
 #### Scenario: Nested metadata
 - **GIVEN** a record with metadata `{"origin": {"page": 12}, "tags": ["a", "b"]}`
 - **WHEN** it is imported
 - **THEN** the stored metadata is equal to that object
+
+#### Scenario: Exact metadata numbers
+- **GIVEN** a record with metadata `{"precise": 0.1234567890123456789, "scaled": 1.50, "huge": 1E+400, "tiny": -4.9E-400}`
+- **WHEN** it is imported
+- **THEN** the stored metadata holds exactly those numbers, including the trailing zero of `1.50`
