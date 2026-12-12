@@ -233,6 +233,30 @@ The earlier task "push and confirm CI" contradicted the triggers, because a bran
 
 `docs/development-workflow.md` ("Apply and review") was updated during planning to reflect this sequence. Opening the draft pull request is part of applying the change and was authorized by the owner's review finding MAJOR-01. Marking it ready and merging remain owner decisions.
 
+### D12. Secret scanning (Gitleaks)
+
+Secret scanning is defense in depth. The primary controls stay the same: credentials come only from environment variables, `.gitignore` excludes working files, and diagnostics are redacted (D4a).
+
+- **Scanner and version.** Gitleaks 8.30.1, the same version in CI and locally. CI downloads the official `linux_x64` release archive and checks it against a pinned SHA-256 taken from the release's checksums file. The pre-commit hook pins the immutable commit of tag `v8.30.1` (`83d9cd684c87d95d656c1458ef04895a7f1cbd8e`, `# frozen: v8.30.1`). Upgrades change the version, the checksum and the hook commit together.
+- **Why not `gitleaks-action`.** It needs a GitHub token for pull-request scans and a license key for organization-owned repositories, and it pins the scanner only indirectly. Running the checksum-verified binary needs no secret and only `contents: read`.
+- **Workflow** (`.github/workflows/secret-scan.yml`), separate from `ci.yml` so a leak is reported independently of build results:
+  - Triggers: every `push` (any branch) and every `pull_request` with the default activity types, including drafts. Unlike `ci.yml`, feature-branch pushes are scanned too, so a leak is caught before a pull request exists. The job is short, so the double run on pull-request branches is acceptable.
+  - `permissions: contents: read`, per-ref concurrency, no secrets, a 10-minute timeout.
+  - `actions/checkout` pinned by SHA (v7.0.1) with `fetch-depth: 0` and `persist-credentials: false`. The scan covers the full history reachable from the checked-out commit, so a secret that was committed and later deleted is still found. Other branches are not scanned from a pull request; each branch is scanned by its own push.
+  - Steps: install the pinned binary, run the self-test (below), then `gitleaks git --config .gitleaks.toml --redact --verbose --no-banner .`. Gitleaks exits non-zero on any finding, which fails the job and the pull-request check.
+- **Configuration** (`.gitleaks.toml`): `[extend] useDefault = true` keeps the full default rule set. No rule is disabled and no directory is excluded; `src/test`, `openspec`, `docs` and `examples` are scanned.
+- **Redaction.** Every invocation uses `--redact` (100%), in CI, in the pre-commit hook (the upstream hook entry passes it) and in the self-test. Console output and reports show `REDACTED` instead of values.
+- **Synthetic test credentials.** Tests prefer values that do not match a real credential format; the existing M0 fixtures (`sk-proj-ABCDEFGHIJKLMNOPQRSTUV`, `Bearer abc123SECRETxyz`, `0123abcd-0000-0000-0000-000000000000:fx`) produce no findings, so no exception exists today. When a realistic value is needed, the allowed exceptions are, in order of preference: an inline `gitleaks:allow` comment on that one line, with a comment stating the value is synthetic; or an `[[allowlists]]` entry in `.gitleaks.toml` with a `description`, `condition = "AND"`, one exact file path and the exact value. Path-only, directory-wide or rule-disabling exceptions are not allowed. Each exception is reviewed in its pull request.
+- **Self-test** (`scripts/verify-secret-scanning.sh`, run in CI before the scan and locally on demand). In throwaway repositories under a temporary directory, with secrets generated at random on every run (so the script contains none), it checks that the configuration extends the default rules and disables none, and that:
+  - a clean repository passes;
+  - a format-valid AWS key in `src/test` and a GitHub token in `openspec/` are found by the default rules after being deleted in a later commit;
+  - pre-commit mode blocks a staged secret;
+  - secret values appear in neither console output nor the JSON report;
+  - `gitleaks:allow` exempts only its own line, and the file-and-value allowlist exempts only the exact value in the exact file.
+
+  Detections are asserted on a distinct exit code (3), so a Gitleaks error cannot be mistaken for a detection. Like the isolation preflight (D6), the self-test keeps the scan from passing vacuously: a directory-wide allowlist for `src/test` or `openspec` makes it fail.
+- **Local integration** (`.pre-commit-config.yaml`): the upstream `gitleaks` hook (`gitleaks git --pre-commit --redact --staged --verbose`), which pre-commit builds from the pinned commit. Installing it is recommended, not enforced; CI is the gate.
+
 ## Risks / Trade-offs
 
 - [Only Linux x64 was verified locally; Apple Silicon is unverified until CI runs] → The CI matrix includes `macos-latest` arm64. The README lists macOS as "CI-verified" only after a green run. Windows is documented as unverified.
@@ -244,6 +268,9 @@ The earlier task "push and confirm CI" contradicted the triggers, because a bran
 - [Optional-layer ArchUnit rules pass vacuously while layers are empty] → The non-vacuity fixtures prove each rule can fail.
 - [JVM-wide proxy settings could route loopback traffic through a proxy] → Tests use `NO_PROXY` explicitly.
 - [A shaded JAR can hide duplicate-class conflicts] → The shade plugin's overlap warnings are reviewed during apply. Dependency convergence is enforced before packaging.
+- [Secret scanning misses credentials that match no default rule, such as a non-key-shaped password] → It is defense in depth, not the primary control. Credentials stay in environment variables, and `.gitignore` excludes `.env` files and working data.
+- [A secret pushed to a branch is exposed before CI reports it] → The pre-commit hook catches it locally before the commit. A leak found by CI means rotating the credential; rewriting history is an owner decision.
+- [Exceptions can grow into blanket exclusions] → Only line-level or file-and-value exceptions are allowed, each documented and reviewed. The self-test fails if `src/test` or `openspec` is excluded.
 - [The enforcer's `dependencyConvergence` may get noisy when Jackson and SQLite arrive in M1] → Conflicts are resolved with explicit `dependencyManagement` entries, never by disabling the rule.
 
 ## Migration Plan

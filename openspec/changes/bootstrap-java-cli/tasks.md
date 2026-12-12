@@ -108,6 +108,15 @@
   - verify by inspecting the diff and running `./mvnw dependency:tree`
 - [x] 7.3 Run `openspec validate bootstrap-java-cli --strict`, then review the diff against issue #1's acceptance criteria and each spec scenario, with the draft pull request's CI results as evidence. Record unmet items and the documented limitations (Linux-only isolation, unverified Windows, non-key-shaped positional secrets) in the review summary.
 
+## 8. Secret scanning (Gitleaks, design D12)
+
+- [x] 8.1 Add `.gitleaks.toml` with `[extend] useDefault = true`, no disabled rules, no path exclusions and a commented file-and-value allowlist template. Verify that `gitleaks git --config .gitleaks.toml --redact .` over the full branch history reports no leaks, so the existing synthetic fixtures need no exceptions.
+- [x] 8.2 Add `scripts/verify-secret-scanning.sh`, which generates random synthetic secrets and checks in temporary repositories: clean pass, detection of deleted secrets in `src/test` and `openspec` by default rules, pre-commit blocking, redaction of console output and JSON report, and the scope of both exception forms. Verify that it passes with Gitleaks 8.30.1, fails when the binary is missing, and fails when a scratch copy of the config excludes `src/test` and `openspec`.
+- [x] 8.3 Add `.github/workflows/secret-scan.yml`: `push` and `pull_request` triggers, `contents: read`, SHA-pinned `actions/checkout` with `fetch-depth: 0`, the pinned Gitleaks 8.30.1 binary checked against its SHA-256, the self-test, then the redacted full-history scan. Verify the YAML parses, every `uses:` is pinned to a 40-character SHA, no secret is referenced, the run steps pass when executed locally, a wrong checksum aborts the install, and the scan command exits non-zero with `REDACTED` output on a temporary repository that contains a synthetic token.
+- [x] 8.4 Add `.pre-commit-config.yaml` with the upstream `gitleaks` hook pinned to commit `83d9cd684c87d95d656c1458ef04895a7f1cbd8e` (`# frozen: v8.30.1`). Verify that `pre-commit run gitleaks --all-files` passes on the repository, and that in a temporary repository with the hook installed, committing a staged synthetic AWS key is rejected with the value redacted.
+- [x] 8.5 Document installation, local commands, the pre-commit hook, redaction and the exception policy in `README.md`; add the secret-scanning rules to `AGENTS.md` and the hook setup to `docs/development-workflow.md`. Update the `build-verification` delta spec, the design (D12) and the proposal. Verify with `openspec validate bootstrap-java-cli --strict`.
+- [ ] 8.6 Push to the pull-request branch and confirm that the `Secret scan` workflow passes on both the push and the pull-request runs. Record the run URLs in the pull request description.
+
 ## Workflow follow-up
 
 - The second agent performs the read-only implementation review on the draft pull request, as described in `docs/development-workflow.md`. Resolve the findings, and CI re-runs on each push.

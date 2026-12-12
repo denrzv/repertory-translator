@@ -117,3 +117,76 @@ The README SHALL document the JDK requirement, the commands to build, test and r
 #### Scenario: Developer reads build instructions
 - **WHEN** a developer opens `README.md`
 - **THEN** it lists the JDK requirement, `./mvnw verify`, the command to run the packaged JAR, and covered and uncovered platforms
+
+### Requirement: Secret scanning in CI
+A dedicated CI workflow SHALL scan the repository for secrets with Gitleaks on every push and every pull request, including draft pull requests. It SHALL fetch and scan the full Git history reachable from the checked-out commit, and SHALL fail when a leak is detected.
+
+#### Scenario: Leak in a pushed commit
+- **GIVEN** a commit that adds a credential matching a default Gitleaks rule
+- **WHEN** the commit is pushed or included in a pull request
+- **THEN** the secret-scan workflow fails
+- **AND** the pull request shows a failing status
+
+#### Scenario: Secret removed in a later commit
+- **GIVEN** a credential that was committed and deleted in a later commit
+- **WHEN** the secret-scan workflow scans the branch
+- **THEN** the credential is still reported, because the full history is scanned
+
+### Requirement: Pinned and least-privilege secret-scan workflow
+The secret-scan workflow SHALL pin every GitHub Action to an immutable commit SHA and pin the Gitleaks version, verifying the downloaded binary against a pinned SHA-256. It SHALL use only read-only repository permissions and no repository secrets or license keys.
+
+#### Scenario: Tampered scanner download
+- **GIVEN** a Gitleaks archive whose SHA-256 does not match the pinned value
+- **WHEN** the workflow installs Gitleaks
+- **THEN** the job fails before scanning
+
+### Requirement: Redacted secret-scan output
+Every Gitleaks invocation in CI, in the pre-commit hook and in the self-test SHALL redact secret values completely. No secret value SHALL appear in console output or reports.
+
+#### Scenario: Finding is reported without its value
+- **WHEN** a scan reports a finding
+- **THEN** the output names the rule, file, line and commit
+- **AND** the secret value is shown as `REDACTED`
+
+### Requirement: Default rules and narrowly scoped exceptions
+The Gitleaks configuration SHALL extend the default rule set and SHALL NOT disable default rules. It SHALL NOT exclude whole directories; test sources and OpenSpec artifacts SHALL be scanned. Synthetic test credentials that match a rule SHALL be exempted only by an inline `gitleaks:allow` annotation on the single line, or by a documented allowlist entry that requires both one exact file path and the exact value. Each exception SHALL state that the value is synthetic.
+
+#### Scenario: Synthetic credential with a line exception
+- **GIVEN** a test line holding a synthetic, format-valid credential annotated with `gitleaks:allow`
+- **WHEN** the repository is scanned
+- **THEN** that line produces no finding
+- **AND** an unannotated line with the same value is still reported
+
+#### Scenario: File-and-value allowlist entry
+- **GIVEN** an allowlist entry for one exact synthetic value in one exact file
+- **WHEN** the same value appears in another file, or another credential appears in that file
+- **THEN** those occurrences are reported
+
+#### Scenario: Secret in a test or OpenSpec file
+- **GIVEN** a credential without an exception in `src/test` or `openspec`
+- **WHEN** the repository is scanned
+- **THEN** the credential is reported
+
+### Requirement: Verified secret detection
+The repository SHALL provide a self-test that verifies detection with synthetic secrets in temporary Git repositories, without writing secrets to the working repository or containing literal secrets itself. CI SHALL run the self-test before the scan, so the scan cannot pass vacuously.
+
+#### Scenario: Self-test in CI
+- **WHEN** the secret-scan workflow runs
+- **THEN** the self-test confirms that the configured scanner detects synthetic secrets in committed history and in staged changes, that output is redacted, and that exceptions apply only where scoped
+- **AND** the workflow fails if any of these checks fails
+
+### Requirement: Local pre-commit secret scanning
+The repository SHALL provide a pre-commit configuration that runs Gitleaks on staged changes, with redaction, at a version pinned to an immutable commit and equal to the CI version.
+
+#### Scenario: Staged secret blocked locally
+- **GIVEN** a developer installed the pre-commit hook
+- **WHEN** they commit a staged change that contains a credential matching a default rule
+- **THEN** the commit is rejected
+- **AND** the output shows the finding without the secret value
+
+### Requirement: Documented secret scanning
+The README SHALL document how to install and run Gitleaks and the pre-commit hook, how to run the self-test, the redaction behavior and the exception policy for synthetic credentials. The agent instructions SHALL state the secret-scanning requirements.
+
+#### Scenario: Developer reads the secret-scanning documentation
+- **WHEN** a developer opens `README.md`
+- **THEN** it lists the pinned Gitleaks version, the installation and scan commands, the pre-commit setup and the exception policy

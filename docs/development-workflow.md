@@ -12,7 +12,7 @@ git status --short
 git switch -c feature/bootstrap-java-cli
 ```
 
-An empty change list is expected before the first proposal. If the branch exists, switch to it instead. Open the repository root in the agent after checkout. No initialization is needed on a normal clone. For deliberate regeneration only, run `openspec init --scope project --profile core --tools codex,claude` with the pinned CLI and inspect the diff. Keep the existing config and agent instructions.
+Install the secret-scanning pre-commit hook once per clone with `pre-commit install` (README "Secret scanning"). An empty change list is expected before the first proposal. If the branch exists, switch to it instead. Open the repository root in the agent after checkout. No initialization is needed on a normal clone. For deliberate regeneration only, run `openspec init --scope project --profile core --tools codex,claude` with the pinned CLI and inspect the diff. Keep the existing config and agent instructions.
 
 ## Propose M0
 
