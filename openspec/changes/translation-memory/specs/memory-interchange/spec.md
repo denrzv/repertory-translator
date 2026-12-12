@@ -15,12 +15,20 @@ A memory bundle SHALL be UTF-8 JSONL: a header line with the format name `repert
 - **THEN** both files are byte-identical
 
 ### Requirement: Bundle record content
-Each record SHALL carry the evidence ID, origin, quality state, dataset ID, snapshot reference, row key and native ID, source and target language, verbatim source text, ancestor source texts and target text, literal upstream tag and its `upstream-v1` class, reuse scope, the three rights decisions of the source snapshot, automatic flags, and the manual decision history with kinds, reasons and times. The digest of a bundle an entry was imported from SHALL stay local and not be exported.
+Each record SHALL carry the evidence ID, origin, quality state, dataset ID, snapshot reference, row key and native ID, source and target language, verbatim source text, ancestor source texts and target text, literal upstream tag and its `upstream-v1` class, reuse scope and the three rights decisions of the source snapshot. The digest of a bundle an entry was imported from SHALL stay local and not be exported.
 
 #### Scenario: Provenance preserved
 - **GIVEN** evidence rejected with reason `wrong polarity`
 - **WHEN** it is exported
 - **THEN** its record contains its snapshot reference, row key, upstream tag, rights and the rejection with its reason
+
+### Requirement: Bundle record history
+Each record SHALL carry its automatic flag assessments with their rule versions, and its manual decision history with kinds, reasons and times, both in recorded order. Import SHALL add assessments and decisions only for entries it adds, and SHALL reject a bundled assessment that differs from a local one for the same entry and rule version.
+
+#### Scenario: Assessments travel
+- **GIVEN** evidence assessed under `tm-evidence-v1` with the flag `NO_CYRILLIC`
+- **WHEN** it is exported and imported into an empty workspace
+- **THEN** the imported entry has the same assessment and status
 
 ### Requirement: Export command
 `repertory memory export` SHALL require `--output <file>` and accept a repeatable `--source-dataset`, `--narrow-scope dataset:<id>`, `--workspace` and `--json`. It SHALL refuse an existing output path and any path inside the workspace with exit code 2.

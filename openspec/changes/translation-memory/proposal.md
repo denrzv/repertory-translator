@@ -36,7 +36,7 @@ No real dataset, extract, memory bundle or generated translation is committed. C
 
 - **Chapter context** is the source text of the row's root ancestor, so it is adapter-independent and works across snapshots. Flat-path rows only have exact-path and text keys; hierarchy is never inferred from punctuation.
 - **Match keys** use NFC, trimmed and whitespace-collapsed text, without case folding (`tm-key-v1`). Stored values stay verbatim.
-- **Evidence identity** uses the encoding version `tm-evidence-id-v1`, separate from the evidence rule version `tm-evidence-v1`, which is part of the identity.
+- **Evidence identity** uses the encoding version `tm-evidence-id-v1` and excludes the evidence rule version `tm-evidence-v1`. Automatic flags are stored as assessments per rule version, so a future rule reassesses the same entries and manual rejections stay attached.
 - **Support** counts distinct full source paths (or the evidence ID for evidence without a full path), not evidence rows, so repeated snapshots of the same dataset do not inflate agreement.
 - **Upstream tags.** The last token of the tag decides the class (`7.0 parent+text` → `PARENT_TEXT`). With the default policy about 56,400 of the 182,355 inspected Synthesis labels can be reused automatically. An upstream tag is never proof of accuracy or human review.
 - **A local memory bundle is not redistribution.** It carries the rights of each entry and a warning; sharing it is the owner's responsibility.

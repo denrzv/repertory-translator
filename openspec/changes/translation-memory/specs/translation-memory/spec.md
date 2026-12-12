@@ -48,7 +48,7 @@ A build SHALL record one evidence entry for each row in the selected scope whose
 - **AND** it is counted as skipped
 
 ### Requirement: Evidence content and provenance
-Each evidence entry SHALL record: its ID, its origin (`SUPPLIED_LABEL`), the dataset ID, snapshot reference, row key and native ID of its source row, the source and target language, the verbatim source text and supplied label, the literal upstream source tag, the ancestor source texts that define its context, its quality state, its reuse scope, the evidence rule version (`tm-evidence-v1`) and the identity version (`tm-evidence-id-v1`). Stored text SHALL be byte-for-byte the imported value.
+Each evidence entry SHALL record: its ID, its origin (`SUPPLIED_LABEL`), the dataset ID, snapshot reference, row key and native ID of its source row, the source and target language, the verbatim source text and supplied label, the literal upstream source tag, the ancestor source texts that define its context, its quality state, its reuse scope and the identity version (`tm-evidence-id-v1`). Stored text SHALL be byte-for-byte the imported value.
 
 #### Scenario: Verbatim values and upstream tag
 - **GIVEN** a supplied label `  Сон, беспокойный` with a leading double space and the upstream tag `7.0 parent+text`
@@ -65,17 +65,45 @@ Evidence built from supplied labels SHALL have the quality state `IMPORTED_UNVER
 - **THEN** every entry's quality state is `IMPORTED_UNVERIFIED`
 
 ### Requirement: Canonical evidence identity
-An evidence ID SHALL be the lowercase hex SHA-256 of the `canon-v1` encoding of the list of TEXT values: identity version `tm-evidence-id-v1`, origin, evidence rule version, snapshot reference, row key and verbatim target text. Build, export and import SHALL compute it by this one contract. The identity version names the encoding; the evidence rule version names the selection and flag rules.
+An evidence ID SHALL be the lowercase hex SHA-256 of the `canon-v1` encoding of the list of TEXT values: identity version `tm-evidence-id-v1`, origin, snapshot reference, row key and verbatim target text. Build, export and import SHALL compute it by this one contract. The evidence rule version SHALL NOT be part of the identity, so a rule change never creates a second entry for the same label.
 
 #### Scenario: Golden identity
-- **GIVEN** origin `SUPPLIED_LABEL`, rule `tm-evidence-v1`, snapshot reference `demo:jsonl:1:` followed by 64 zeros, row key `r1` and target text `сон`
+- **GIVEN** origin `SUPPLIED_LABEL`, snapshot reference `demo:jsonl:1:` followed by 64 zeros, row key `r1` and target text `сон`
 - **WHEN** its evidence ID is computed by build, by export and by import validation
 - **THEN** all three give the same documented golden value
 
 #### Scenario: Identity is sensitive to every field
 - **GIVEN** the golden inputs
-- **WHEN** any one field changes, including only the target's NFC form or the rule version
+- **WHEN** any one field changes, including only the target's NFC form
 - **THEN** the evidence ID differs
+
+#### Scenario: Rule version does not change identity
+- **GIVEN** the golden inputs
+- **WHEN** the evidence is built under `tm-evidence-v1` and under another rule version
+- **THEN** both builds give the same evidence ID
+
+### Requirement: Flag assessments per rule version
+Automatic flags SHALL be recorded as an assessment of an evidence entry under one evidence rule version (`tm-evidence-v1` in M2), separate from the entry and from manual decisions.
+
+#### Scenario: Assessment recorded with its rule
+- **GIVEN** a supplied label `Sleep` for the source text `Sleep`
+- **WHEN** memory is built
+- **THEN** the entry has one assessment under `tm-evidence-v1` with reasons `IDENTICAL_TO_SOURCE` and `NO_CYRILLIC`
+
+### Requirement: Decisions survive evidence rule changes
+A build under an evidence rule version not yet assessed for an existing entry SHALL append an assessment of its automatic flags for that version in a new revision, and SHALL NOT create a new entry or change earlier assessments, decisions or the entry. Manual decisions SHALL apply whatever the rule version. A read at revision R SHALL use each entry's most recently recorded assessment at or before R.
+
+#### Scenario: Rejection kept after a rule change
+- **GIVEN** evidence E built under `tm-evidence-v1` and rejected with reason `wrong polarity`
+- **WHEN** memory is rebuilt under a test-only rule version that flags nothing for E
+- **THEN** no new evidence is added and E gains a second assessment
+- **AND** E's status is still `REJECTED` and it is not `REUSABLE` for any row
+
+#### Scenario: New rule flags existing evidence
+- **GIVEN** active evidence E assessed under `tm-evidence-v1` without flags
+- **WHEN** memory is rebuilt under a test-only rule version that flags E
+- **THEN** lookups at the new revision treat E as `FLAGGED`
+- **AND** lookups at the earlier revision still treat E as `ACTIVE`
 
 ### Requirement: Evidence identity and idempotent builds
 Evidence identity SHALL follow the canonical evidence identity contract. Building the same snapshot again SHALL add no evidence and change no stored evidence, status or decision. A different snapshot of the same dataset SHALL add its own evidence and leave existing evidence unchanged.
