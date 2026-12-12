@@ -16,7 +16,7 @@ Both adapters produce a snapshot of source rubrics in source order. Each rubric 
 
 ### Synthesis SQLite (`--adapter synthesis`, version 1)
 
-- **Reading.** SQLite never opens the input. A `-wal`, `-shm` or `-journal` file beside it rejects the import; this is checked before and after the input digest is taken, after reading, and before an already registered snapshot is reported. The adapter copies the input into the workspace `tmp/` while hashing it, opens the copy with `mode=ro&immutable=1` and `query_only`, and deletes it afterwards. The encoding must be UTF-8 and `PRAGMA quick_check` must return `ok`. The input's digest, size, file identity and modification time must not change during the import.
+- **Reading.** SQLite never opens the input. A `-wal`, `-shm` or `-journal` file beside it rejects the import. A symbolic link is resolved once to the real file, sidecars are looked for beside that file, and a link retargeted during the import is a changed source. The sidecar check runs before and after the input digest is taken, after reading, and before an already registered snapshot is reported. The adapter copies the input into the workspace `tmp/` while hashing it, opens the copy with `mode=ro&immutable=1` and `query_only`, and deletes it afterwards. The encoding must be UTF-8 and `PRAGMA quick_check` must return `ok`. The input's digest, size, file identity and modification time must not change during the import.
 - **Schema contract.** Exactly these tables and columns, with these declared types and keys; column order is not compared. Every table must be a rowid table. Other tables, views and indexes are never read.
 
 | Table | Columns (declared type) | Allowed storage classes |
@@ -47,7 +47,7 @@ Both adapters produce a snapshot of source rubrics in source order. Each rubric 
 | `textRu`, `commentRu`, `textRuSource` | no | string or null |
 | `metadata` | no | object or null, stored as compact JSON with key order kept |
 
-- **Rows.** Only records whose `datasetId` equals `--dataset` are imported; others are validated, counted and used only to detect `PARENT_OUT_OF_SCOPE`. The row key is `rowKey` and must be unique; the source position is the line number. `structure` (`EXPLICIT_PARENT` or `FLAT_PATH`) and `sourceLanguage` must be the same for every record of the dataset. A root has a null or absent `parentId`. In a `FLAT_PATH` dataset `parentId` and `level` must be null or absent, and each row's text is a complete path that is never split. There is one scope, `ALL`. A file with no records for the dataset is rejected.
+- **Rows.** Only records whose `datasetId` equals `--dataset` are imported; others pass the same record-level validation (including `structure` and the `FLAT_PATH` rule), are counted and are used only to detect `PARENT_OUT_OF_SCOPE`. The row key is `rowKey` and must be unique; the source position is the line number. `structure` (`EXPLICIT_PARENT` or `FLAT_PATH`) and `sourceLanguage` must be the same for every record of the dataset. A root has a null or absent `parentId`. In a `FLAT_PATH` dataset `parentId` and `level` must be null or absent, and each row's text is a complete path that is never split. There is one scope, `ALL`. A file with no records for the dataset is rejected.
 
 ### Graph checks and quarantine
 

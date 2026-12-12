@@ -121,17 +121,19 @@ public final class JsonlSourceReader implements SourceReader {
                 throw new InputRejected(at(line) + "not a JSON object");
             }
             JsonNode node = parser.parse(text, line);
+            // Record-level rules apply to every line, whichever dataset it belongs to.
+            StructureKind kind = structure(node, line);
+            if (kind == StructureKind.FLAT_PATH) {
+                requireAbsent(node, JsonlRecordContract.PARENT_ID, line);
+                requireAbsent(node, JsonlRecordContract.LEVEL, line);
+            }
             if (!dataset.value().equals(node.get(JsonlRecordContract.DATASET_ID).stringValue())) {
                 otherRecords++;
                 foreignIds.add(new NativeId(typed(node.get(JsonlRecordContract.RUBRIC_ID))));
                 return;
             }
-            StructureKind kind = structure(node, line);
+            // Consistency across records applies within the selected dataset only.
             checkConsistent(kind, node.get(JsonlRecordContract.SOURCE_LANGUAGE).stringValue(), line);
-            if (kind == StructureKind.FLAT_PATH) {
-                requireAbsent(node, JsonlRecordContract.PARENT_ID, line);
-                requireAbsent(node, JsonlRecordContract.LEVEL, line);
-            }
             sink.rubric(rubric(parser, node, line));
         }
 

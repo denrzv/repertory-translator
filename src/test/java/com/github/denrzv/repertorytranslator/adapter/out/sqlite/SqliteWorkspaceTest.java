@@ -152,4 +152,94 @@ class SqliteWorkspaceTest {
         assertThatThrownBy(() -> sqlite.openForWrite(workspace)).isInstanceOf(WorkspaceRejected.class)
                 .hasMessageContaining("not a repertory workspace");
     }
+
+    /** Runs statements on a raw connection that applies no application pragmas. */
+    private Connection raw() throws SQLException {
+        return java.sql.DriverManager.getConnection(SqliteWorkspace.uri(workspace.resolve(SqliteWorkspace.DATABASE),
+                "mode=rw"));
+    }
+
+    private void rawExecute(String... sql) throws SQLException {
+        try (Connection connection = raw(); Statement statement = connection.createStatement()) {
+            for (String each : sql) {
+                statement.execute(each);
+            }
+        }
+    }
+
+    /** The name and bytes of every file in the workspace directory. */
+    private java.util.Map<String, String> directoryState() throws IOException {
+        java.util.Map<String, String> state = new java.util.TreeMap<>();
+        try (var listing = Files.list(workspace)) {
+            for (Path file : listing.toList()) {
+                state.put(file.getFileName().toString(),
+                        java.util.HexFormat.of().formatHex(java.security.MessageDigest.getInstance("SHA-256")
+                                .digest(Files.readAllBytes(file))));
+            }
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+        return state;
+    }
+
+    /** Byte 18 and 19 of the SQLite header are 2 in WAL mode and 1 in rollback-journal mode. */
+    private int fileFormatVersion() throws IOException {
+        return Files.readAllBytes(workspace.resolve(SqliteWorkspace.DATABASE))[18];
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(strings = {
+        "UPDATE schema_migration SET sha256 = '0000000000000000000000000000000000000000000000000000000000000000'",
+        "INSERT INTO schema_migration VALUES (999, 'future', 'x', '2030-01-01T00:00:00Z')"
+    })
+    void incompatibleWorkspaceInWalModeIsRejectedUnchanged(String alteration) throws SQLException, IOException {
+        sqlite.openForWrite(workspace).close();
+        rawExecute("PRAGMA journal_mode = WAL", alteration);
+        assertThat(fileFormatVersion()).isEqualTo(2);
+        var before = directoryState();
+        assertThat(before).containsOnlyKeys(SqliteWorkspace.DATABASE);
+
+        assertThatThrownBy(() -> sqlite.openForWrite(workspace)).isInstanceOf(WorkspaceRejected.class)
+                .hasMessageContaining("migration");
+
+        assertThat(directoryState()).isEqualTo(before);
+        assertThat(fileFormatVersion()).isEqualTo(2);
+    }
+
+    @Test
+    void workspaceWithPendingWriteAheadLogIsRejectedUnchanged() throws SQLException, IOException {
+        sqlite.openForWrite(workspace).close();
+        try (Connection holder = raw(); Statement statement = holder.createStatement()) {
+            statement.execute("PRAGMA journal_mode = WAL");
+            statement.execute("PRAGMA wal_autocheckpoint = 0");
+            statement.execute("UPDATE schema_migration SET sha256 = '" + "0".repeat(64) + "'");
+            var before = directoryState();
+            assertThat(before).containsKey(SqliteWorkspace.DATABASE + "-wal");
+
+            assertThatThrownBy(() -> sqlite.openForWrite(workspace)).isInstanceOf(WorkspaceRejected.class)
+                    .hasMessageContaining("write-ahead log");
+
+            assertThat(directoryState()).isEqualTo(before);
+        }
+    }
+
+    @Test
+    void compatibleWorkspaceInWalModeIsAcceptedAndReturnsToRollbackJournal() throws SQLException {
+        sqlite.openForWrite(workspace).close();
+        rawExecute("PRAGMA journal_mode = WAL");
+
+        try (Connection connection = sqlite.openForWrite(workspace)) {
+            assertThat(strings(connection, "PRAGMA journal_mode")).containsExactly("delete");
+            assertThat(strings(connection, "SELECT version FROM schema_migration")).containsExactly("1");
+        }
+    }
+
+    @Test
+    void readConnectionEnforcesForeignKeys() throws SQLException {
+        sqlite.openForWrite(workspace).close();
+
+        try (Connection connection = sqlite.openForRead(workspace)) {
+            assertThat(strings(connection, "PRAGMA foreign_keys")).containsExactly("1");
+        }
+    }
 }

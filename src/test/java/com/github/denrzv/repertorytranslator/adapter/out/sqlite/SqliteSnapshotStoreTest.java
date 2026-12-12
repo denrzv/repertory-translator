@@ -1,6 +1,8 @@
 package com.github.denrzv.repertorytranslator.adapter.out.sqlite;
 
+import static com.github.denrzv.repertorytranslator.support.TestImports.rows;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.github.denrzv.repertorytranslator.application.coverage.SnapshotQueries;
 import com.github.denrzv.repertorytranslator.application.importing.ContentHeader;
@@ -25,6 +27,7 @@ import com.github.denrzv.repertorytranslator.domain.source.graph.Quarantine;
 import com.github.denrzv.repertorytranslator.domain.source.graph.PathKind;
 import com.github.denrzv.repertorytranslator.domain.source.graph.RubricPath;
 import java.nio.file.Path;
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -139,5 +142,63 @@ class SqliteSnapshotStoreTest {
             second = store.contentDigest(b, ContentHeader.of(ref('2'), DESCRIPTION));
         }
         assertThat(first).hasSize(64).isEqualTo(second);
+    }
+
+    @Test
+    void discardingAPublishedSnapshotIsRefusedAndChangesNothing() throws SQLException {
+        try (SnapshotStore store = storage.openForImport(workspace)) {
+            long id = stage(store, '1', 7_000);
+            store.publish(id, DESCRIPTION, store.contentDigest(id, ContentHeader.of(ref('1'), DESCRIPTION)),
+                    counts(7_000));
+            List<String> before = snapshotState();
+
+            assertThatThrownBy(() -> store.discard(id)).isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("PUBLISHED");
+
+            assertThat(snapshotState()).isEqualTo(before);
+            assertThat(store.findPublished(ref('1'))).isPresent();
+        }
+    }
+
+    @Test
+    void discardingAMissingSnapshotIsANoOp() {
+        try (SnapshotStore store = storage.openForImport(workspace)) {
+            long published = stage(store, '1', 2);
+            store.publish(published, DESCRIPTION,
+                    store.contentDigest(published, ContentHeader.of(ref('1'), DESCRIPTION)), counts(2));
+
+            store.discard(published + 100);
+
+            assertThat(store.findPublished(ref('1'))).isPresent();
+        }
+    }
+
+    @Test
+    void discardingStagingKeepsOtherPublishedSnapshotsAndRemovesEveryStagedRow() throws SQLException {
+        try (SnapshotStore store = storage.openForImport(workspace)) {
+            long published = stage(store, '1', 3);
+            store.publish(published, DESCRIPTION,
+                    store.contentDigest(published, ContentHeader.of(ref('1'), DESCRIPTION)), counts(3));
+            List<String> before = snapshotState();
+            long staging = stage(store, '2', 7_000);
+
+            store.discard(staging);
+
+            assertThat(snapshotState()).isEqualTo(before);
+        }
+    }
+
+    /** Every snapshot row and the per-snapshot row counts of each staged table. */
+    private List<String> snapshotState() throws SQLException {
+        List<String> state = new ArrayList<>(rows(workspace,
+                "SELECT * FROM dataset_snapshot ORDER BY snapshot_id"));
+        for (String table : List.of("source_rubric", "rubric_path", "import_anomaly", "source_remedy_link",
+                "source_reference_record", "source_chapter")) {
+            state.addAll(rows(workspace, "SELECT '" + table
+                    + "', snapshot_id, count(*) FROM " + table + " GROUP BY snapshot_id ORDER BY snapshot_id"));
+        }
+        state.addAll(rows(workspace,
+                "SELECT dataset_id FROM dataset ORDER BY dataset_id"));
+        return state;
     }
 }

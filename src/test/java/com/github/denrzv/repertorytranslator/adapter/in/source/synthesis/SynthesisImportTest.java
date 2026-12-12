@@ -308,6 +308,50 @@ class SynthesisImportTest {
                 first.snapshot().ref() + "|" + first.snapshot().source().contentDigest());
     }
 
+    @Test
+    void symbolicLinkToInputWithWriteAheadLogIsRejected() throws IOException, SQLException {
+        Path input = fixture();
+        Path links = Files.createDirectory(root.resolve("links"));
+        Path link = Files.createSymbolicLink(links.resolve("link.sqlite"), input);
+        Path wal = Files.createFile(data.resolve(SynthesisFixture.FILE_NAME + "-wal"));
+        var before = InputFingerprinter.standard().fingerprint(input);
+
+        assertThatThrownBy(() -> importInput(link)).isInstanceOf(InputRejected.class)
+                .hasMessage("the source is not a stable snapshot: a -wal file exists beside it");
+        assertThat(InputFingerprinter.standard().fingerprint(input)).isEqualTo(before);
+        assertThat(wal).isEmptyFile();
+        assertThat(listing(links)).containsExactly("link.sqlite");
+        assertThat(query("SELECT count(*) FROM dataset_snapshot")).containsExactly("0");
+    }
+
+    @Test
+    void symbolicLinkToAlreadyRegisteredInputWithWriteAheadLogIsRejected() throws IOException, SQLException {
+        Path input = fixture();
+        ImportResult first = importInput(input);
+        Path links = Files.createDirectory(root.resolve("links"));
+        Path link = Files.createSymbolicLink(links.resolve("link.sqlite"), input);
+        assertThat(importInput(link).status()).isEqualTo(ImportResult.Status.ALREADY_REGISTERED);
+        Files.createFile(data.resolve(SynthesisFixture.FILE_NAME + "-wal"));
+
+        assertThatThrownBy(() -> importInput(link)).isInstanceOf(InputRejected.class)
+                .hasMessage("the source is not a stable snapshot: a -wal file exists beside it");
+        assertThat(query("SELECT snapshot_ref, content_digest FROM dataset_snapshot")).containsExactly(
+                first.snapshot().ref() + "|" + first.snapshot().source().contentDigest());
+    }
+
+    @Test
+    void writeAheadLogAppearingBesideTheLinkTargetDuringImportIsRejected() throws IOException, SQLException {
+        Path input = fixture();
+        Path links = Files.createDirectory(root.resolve("links"));
+        Path link = Files.createSymbolicLink(links.resolve("link.sqlite"), input);
+        ImportSnapshotService service = serviceWithAfterRead(path -> run(
+                () -> Files.createFile(data.resolve(SynthesisFixture.FILE_NAME + "-wal"))));
+
+        assertThatThrownBy(() -> service.importSnapshot(new ImportRequest(SYNTHESIS, KENT, link, workspace, null, null,
+                null))).isInstanceOf(InputRejected.class).hasMessageContaining("not a stable snapshot");
+        assertNothingPublishedAndNoCopy();
+    }
+
     @ParameterizedTest
     @CsvSource(delimiter = '|', value = {
         "missing-column | schema drift: missing column rubric.text_ru_source",

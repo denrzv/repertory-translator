@@ -212,4 +212,32 @@ class JsonlImportTest {
         assertThat(rows(workspace(), "SELECT row_key FROM source_rubric ORDER BY source_position"))
                 .containsExactly("r", "c", "a", "b");
     }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', value = {
+        "\"structure\": \"TREE\" | line 2: field structure must be EXPLICIT_PARENT or FLAT_PATH",
+        "\"structure\": \"FLAT_PATH\", \"parentId\": \"0\" | line 2: field parentId must be null or absent in a FLAT_PATH dataset",
+        "\"structure\": \"FLAT_PATH\", \"level\": 1 | line 2: field level must be null or absent in a FLAT_PATH dataset"
+    })
+    void recordLevelRulesApplyToOtherDatasetsToo(String structure, String message) throws IOException {
+        String other = VALID.replace("\"demo\"", "\"other\"")
+                .replace("\"structure\": \"EXPLICIT_PARENT\"", structure.strip());
+        Path file = Files.writeString(dir.resolve("other.jsonl"), VALID + "\n" + other + "\n", StandardCharsets.UTF_8);
+
+        assertThatThrownBy(() -> importFile(JSONL, DEMO, file, workspace())).isInstanceOf(InputRejected.class)
+                .hasMessage(message.strip());
+        assertNoSnapshot();
+    }
+
+    @Test
+    void otherDatasetsMayUseAnotherStructureAndLanguage() throws IOException {
+        String other = VALID.replace("\"demo\"", "\"other\"").replace("EXPLICIT_PARENT", "FLAT_PATH")
+                .replace("\"en\"", "\"de\"");
+        Path file = Files.writeString(dir.resolve("mixed.jsonl"), VALID + "\n" + other + "\n", StandardCharsets.UTF_8);
+
+        ImportResult result = importFile(JSONL, DEMO, file, workspace());
+
+        assertThat(result.snapshot().counts().rubrics()).isEqualTo(1);
+        assertThat(result.snapshot().counts().otherDatasetRecords()).isEqualTo(1);
+    }
 }

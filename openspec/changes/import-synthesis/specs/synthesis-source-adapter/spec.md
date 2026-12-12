@@ -38,6 +38,32 @@ The sidecar check SHALL run before the input digest is computed, again after it 
 - **AND** stdout is empty and the existing snapshot is unchanged
 - **AND** the process exits with code 3
 
+### Requirement: Symbolic links resolved once
+The import SHALL resolve the supplied input path once to its real file, and SHALL fingerprint, copy and check sidecars only for that file. Sidecars SHALL be looked for beside the real file. A supplied path that resolves to a different file when the source is re-checked SHALL be a source change.
+
+#### Scenario: Symbolic link to a database with a write-ahead log
+- **GIVEN** a symbolic link to a Synthesis-shaped file in another directory
+- **AND** a `-wal` file beside the target file, not beside the link
+- **WHEN** the link is imported with `--adapter synthesis`
+- **THEN** stderr states that the source is not a stable snapshot
+- **AND** neither file nor the link is modified, and nothing is published
+- **AND** the process exits with code 3
+
+#### Scenario: Symbolic link to an already registered input with a write-ahead log
+- **GIVEN** a Synthesis-shaped file that is already registered as a snapshot
+- **AND** a symbolic link to it, and a `-wal` file that now sits beside the target file
+- **WHEN** the link is imported with the same options
+- **THEN** stderr states that the source is not a stable snapshot
+- **AND** stdout is empty and the existing snapshot is unchanged
+- **AND** the process exits with code 3
+
+#### Scenario: Symbolic link retargeted during import
+- **GIVEN** a symbolic link to an input file
+- **WHEN** the link is changed to point to another file with the same bytes after reading and before publishing
+- **THEN** stderr states that the source changed during import
+- **AND** nothing is published and no staged rows remain
+- **AND** the process exits with code 3
+
 ### Requirement: Stable and consistent source
 The adapter SHALL reject the input with exit code 3, publishing nothing, when the database text encoding is not UTF-8, when the SQLite quick integrity check fails, or when the copy's digest, or the input's SHA-256 digest, size, file identity or modification time taken after reading, differs from the values taken before reading.
 

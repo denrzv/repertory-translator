@@ -58,7 +58,7 @@ java -jar $JAR coverage --dataset synthetic-tree --json
 
 - The workspace is `./workspace` unless `--workspace <dir>` is given. It holds `workspace.sqlite` and `workspace.lock`, and while an import runs, SQLite's rollback journal and a `tmp/` directory for managed temporary files. It contains source records and supplied labels: never commit it, and keep it outside the repository.
 - Importing takes an exclusive operating-system lock on `workspace.lock`. A second import into the same workspace fails at once with exit code 3; coverage reads take no lock and see only published snapshots. A killed import leaves no visible snapshot, and the next import removes its partial rows and temporary files. Use a local file system: locks on network file systems are not reliable.
-- The workspace schema is created and migrated by versioned SQL migrations. A workspace from a newer application version, or with altered migration history, is rejected with exit code 3 and left unchanged.
+- The workspace schema is created and migrated by versioned SQL migrations. A workspace from a newer application version, or with altered migration history, is rejected with exit code 3 before anything is written, and left unchanged.
 
 ### Data safety
 

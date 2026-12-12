@@ -52,13 +52,34 @@ The application SHALL refuse a workspace when an applied migration's recorded ch
 - **AND** the process exits with code 3
 - **AND** the workspace file is byte-for-byte unchanged
 
+### Requirement: Migration check before any workspace change
+The migration integrity check SHALL run before any operation that could change an existing workspace, including connection pragmas, journal mode changes and checkpoints. A `workspace.sqlite-wal` file, which the application never creates, SHALL be rejected with exit code 3 and left unmodified.
+
+#### Scenario: Altered history in a workspace in WAL mode
+- **GIVEN** a workspace switched to WAL journal mode outside the application, whose recorded checksum for migration 1 differs from the bundled script
+- **WHEN** an import opens the workspace
+- **THEN** the process exits with code 3
+- **AND** the workspace directory has the same files with the same bytes as before, and the database is still in WAL mode
+
+#### Scenario: Pending write-ahead log
+- **GIVEN** a workspace whose `workspace.sqlite-wal` file holds uncheckpointed changes
+- **WHEN** an import opens the workspace
+- **THEN** stderr states that the workspace database has a write-ahead log
+- **AND** the process exits with code 3
+- **AND** `workspace.sqlite` and `workspace.sqlite-wal` are byte-for-byte unchanged
+
 ### Requirement: Enforced referential integrity
-Every workspace connection SHALL enforce foreign-key constraints. A row that references a missing snapshot, or a parent outside its own snapshot, SHALL be rejected by the store.
+Every workspace connection, including read-only connections, SHALL enforce foreign-key constraints. A row that references a missing snapshot, or a parent outside its own snapshot, SHALL be rejected by the store.
 
 #### Scenario: Orphan row rejected by the store
 - **GIVEN** an open workspace connection
 - **WHEN** a source rubric row is inserted for a snapshot that does not exist
 - **THEN** the insert fails with a constraint violation
+
+#### Scenario: Read-only connection enforces foreign keys
+- **GIVEN** a migrated workspace
+- **WHEN** a reading command such as `coverage` opens it
+- **THEN** foreign-key enforcement is on for that connection
 
 ### Requirement: All-or-nothing import visibility
 An import SHALL become visible to reads only after all of its rows are written and validated. A failed or interrupted import SHALL leave no visible snapshot. Its partial rows SHALL be removed when the failure is handled, or at the latest by the next import that acquires the workspace lock.

@@ -25,6 +25,7 @@ public final class SqliteSnapshotStore implements SnapshotStore {
 
     private static final List<String> STAGED_TABLES = List.of("import_anomaly", "source_remedy_link", "rubric_path",
             "source_reference_record", "source_rubric", "source_chapter");
+    private static final String STAGING = "STAGING";
 
     private final Connection connection;
     private final Clock clock;
@@ -156,34 +157,53 @@ public final class SqliteSnapshotStore implements SnapshotStore {
         }
     }
 
+    /**
+     * Deletes a staging snapshot. The status is checked before anything is deleted, and every batch delete is
+     * itself restricted to a snapshot that is still {@code STAGING}, so a published snapshot is never touched.
+     *
+     * @throws IllegalStateException when the snapshot is published
+     */
     @Override
     public void discard(long snapshotId) {
         try {
             connection.rollback();
+            Optional<SnapshotStatus> snapshot = statusOf(snapshotId);
+            if (snapshot.isEmpty()) {
+                connection.commit();
+                return;
+            }
+            if (!STAGING.equals(snapshot.get().status())) {
+                connection.commit();
+                throw new IllegalStateException("refusing to discard snapshot " + snapshotId + ": it is "
+                        + snapshot.get().status() + ", not " + STAGING);
+            }
             for (String table : STAGED_TABLES) {
                 deleteInBatches(table, snapshotId);
             }
-            String dataset;
-            try (PreparedStatement select = connection.prepareStatement(
-                    "SELECT dataset_id FROM dataset_snapshot WHERE snapshot_id = ?")) {
-                select.setLong(1, snapshotId);
-                try (ResultSet rows = select.executeQuery()) {
-                    dataset = rows.next() ? rows.getString(1) : null;
-                }
-            }
             update("DELETE FROM dataset_snapshot WHERE snapshot_id = ? AND status = 'STAGING'", snapshotId);
-            if (dataset != null) {
-                try (PreparedStatement delete = connection.prepareStatement("DELETE FROM dataset WHERE dataset_id = ?"
-                        + " AND NOT EXISTS (SELECT 1 FROM dataset_snapshot WHERE dataset_id = ?)")) {
-                    delete.setString(1, dataset);
-                    delete.setString(2, dataset);
-                    delete.executeUpdate();
-                }
+            String dataset = snapshot.get().dataset();
+            try (PreparedStatement delete = connection.prepareStatement("DELETE FROM dataset WHERE dataset_id = ?"
+                    + " AND NOT EXISTS (SELECT 1 FROM dataset_snapshot WHERE dataset_id = ?)")) {
+                delete.setString(1, dataset);
+                delete.setString(2, dataset);
+                delete.executeUpdate();
             }
             connection.commit();
         } catch (SQLException e) {
             rollbackQuietly();
             throw failure("cannot remove a staging snapshot", e);
+        }
+    }
+
+    /** Returns the dataset ID and status of a snapshot, if it exists. */
+    private Optional<SnapshotStatus> statusOf(long snapshotId) throws SQLException {
+        try (PreparedStatement select = connection.prepareStatement(
+                "SELECT dataset_id, status FROM dataset_snapshot WHERE snapshot_id = ?")) {
+            select.setLong(1, snapshotId);
+            try (ResultSet rows = select.executeQuery()) {
+                return rows.next() ? Optional.of(new SnapshotStatus(rows.getString(1), rows.getString(2)))
+                        : Optional.empty();
+            }
         }
     }
 
@@ -196,7 +216,8 @@ public final class SqliteSnapshotStore implements SnapshotStore {
 
     private void deleteInBatches(String table, long snapshotId) throws SQLException {
         String sql = "DELETE FROM " + table + " WHERE rowid IN (SELECT rowid FROM " + table
-                + " WHERE snapshot_id = ? LIMIT " + SqliteStagingWriter.BATCH_SIZE + ")";
+                + " WHERE snapshot_id = ?1 AND EXISTS (SELECT 1 FROM dataset_snapshot WHERE snapshot_id = ?1"
+                + " AND status = 'STAGING') LIMIT " + SqliteStagingWriter.BATCH_SIZE + ")";
         while (update(sql, snapshotId) > 0) {
             connection.commit();
         }
@@ -215,6 +236,9 @@ public final class SqliteSnapshotStore implements SnapshotStore {
         } catch (SQLException ignored) {
             // The original failure is reported instead.
         }
+    }
+
+    private record SnapshotStatus(String dataset, String status) {
     }
 
     private static IllegalStateException failure(String message, SQLException cause) {

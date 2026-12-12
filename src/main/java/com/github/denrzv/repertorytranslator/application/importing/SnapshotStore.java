@@ -24,7 +24,12 @@ public interface SnapshotStore extends AutoCloseable {
     /** Publishes a staging snapshot in one short transaction. */
     void publish(long snapshotId, SourceDescription description, String contentDigest, SnapshotCounts counts);
 
-    /** Deletes a staging snapshot and its rows in batches. */
+    /**
+     * Deletes a staging snapshot and its rows in batches. The status is checked before anything is deleted: a
+     * missing snapshot is a no-op, and a published one is never modified.
+     *
+     * @throws IllegalStateException when the snapshot is not {@code STAGING}
+     */
     void discard(long snapshotId);
 
     @Override

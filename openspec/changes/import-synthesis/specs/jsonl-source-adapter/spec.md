@@ -66,6 +66,21 @@ The import SHALL publish only the records whose `datasetId` equals `--dataset`. 
 - **THEN** stderr states that the input has no records for dataset `missing`
 - **AND** the process exits with code 3
 
+### Requirement: Record-level rules for every dataset
+Every line SHALL be checked against every record-level rule before dataset selection, including a valid `structure` value and, in a `FLAT_PATH` record, an absent or null `parentId` and `level`. Rules that compare records with each other SHALL apply within the selected dataset only.
+
+#### Scenario: Invalid record of another dataset
+- **GIVEN** a file whose first line is a valid `demo` record and whose second line is an `other` record with `structure` `FLAT_PATH` and a `parentId`
+- **WHEN** it is imported with `--dataset demo`
+- **THEN** stderr names line 2 and `parentId`
+- **AND** nothing is published
+- **AND** the process exits with code 3
+
+#### Scenario: Other datasets may differ in structure and language
+- **GIVEN** a file with one valid `EXPLICIT_PARENT` `en` record of `demo` and one valid `FLAT_PATH` `de` record of `other`
+- **WHEN** it is imported with `--dataset demo`
+- **THEN** the snapshot contains the one `demo` record and reports one record from other datasets
+
 ### Requirement: Consistent structure and language
 All records of the selected dataset SHALL share one `structure` value, either `EXPLICIT_PARENT` or `FLAT_PATH`, and one `sourceLanguage`. These become the snapshot's structure kind and source language. Mixed values SHALL be a hard error.
 

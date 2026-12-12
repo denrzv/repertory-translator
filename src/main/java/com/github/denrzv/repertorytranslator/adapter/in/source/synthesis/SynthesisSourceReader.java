@@ -58,10 +58,17 @@ public final class SynthesisSourceReader implements SourceReader {
         return ADAPTER_VERSION;
     }
 
+    /** Looks for sidecar files beside the real file, so a symbolic link to a WAL-mode database is also rejected. */
     @Override
     public void checkSourceStable(Path input) {
+        Path real;
+        try {
+            real = input.toRealPath();
+        } catch (IOException e) {
+            throw new InputRejected("the input file cannot be resolved", e);
+        }
         for (String suffix : SIDECAR_SUFFIXES) {
-            Path sidecar = input.resolveSibling(input.getFileName() + suffix);
+            Path sidecar = real.resolveSibling(real.getFileName() + suffix);
             if (Files.exists(sidecar, LinkOption.NOFOLLOW_LINKS)) {
                 throw new InputRejected("the source is not a stable snapshot: a " + suffix + " file exists beside it");
             }

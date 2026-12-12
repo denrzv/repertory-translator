@@ -288,4 +288,166 @@ class ImportSnapshotServiceTest {
                 null))).isInstanceOf(InvalidRequest.class).hasMessageContaining("unknown adapter");
         assertThat(workspace).doesNotExist();
     }
+
+    /** Delegates to the real store; a test can make publish or the read-back after it fail. */
+    private static final class FaultyStore implements SnapshotStore {
+        private final SnapshotStore delegate;
+        boolean failAfterPublishCommit;
+        boolean failReadBackAfterPublish;
+        boolean published;
+        final List<Long> discarded = new java.util.ArrayList<>();
+        final List<Throwable> discardFailures = new java.util.ArrayList<>();
+
+        FaultyStore(SnapshotStore delegate) {
+            this.delegate = delegate;
+        }
+
+        @Override
+        public int removeAbandonedStaging() {
+            return delegate.removeAbandonedStaging();
+        }
+
+        @Override
+        public java.util.Optional<SnapshotInfo> findPublished(
+                com.github.denrzv.repertorytranslator.domain.source.SnapshotRef ref) {
+            if (published && failReadBackAfterPublish) {
+                throw new IllegalStateException("simulated failure after publication");
+            }
+            return delegate.findPublished(ref);
+        }
+
+        @Override
+        public long createStaging(com.github.denrzv.repertorytranslator.domain.source.SnapshotRef ref,
+                SnapshotInfo.Input input, Registration registration) {
+            return delegate.createStaging(ref, input, registration);
+        }
+
+        @Override
+        public StagingWriter writer(long snapshotId) {
+            return delegate.writer(snapshotId);
+        }
+
+        @Override
+        public String contentDigest(long snapshotId, ContentHeader header) {
+            return delegate.contentDigest(snapshotId, header);
+        }
+
+        @Override
+        public void publish(long snapshotId, SourceDescription description, String contentDigest,
+                SnapshotCounts counts) {
+            delegate.publish(snapshotId, description, contentDigest, counts);
+            published = true;
+            if (failAfterPublishCommit) {
+                throw new IllegalStateException("simulated failure after the publish commit");
+            }
+        }
+
+        @Override
+        public void discard(long snapshotId) {
+            discarded.add(snapshotId);
+            try {
+                delegate.discard(snapshotId);
+            } catch (RuntimeException e) {
+                discardFailures.add(e);
+                throw e;
+            }
+        }
+
+        @Override
+        public void close() {
+            delegate.close();
+        }
+    }
+
+    private ImportSnapshotService serviceWith(FaultyStore[] holder, java.util.function.Consumer<FaultyStore> setup) {
+        SqliteWorkspaceStorage real = new SqliteWorkspaceStorage(CLOCK);
+        SnapshotStoreFactory factory = ws -> {
+            FaultyStore store = new FaultyStore(real.openForImport(ws));
+            setup.accept(store);
+            holder[0] = store;
+            return store;
+        };
+        return new ImportSnapshotService(new SourceReaders(List.of(reader)), new LocalWorkspaceGuard(), factory,
+                InputFingerprinter.standard());
+    }
+
+    private List<String> publishedState() throws SQLException {
+        List<String> state = new java.util.ArrayList<>();
+        for (String sql : List.of("SELECT count(*) FROM dataset_snapshot WHERE status = 'PUBLISHED'",
+                "SELECT count(*) FROM dataset_snapshot WHERE status = 'STAGING'",
+                "SELECT count(*) FROM source_rubric", "SELECT count(*) FROM rubric_path",
+                "SELECT count(*) FROM dataset")) {
+            state.add(sql + " = " + count(sql));
+        }
+        return state;
+    }
+
+    @Test
+    void failureAfterPublicationNeverDiscardsThePublishedSnapshot() throws SQLException {
+        FaultyStore[] store = new FaultyStore[1];
+        ImportSnapshotService service = serviceWith(store, s -> s.failReadBackAfterPublish = true);
+
+        assertThatThrownBy(() -> service.importSnapshot(new ImportRequest(FAKE, DEMO, input, workspace, null, null,
+                null))).isInstanceOf(IllegalStateException.class).hasMessageContaining("after publication");
+
+        assertThat(store[0].published).isTrue();
+        assertThat(store[0].discarded).isEmpty();
+        assertThat(publishedState()).containsExactly(
+                "SELECT count(*) FROM dataset_snapshot WHERE status = 'PUBLISHED' = 1",
+                "SELECT count(*) FROM dataset_snapshot WHERE status = 'STAGING' = 0",
+                "SELECT count(*) FROM source_rubric = 2", "SELECT count(*) FROM rubric_path = 2",
+                "SELECT count(*) FROM dataset = 1");
+        assertThat(importInput().status()).isEqualTo(ImportResult.Status.ALREADY_REGISTERED);
+    }
+
+    @Test
+    void ambiguousPublishFailureCannotDeleteACommittedSnapshot() throws SQLException {
+        FaultyStore[] store = new FaultyStore[1];
+        ImportSnapshotService service = serviceWith(store, s -> s.failAfterPublishCommit = true);
+
+        assertThatThrownBy(() -> service.importSnapshot(new ImportRequest(FAKE, DEMO, input, workspace, null, null,
+                null))).isInstanceOf(IllegalStateException.class).hasMessageContaining("after the publish commit")
+                .satisfies(e -> assertThat(e.getSuppressed()).singleElement().satisfies(
+                        s -> assertThat(s).hasMessageContaining("refusing to discard")));
+
+        assertThat(store[0].discarded).hasSize(1);
+        assertThat(store[0].discardFailures).hasSize(1);
+        assertThat(publishedState()).containsExactly(
+                "SELECT count(*) FROM dataset_snapshot WHERE status = 'PUBLISHED' = 1",
+                "SELECT count(*) FROM dataset_snapshot WHERE status = 'STAGING' = 0",
+                "SELECT count(*) FROM source_rubric = 2", "SELECT count(*) FROM rubric_path = 2",
+                "SELECT count(*) FROM dataset = 1");
+    }
+
+    @Test
+    void symbolicLinkRetargetedDuringImportRejects() throws IOException, SQLException {
+        Path link = Files.createSymbolicLink(root.resolve("data").resolve("link.bin"), input);
+        Path twin = Files.writeString(root.resolve("data").resolve("twin.bin"), "bytes-1");
+        reader.afterRead = path -> {
+            try {
+                Files.delete(link);
+                Files.createSymbolicLink(link, twin);
+            } catch (IOException e) {
+                throw new java.io.UncheckedIOException(e);
+            }
+        };
+
+        assertThatThrownBy(() -> importInput(link, workspace, List.of())).isInstanceOf(InputRejected.class)
+                .hasMessage("the source changed during import");
+        assertNothingStaged();
+        assertThat(count("SELECT count(*) FROM dataset_snapshot")).isZero();
+    }
+
+    @Test
+    void symbolicLinkInputIsReadThroughItsRealPathAndKeepsTheSuppliedFileName() throws IOException {
+        Path link = Files.createSymbolicLink(root.resolve("data").resolve("link.bin"), input);
+        List<Path> seen = new java.util.ArrayList<>();
+        reader.stability = seen::add;
+
+        ImportResult result = importInput(link, workspace, List.of());
+
+        assertThat(result.status()).isEqualTo(ImportResult.Status.IMPORTED);
+        assertThat(result.snapshot().input().fileName()).isEqualTo("link.bin");
+        assertThat(seen).isNotEmpty().allSatisfy(p -> assertThat(p).isEqualTo(input.toRealPath()));
+    }
 }

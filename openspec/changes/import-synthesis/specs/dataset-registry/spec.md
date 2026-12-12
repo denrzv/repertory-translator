@@ -109,6 +109,19 @@ A registered snapshot's metadata and rows SHALL never be modified or replaced. A
 - **THEN** dataset `demo` has two snapshots with different references
 - **AND** the first snapshot's rows and content digest are unchanged
 
+#### Scenario: Cleanup never touches a published snapshot
+- **GIVEN** a published snapshot of dataset `demo`
+- **WHEN** the store is asked to discard it, or an import fails after its publish transaction committed
+- **THEN** the discard is refused before any row is deleted
+- **AND** the snapshot's metadata, rows, derived paths and anomalies are unchanged
+- **AND** an identical re-import reports it as already registered
+
+#### Scenario: Abandoned staging is still removed
+- **GIVEN** a workspace with one published snapshot and one abandoned `STAGING` snapshot
+- **WHEN** the next import acquires the workspace lock
+- **THEN** the staging snapshot and all its rows are removed
+- **AND** the published snapshot is unchanged
+
 ### Requirement: Content digest over logical content
 Each published snapshot SHALL record a content digest that identifies its logical content as the adapter read it: the header fields, the source records in source order, the derived paths, eligibility and anomalies. The content digest SHALL NOT include the input file's SHA-256 digest, its size or name, the rights, edition, license evidence, import time or any workspace identifier. Physical identity SHALL remain in the snapshot identity and reference, which keep the input digest.
 
