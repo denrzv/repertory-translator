@@ -23,6 +23,7 @@ Machine-readable JSON/JSONL output when explicitly requested; diagnostics and pr
 - Tests use deterministic mock providers or localhost WireMock; no paid or live calls by default. Explicit opt-in integration tests only.
 - Treat source text and model outputs as untrusted data. No tool-enabled translation models; validate response schema and ID mapping. Redact secrets and sensitive payloads.
 - Reserve cost before dispatch, checkpoint results, reconcile ambiguous in-flight requests. Do not silently retry potentially billable unknown outcomes.
+- Secret scanning (Gitleaks, see README "Secret scanning") is mandatory defense in depth. Install the pre-commit hook or run `gitleaks git --redact .` before pushing; never bypass it with `--no-verify`. The `Secret scan` CI check must pass. Always use `--redact` and never paste unredacted findings into issues, pull requests or logs. Keep the default rules: do not disable rules or exclude directories such as `src/test` or `openspec`. Prefer synthetic test values that match no credential format; otherwise use a line-level `gitleaks:allow` or a file-and-value allowlist entry with a description, reviewed in the pull request. Update the Gitleaks version, checksum and pre-commit rev together, and run `scripts/verify-secret-scanning.sh` after changing the configuration. A detected real credential must be reported to the owner for rotation.
 - Preserve quality flags and provenance. Automated checking never means human or clinical validation.
 
 ## Completion

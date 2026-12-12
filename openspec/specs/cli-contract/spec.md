@@ -1,0 +1,87 @@
+# cli-contract Specification
+
+## Purpose
+
+Defines the observable command-line contract of the `repertory` executable that automation and later subcommands rely on. It covers help, version, argument errors, output streams, exit codes and offline startup.
+
+## Requirements
+
+### Requirement: Help output
+The `repertory` command SHALL print English usage help to stdout, write nothing to stderr, and exit with code 0 when invoked with `--help` or `-h`. The help SHALL name the command and list the help and version options.
+
+#### Scenario: Long help option
+- **GIVEN** no dataset, configuration file or credentials are present
+- **WHEN** the user runs `repertory --help`
+- **THEN** usage text beginning with `Usage: repertory` is written to stdout
+- **AND** stderr is empty
+- **AND** the process exits with code 0
+
+#### Scenario: Short help option
+- **WHEN** the user runs `repertory -h`
+- **THEN** the same usage text as for `--help` is written to stdout
+- **AND** stderr is empty
+- **AND** the process exits with code 0
+
+### Requirement: Version output
+The `repertory` command SHALL print the application name and version to stdout, write nothing to stderr, and exit with code 0 when invoked with `--version` or `-V`. The version SHALL match the version of the build artifact.
+
+#### Scenario: Long version option
+- **WHEN** the user runs `repertory --version`
+- **THEN** a single line containing `repertory` and the build version is written to stdout
+- **AND** stderr is empty
+- **AND** the process exits with code 0
+
+#### Scenario: Short version option
+- **WHEN** the user runs `repertory -V`
+- **THEN** the same line as for `--version` is written to stdout
+- **AND** stderr is empty
+- **AND** the process exits with code 0
+
+### Requirement: Unknown argument rejection
+The `repertory` command SHALL reject unknown options and unexpected positional arguments. It SHALL write a diagnostic that identifies the offending argument, followed by usage help, to stderr, write nothing to stdout, and exit with usage-error code 2. Echoed arguments are subject to the credential protection defined by the `diagnostic-logging` capability.
+
+#### Scenario: Unknown option
+- **WHEN** the user runs `repertory --bogus`
+- **THEN** stderr contains a message naming `--bogus` as unknown
+- **AND** stdout is empty
+- **AND** the process exits with code 2
+
+#### Scenario: Unexpected positional argument
+- **WHEN** the user runs `repertory frobnicate`
+- **THEN** stderr contains a message naming `frobnicate` as unmatched
+- **AND** stdout is empty
+- **AND** the process exits with code 2
+
+### Requirement: Missing command handling
+When invoked without arguments, the `repertory` command SHALL write usage help to stderr, write nothing to stdout, and exit with usage-error code 2, because no operation was requested.
+
+#### Scenario: No arguments
+- **WHEN** the user runs `repertory` with no arguments
+- **THEN** usage text is written to stderr
+- **AND** stdout is empty
+- **AND** the process exits with code 2
+
+### Requirement: Stable exit codes
+The CLI SHALL use these documented exit codes: 0 for success, 1 for an unexpected internal failure, and 2 for invalid usage. On an unexpected internal failure, it SHALL write a single generic diagnostic line to stderr that names the failure type but not the exception message or stack trace.
+
+#### Scenario: Unexpected internal failure
+- **GIVEN** a command whose execution throws an unexpected exception
+- **WHEN** that command is executed through the CLI
+- **THEN** stderr contains exactly one diagnostic line, which names the exception type
+- **AND** stderr does not contain the exception message or a stack trace
+- **AND** stdout is empty
+- **AND** the process exits with code 1
+
+### Requirement: Offline startup
+Starting the CLI and processing `--help`, `--version` or invalid arguments SHALL NOT read datasets, configuration files or credential environment variables, open network connections, or create files or directories.
+
+#### Scenario: Help in an empty environment without credentials
+- **GIVEN** an empty working directory and no credential environment variables
+- **WHEN** the user runs `repertory --help`
+- **THEN** the process exits with code 0
+- **AND** the working directory remains empty
+
+#### Scenario: Help without network connectivity
+- **GIVEN** an environment with no network connectivity other than loopback
+- **WHEN** the user runs `repertory --help` and `repertory --bogus`
+- **THEN** they exit with codes 0 and 2 respectively, without network-related errors

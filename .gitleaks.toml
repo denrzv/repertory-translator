@@ -1,0 +1,27 @@
+# Gitleaks configuration (secret scanning, design D12 of openspec/changes/archive/2026-12-12-bootstrap-java-cli; spec openspec/specs/build-verification).
+#
+# The default Gitleaks rule set is kept in full. Do not disable rules, replace the default
+# configuration or exclude whole directories (src/test, openspec, docs and examples are scanned).
+#
+# Synthetic test credentials: prefer values that do not match a real credential format (for example
+# "sk-proj-ABCDEFGHIJKLMNOPQRSTUV"). If a test needs a realistic, format-valid value, add a narrowly
+# scoped exception, in this order of preference:
+#   1. an inline "gitleaks:allow" comment on that single line, with a comment saying the value is
+#      synthetic and why it must look real;
+#   2. an [[allowlists]] entry below with a description, condition = "AND", one exact file in
+#      `paths` and the exact synthetic value in `regexes`.
+# Every exception is reviewed in the pull request that adds it. See README.md, "Secret scanning".
+#
+# Current exceptions: none.
+
+title = "repertory-translator"
+
+[extend]
+useDefault = true
+
+# Template (keep commented out until needed):
+# [[allowlists]]
+# description = "Synthetic AWS-format key used by FooTest to exercise redaction; never a real credential"
+# condition = "AND"
+# paths = ['''^src/test/java/com/github/denrzv/repertorytranslator/FooTest\.java$''']
+# regexes = ['''^AKIAEXAMPLESYNTHETIC$''']
