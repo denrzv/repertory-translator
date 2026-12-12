@@ -8,8 +8,8 @@
 
 ## 1. Dependencies and native access
 
-- [ ] 1.1 Add `org.xerial:sqlite-jdbc` 3.54.1.0 and `tools.jackson.core:jackson-databind` 3.3.0 to `pom.xml` with pinned version properties. Pin `jackson-annotations` in `dependencyManagement` if convergence requires it. Verify with `./mvnw -B validate` (enforcer convergence passes) and `./mvnw -B dependency:tree` (no unexpected transitive artifacts).
-- [ ] 1.2 Configure native access per design D9: `Enable-Native-Access: ALL-UNNAMED` in the shade manifest transformer, and `--enable-native-access=ALL-UNNAMED` in the Surefire and Failsafe `argLine`. Forward the `repertory.synthesis.snapshot` system property to Failsafe. Verify with `./mvnw -B verify`: all existing tests, including `CliJarIT`'s empty-stderr checks, still pass.
+- [x] 1.1 Add `org.xerial:sqlite-jdbc` 3.54.1.0 and `tools.jackson.core:jackson-databind` 3.3.0 to `pom.xml` with pinned version properties. Pin `jackson-annotations` in `dependencyManagement` if convergence requires it. Verify with `./mvnw -B validate` (enforcer convergence passes) and `./mvnw -B dependency:tree` (no unexpected transitive artifacts).
+- [x] 1.2 Configure native access per design D9: `Enable-Native-Access: ALL-UNNAMED` in the shade manifest transformer, and `--enable-native-access=ALL-UNNAMED` in the Surefire and Failsafe `argLine`. Forward the `repertory.synthesis.snapshot` system property to Failsafe. Verify with `./mvnw -B verify`: all existing tests, including `CliJarIT`'s empty-stderr checks, still pass.
 
 ## 2. Domain model and graph validation
 
