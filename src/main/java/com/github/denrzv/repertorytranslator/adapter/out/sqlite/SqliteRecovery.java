@@ -1,0 +1,66 @@
+package com.github.denrzv.repertorytranslator.adapter.out.sqlite;
+
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.SQLException;
+import java.util.List;
+
+/**
+ * Removes the rows of {@code STAGING} memory revisions (design D10). Every delete joins on the owning revision's
+ * staging status inside the deleting statement, so a row of a published revision can never match: a staged
+ * assessment or decision for published evidence removes only that row. Deletes run in batches, each committed.
+ */
+final class SqliteRecovery {
+
+    private static final String STAGING_REVISION = " JOIN memory_revision r ON r.revision_id = %s.revision_id"
+            + " WHERE r.status = 'STAGING' AND (?1 IS NULL OR r.revision_id = ?1)";
+    private static final List<String> DELETES = List.of(
+            batch("memory_evidence_key", "SELECT k.rowid FROM memory_evidence_key k"
+                    + " JOIN memory_evidence e ON e.evidence_id = k.evidence_id" + STAGING_REVISION.formatted("e")),
+            batch("memory_evidence_assessment", "SELECT a.rowid FROM memory_evidence_assessment a"
+                    + STAGING_REVISION.formatted("a")),
+            batch("memory_evidence_decision", "SELECT d.rowid FROM memory_evidence_decision d"
+                    + STAGING_REVISION.formatted("d")),
+            batch("memory_evidence", "SELECT e.rowid FROM memory_evidence e" + STAGING_REVISION.formatted("e")));
+
+    private SqliteRecovery() {
+    }
+
+    /** Removes every staging revision and its rows; returns how many revisions were removed. */
+    static int removeStagingRevisions(Connection connection) throws SQLException {
+        return remove(connection, null);
+    }
+
+    /** Removes one staging revision and its rows; a published or missing revision is left unchanged. */
+    static int removeStagingRevision(Connection connection, long revision) throws SQLException {
+        return remove(connection, revision);
+    }
+
+    private static int remove(Connection connection, Long revision) throws SQLException {
+        for (String sql : DELETES) {
+            while (update(connection, sql, revision) > 0) {
+                connection.commit();
+            }
+        }
+        int removed = update(connection,
+                "DELETE FROM memory_revision WHERE status = 'STAGING' AND (?1 IS NULL OR revision_id = ?1)", revision);
+        connection.commit();
+        return removed;
+    }
+
+    private static String batch(String table, String select) {
+        return "DELETE FROM " + table + " WHERE rowid IN (" + select + " LIMIT "
+                + com.github.denrzv.repertorytranslator.application.memory.MemoryWriter.BATCH_SIZE + ")";
+    }
+
+    private static int update(Connection connection, String sql, Long revision) throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            if (revision == null) {
+                statement.setNull(1, java.sql.Types.INTEGER);
+            } else {
+                statement.setLong(1, revision);
+            }
+            return statement.executeUpdate();
+        }
+    }
+}

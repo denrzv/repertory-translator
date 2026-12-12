@@ -4,11 +4,14 @@ import com.github.denrzv.repertorytranslator.application.coverage.SnapshotQuerie
 import com.github.denrzv.repertorytranslator.application.coverage.SnapshotQueriesFactory;
 import com.github.denrzv.repertorytranslator.application.importing.SnapshotStore;
 import com.github.denrzv.repertorytranslator.application.importing.SnapshotStoreFactory;
+import com.github.denrzv.repertorytranslator.application.memory.MemoryQueries;
+import com.github.denrzv.repertorytranslator.application.memory.MemoryStorage;
+import com.github.denrzv.repertorytranslator.application.memory.MemoryStore;
 import java.nio.file.Path;
 import java.time.Clock;
 
-/** Opens SQLite workspace stores for imports and read-only queries for coverage. */
-public final class SqliteWorkspaceStorage implements SnapshotStoreFactory, SnapshotQueriesFactory {
+/** Opens SQLite workspace stores for imports and memory writes, and read-only queries for reports. */
+public final class SqliteWorkspaceStorage implements SnapshotStoreFactory, SnapshotQueriesFactory, MemoryStorage {
 
     private final SqliteWorkspace workspace;
     private final Clock clock;
@@ -26,5 +29,15 @@ public final class SqliteWorkspaceStorage implements SnapshotStoreFactory, Snaps
     @Override
     public SnapshotQueries openForRead(Path workspaceDirectory) {
         return new SqliteSnapshotQueries(workspace.openForRead(workspaceDirectory));
+    }
+
+    @Override
+    public MemoryStore openForWrite(Path workspaceDirectory) {
+        return new SqliteMemoryStore(workspace.openForWrite(workspaceDirectory), clock);
+    }
+
+    @Override
+    public MemoryQueries openForMemoryRead(Path workspaceDirectory) {
+        return new SqliteMemoryQueries(workspace.openForRead(workspaceDirectory));
     }
 }

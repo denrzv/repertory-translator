@@ -55,6 +55,12 @@ public final class SqliteSnapshotStore implements SnapshotStore {
             throw failure("cannot list abandoned staging snapshots", e);
         }
         abandoned.forEach(this::discard);
+        try {
+            SqliteRecovery.removeStagingRevisions(connection);
+        } catch (SQLException e) {
+            rollbackQuietly();
+            throw failure("cannot remove staging memory revisions", e);
+        }
         return abandoned.size();
     }
 

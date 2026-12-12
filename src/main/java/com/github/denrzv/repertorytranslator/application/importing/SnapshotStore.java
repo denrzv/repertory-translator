@@ -6,7 +6,10 @@ import java.util.Optional;
 /** The workspace store used by imports. It is opened only while the workspace lock is held. */
 public interface SnapshotStore extends AutoCloseable {
 
-    /** Deletes abandoned {@code STAGING} snapshots in batches and returns how many were removed. */
+    /**
+     * Deletes abandoned {@code STAGING} snapshots and {@code STAGING} memory revisions with their rows, in batches,
+     * and returns how many snapshots were removed.
+     */
     int removeAbandonedStaging();
 
     /** Returns the published snapshot with this identity, if any. */

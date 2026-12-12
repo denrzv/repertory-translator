@@ -1,1 +1,2 @@
 V001__source_import.sql
+V002__translation_memory.sql

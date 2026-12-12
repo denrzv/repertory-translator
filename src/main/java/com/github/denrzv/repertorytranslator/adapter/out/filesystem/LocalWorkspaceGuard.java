@@ -39,20 +39,46 @@ public final class LocalWorkspaceGuard implements WorkspaceGuard {
         if (!Files.isDirectory(workspace)) {
             throw new WorkspaceRejected(UNSAFE + "the workspace path is not a directory");
         }
-        List<Path> fixed = fixedEntries(workspace);
-        List<Path> all = new ArrayList<>(fixed);
+        List<Path> all = new ArrayList<>(fixedEntries(workspace));
         all.addAll(reservedTemporaryEntries(workspace));
         for (Path entry : all) {
             if (isSameFile(realInput, entry)) {
                 throw new InvalidRequest("the workspace would alias the input through " + workspace.relativize(entry));
             }
         }
-        // Reserved-name entries in tmp that are links were never created by the application; cleanup skips them.
+        checkedFixedEntries(workspace);
+    }
+
+    @Override
+    public void checkWorkspace(Path workspace) {
+        if (Files.exists(workspace, LinkOption.NOFOLLOW_LINKS) && !Files.isDirectory(workspace)) {
+            throw new WorkspaceRejected(UNSAFE + "the workspace path is not a directory");
+        }
+        if (Files.isDirectory(workspace)) {
+            checkedFixedEntries(workspace);
+        }
+    }
+
+    @Override
+    public void requireExisting(Path workspace) {
+        if (!Files.isDirectory(workspace)
+                || !Files.isRegularFile(workspace.resolve(WorkspaceLayout.DATABASE), LinkOption.NOFOLLOW_LINKS)) {
+            throw new WorkspaceRejected("no workspace was found at " + workspace);
+        }
+    }
+
+    /**
+     * Returns the fixed entries after checking that none is a symbolic link. Reserved-name entries in tmp that are
+     * links were never created by the application; cleanup skips them.
+     */
+    private static List<Path> checkedFixedEntries(Path workspace) {
+        List<Path> fixed = fixedEntries(workspace);
         for (Path entry : fixed) {
             if (Files.isSymbolicLink(entry)) {
                 throw new WorkspaceRejected(UNSAFE + workspace.relativize(entry) + " is a symbolic link");
             }
         }
+        return fixed;
     }
 
     @Override

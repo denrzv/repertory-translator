@@ -1,5 +1,6 @@
 package com.github.denrzv.repertorytranslator.application.importing;
 
+import com.github.denrzv.repertorytranslator.application.WorkspaceMutation;
 import com.github.denrzv.repertorytranslator.domain.source.DatasetId;
 import com.github.denrzv.repertorytranslator.domain.source.Rights;
 import com.github.denrzv.repertorytranslator.domain.source.SnapshotRef;
@@ -29,6 +30,7 @@ public final class ImportSnapshotService {
     private final WorkspaceGuard guard;
     private final SnapshotStoreFactory stores;
     private final InputFingerprinter fingerprinter;
+    private final WorkspaceMutation mutation;
 
     public ImportSnapshotService(SourceReaders readers, WorkspaceGuard guard, SnapshotStoreFactory stores,
             InputFingerprinter fingerprinter) {
@@ -36,6 +38,7 @@ public final class ImportSnapshotService {
         this.guard = guard;
         this.stores = stores;
         this.fingerprinter = fingerprinter;
+        this.mutation = new WorkspaceMutation(guard);
     }
 
     public ImportResult importSnapshot(ImportRequest request) {
@@ -43,16 +46,15 @@ public final class ImportSnapshotService {
         Registration registration = new Registration(request.edition(), request.licenseEvidence(),
                 rights(request.rights()));
         SourceReader reader = readers.get(request.adapterId());
-        guard.checkPaths(request.input(), request.workspace());
-        try (WorkspaceLock lock = guard.lock(request.workspace())) {
-            Path source = realSource(request.input());
-            guard.checkPaths(source, request.workspace());
-            try (SnapshotStore store = stores.openForImport(request.workspace())) {
-                store.removeAbandonedStaging();
-                lock.removeAbandonedTemporaryFiles();
-                return new Run(request, source, dataset, registration, reader, store, lock).execute();
-            }
-        }
+        Path[] source = new Path[1];
+        Runnable underLock = () -> {
+            source[0] = realSource(request.input());
+            guard.checkPaths(source[0], request.workspace());
+        };
+        return mutation.run(new WorkspaceMutation.Target(request.workspace(), request.input(),
+                        WorkspaceMutation.Creation.CREATE, underLock),
+                stores::openForImport, SnapshotStore::removeAbandonedStaging,
+                (store, lock) -> new Run(request, source[0], dataset, registration, reader, store, lock).execute());
     }
 
     /** One import run while the lock is held. */
