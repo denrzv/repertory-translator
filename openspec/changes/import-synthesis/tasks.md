@@ -57,7 +57,7 @@
 ## 9. Final verification
 
 - [x] 9.1 Run `./mvnw -B clean verify` locally on JDK 25 and record the command, test counts and result. Run `openspec validate import-synthesis --strict` and `gitleaks git --redact .`, and record both results.
-- [ ] 9.2 Push the branch, open a draft pull request that references #2, and record the CI run URL and per-job results (Linux, macOS, network-isolated Linux, secret scan) in the pull request description.
+- [x] 9.2 Push the branch, open a draft pull request that references #2, and record the CI run URL and per-job results (Linux, macOS, network-isolated Linux, secret scan) in the pull request description.
 
 ## Workflow follow-up
 
