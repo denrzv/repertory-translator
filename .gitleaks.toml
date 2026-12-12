@@ -1,4 +1,4 @@
-# Gitleaks configuration (secret scanning, design D12 of openspec/changes/bootstrap-java-cli).
+# Gitleaks configuration (secret scanning, design D12 of openspec/changes/archive/2026-12-12-bootstrap-java-cli; spec openspec/specs/build-verification).
 #
 # The default Gitleaks rule set is kept in full. Do not disable rules, replace the default
 # configuration or exclude whole directories (src/test, openspec, docs and examples are scanned).

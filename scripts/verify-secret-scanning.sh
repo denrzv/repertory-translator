@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Self-test for secret scanning (design D12 of openspec/changes/bootstrap-java-cli).
+# Self-test for secret scanning (design D12 of openspec/changes/archive/2026-12-12-bootstrap-java-cli; spec openspec/specs/build-verification).
 #
 # Proves, in throwaway Git repositories under a temporary directory, that the repository's
 # .gitleaks.toml with the pinned Gitleaks binary:

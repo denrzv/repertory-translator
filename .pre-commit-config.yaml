@@ -1,4 +1,4 @@
-# Local secret scanning before each commit (design D12 of openspec/changes/bootstrap-java-cli).
+# Local secret scanning before each commit (design D12 of openspec/changes/archive/2026-12-12-bootstrap-java-cli; spec openspec/specs/build-verification).
 # Install once per clone: `pre-commit install`. See README.md, "Secret scanning".
 # The rev is the immutable commit of Gitleaks tag v8.30.1, the same version CI uses
 # (.github/workflows/secret-scan.yml). Update both together.

@@ -2,12 +2,12 @@
 
 Local-first CLI for Russian localization of English and German historical repertories. The project will preserve original records, reuse permitted translations and export separate JSONL and SQLite localizations.
 
-**Planning baseline approved. Dataset discovery complete. M0 bootstrap in progress: an offline CLI skeleton with build checks. No import, translation or provider code yet.**
+**Planning baseline approved. Dataset discovery complete. M0 bootstrap complete: an offline Java 25 CLI skeleton with build checks, architecture rules, protected diagnostics, CI on Linux and macOS, and secret scanning. No import, translation or provider code yet. Next: M1.**
 
-## Start with M0
+## Status and next steps
 
-1. Read [issue #1](https://github.com/denrzv/repertory-translator/issues/1) and the [Codex and Claude Code guide](docs/development-workflow.md). The project includes OpenSpec 2.4.0 skills for both agents.
-2. Propose `bootstrap-java-cli` on a dedicated branch and review its artifacts before applying. M0 requires no source files, provider keys or translation jobs.
+1. **M0 — Bootstrap Java 25 CLI and CI ([issue #1](https://github.com/denrzv/repertory-translator/issues/1)): complete.** The delivered behavior is specified in [`openspec/specs/`](openspec/specs) (`cli-contract`, `diagnostic-logging`, `architecture-boundaries`, `build-verification`). The change is archived at [`openspec/changes/archive/2026-12-12-bootstrap-java-cli`](openspec/changes/archive/2026-12-12-bootstrap-java-cli).
+2. **Next: M1 — Import Synthesis and synthetic JSONL offline ([issue #2](https://github.com/denrzv/repertory-translator/issues/2)).** Read the [Codex and Claude Code guide](docs/development-workflow.md), then propose `import-synthesis` on a dedicated branch and review its artifacts before applying. The project includes OpenSpec 2.4.0 skills for both agents.
 3. Follow the [roadmap](docs/roadmap.md) in milestone order. GitHub issue numbers reflect creation order.
 
 ## Build and run
