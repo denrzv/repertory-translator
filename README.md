@@ -2,13 +2,14 @@
 
 Local-first CLI for Russian localization of English and German historical repertories. The project will preserve original records, reuse permitted translations and export separate JSONL and SQLite localizations.
 
-**Planning baseline approved. Dataset discovery complete. M0 bootstrap complete. M1 offline import in review: Synthesis SQLite and synthetic JSONL snapshots are imported into a local workspace, validated and reported by coverage. No translation or provider code yet.**
+**Planning baseline approved. Dataset discovery complete. M0 bootstrap complete. M1 offline import complete: Synthesis SQLite and synthetic JSONL snapshots are imported into a local workspace, validated and reported by coverage. No translation or provider code yet.**
 
 ## Status and next steps
 
 1. **M0 — Bootstrap Java 25 CLI and CI ([issue #1](https://github.com/denrzv/repertory-translator/issues/1)): complete.** The delivered behavior is specified in [`openspec/specs/`](openspec/specs) (`cli-contract`, `diagnostic-logging`, `architecture-boundaries`, `build-verification`). The change is archived at [`openspec/changes/archive/2026-12-12-bootstrap-java-cli`](openspec/changes/archive/2026-12-12-bootstrap-java-cli).
-2. **M1 — Import Synthesis and synthetic JSONL offline ([issue #2](https://github.com/denrzv/repertory-translator/issues/2)): implemented, awaiting independent review.** The active change is [`openspec/changes/import-synthesis`](openspec/changes/import-synthesis). It is archived and its specs synced only after review and owner approval.
-3. Follow the [roadmap](docs/roadmap.md) in milestone order. GitHub issue numbers reflect creation order.
+2. **M1 — Import Synthesis and synthetic JSONL offline ([issue #2](https://github.com/denrzv/repertory-translator/issues/2)): complete.** The delivered behavior is specified in [`openspec/specs/`](openspec/specs) (`dataset-registry`, `workspace-storage`, `source-graph-validation`, `synthesis-source-adapter`, `jsonl-source-adapter`, `coverage-reporting`, and the updated `cli-contract`). The change is archived at [`openspec/changes/archive/2026-12-12-import-synthesis`](openspec/changes/archive/2026-12-12-import-synthesis).
+3. **Next: M2 — Build contextual translation memory and glossary ([issue #8](https://github.com/denrzv/repertory-translator/issues/8)).**
+4. Follow the [roadmap](docs/roadmap.md) in milestone order. GitHub issue numbers reflect creation order.
 
 ## Build and run
 
