@@ -1,0 +1,2 @@
+{"datasetId": "a", "rowKey": "a1", "rubricId": "10", "parentId": "b-root", "structure": "EXPLICIT_PARENT", "sourceLanguage": "en", "sourceText": "Child"}
+{"datasetId": "b", "rowKey": "b1", "rubricId": "b-root", "structure": "EXPLICIT_PARENT", "sourceLanguage": "en", "sourceText": "Root"}

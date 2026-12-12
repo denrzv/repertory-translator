@@ -2,3 +2,6 @@
 mvnw text eol=lf
 *.sh text eol=lf
 *.cmd text eol=crlf
+# Fixtures and examples keep LF so that input digests are identical on every platform.
+*.jsonl text eol=lf
+*.sql text eol=lf

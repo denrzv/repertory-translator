@@ -2,13 +2,14 @@
 
 Local-first CLI for Russian localization of English and German historical repertories. The project will preserve original records, reuse permitted translations and export separate JSONL and SQLite localizations.
 
-**Planning baseline approved. Dataset discovery complete. M0 bootstrap complete: an offline Java 25 CLI skeleton with build checks, architecture rules, protected diagnostics, CI on Linux and macOS, and secret scanning. No import, translation or provider code yet. Next: M1.**
+**Planning baseline approved. Dataset discovery complete. M0 bootstrap complete. M1 offline import complete: Synthesis SQLite and synthetic JSONL snapshots are imported into a local workspace, validated and reported by coverage. No translation or provider code yet.**
 
 ## Status and next steps
 
 1. **M0 — Bootstrap Java 25 CLI and CI ([issue #1](https://github.com/denrzv/repertory-translator/issues/1)): complete.** The delivered behavior is specified in [`openspec/specs/`](openspec/specs) (`cli-contract`, `diagnostic-logging`, `architecture-boundaries`, `build-verification`). The change is archived at [`openspec/changes/archive/2026-12-12-bootstrap-java-cli`](openspec/changes/archive/2026-12-12-bootstrap-java-cli).
-2. **Next: M1 — Import Synthesis and synthetic JSONL offline ([issue #2](https://github.com/denrzv/repertory-translator/issues/2)).** Read the [Codex and Claude Code guide](docs/development-workflow.md), then propose `import-synthesis` on a dedicated branch and review its artifacts before applying. The project includes OpenSpec 2.4.0 skills for both agents.
-3. Follow the [roadmap](docs/roadmap.md) in milestone order. GitHub issue numbers reflect creation order.
+2. **M1 — Import Synthesis and synthetic JSONL offline ([issue #2](https://github.com/denrzv/repertory-translator/issues/2)): complete.** The delivered behavior is specified in [`openspec/specs/`](openspec/specs) (`dataset-registry`, `workspace-storage`, `source-graph-validation`, `synthesis-source-adapter`, `jsonl-source-adapter`, `coverage-reporting`, and the updated `cli-contract`). The change is archived at [`openspec/changes/archive/2026-12-12-import-synthesis`](openspec/changes/archive/2026-12-12-import-synthesis).
+3. **Next: M2 — Build contextual translation memory and glossary ([issue #8](https://github.com/denrzv/repertory-translator/issues/8)).**
+4. Follow the [roadmap](docs/roadmap.md) in milestone order. GitHub issue numbers reflect creation order.
 
 ## Build and run
 
@@ -37,20 +38,53 @@ java -jar target/repertory-translator-0.1.0-SNAPSHOT.jar --help
 
 CI runs on pushes to `main` and on every pull request, including drafts. The secret scan below runs on every push to any branch and on every pull request. Run results are recorded in the pull request.
 
+## Import and coverage
+
+Import a source file as an immutable snapshot of a named dataset, then report how much of it already has supplied Russian labels. The synthetic example file contains three datasets; this imports one of them:
+
+```sh
+JAR=target/repertory-translator-0.1.0-SNAPSHOT.jar
+java -jar $JAR import --adapter jsonl --dataset synthetic-tree --input examples/rubrics.jsonl
+java -jar $JAR coverage --dataset synthetic-tree
+java -jar $JAR coverage --dataset synthetic-tree --json
+```
+
+- **Adapters.** `--adapter synthesis` reads a Synthesis SQLite file; `--adapter jsonl` reads strict UTF-8 JSONL, one record per line. Their contracts are in [docs/datasets.md](docs/datasets.md).
+- **Snapshots.** Each import is registered as `<dataset>:<adapter>:<adapter-version>:<sha256>`, with the full input digest. Re-importing the same file reports the existing snapshot as `ALREADY_REGISTERED`. A changed file becomes a new snapshot; registered snapshots are never modified. `coverage --snapshot <reference>` selects one by its full reference when a dataset has several.
+- **Rights.** External processing, cross-dataset reuse and redistribution are recorded separately with `--rights <decision>=<value>` (`permitted`, `denied` or `unknown`). Each defaults to `unknown`, which is reported as not permitted, so the snapshot stays limited to local analysis. `--edition` and `--license-evidence` default to `unknown`.
+- **Coverage.** Supplied labels, gaps, gap code points, complete full paths, unresolved paths, quarantined rows and remedy-linked rows, per scope. For Synthesis, the main chapters 2–42 come first, then every other chapter, then the total. The basis is always `SUPPLIED`: a filled label says nothing about its accuracy or review status.
+- **Anomalies.** Duplicate native IDs, ambiguous, missing or out-of-scope parents, level and chapter mismatches, ambiguous or missing remedy references and out-of-range grades are recorded and quarantined, and every source row is kept. Malformed input, schema drift, invalid UTF-8, a parent cycle or a duplicate row key rejects the whole import with exit code 3.
+
+### Workspace
+
+- The workspace is `./workspace` unless `--workspace <dir>` is given. It holds `workspace.sqlite` and `workspace.lock`, and while an import runs, SQLite's rollback journal and a `tmp/` directory for managed temporary files. It contains source records and supplied labels: never commit it, and keep it outside the repository.
+- Importing takes an exclusive operating-system lock on `workspace.lock`. A second import into the same workspace fails at once with exit code 3; coverage reads take no lock and see only published snapshots. A killed import leaves no visible snapshot, and the next import removes its partial rows and temporary files. Use a local file system: locks on network file systems are not reliable.
+- The workspace schema is created and migrated by versioned SQL migrations. A workspace from a newer application version, or with altered migration history, is rejected with exit code 3 before anything is written, and left unchanged. The application never puts the workspace in WAL journal mode; coverage refuses a workspace in WAL mode or with a `workspace.sqlite-wal` file, and the next import restores a compatible one.
+
+### Data safety
+
+- Inputs are opened read only and never modified. SQLite never opens a Synthesis input in place: the adapter copies it to a private file in the workspace `tmp/` directory, opens only that copy read only and immutable, and deletes it afterwards. An input with a `-wal`, `-shm` or `-journal` file beside it, or one that changes during the import, is rejected.
+- The input may not lie inside the workspace or alias a workspace file through links.
+- Only the input's file name is stored, never its directory.
+- Diagnostics name the line, table, column or row identity of a problem, never label or source text.
+- Tests and CI use synthetic fixtures only. A licensed local Synthesis file can be checked with the opt-in test described in [docs/datasets.md](docs/datasets.md).
+
 ## CLI contract
 
-stdout carries command results only (help, version, and later JSON/JSONL output). All diagnostics go to stderr.
+stdout carries command results only: help, version, import summaries and coverage reports. With `--json`, stdout holds exactly one JSON document. All diagnostics go to stderr, and nothing else is printed during an import.
 
 | Exit code | Meaning |
 |---|---|
 | 0 | Success |
 | 1 | Unexpected internal failure |
-| 2 | Invalid usage: unknown option, unexpected argument or missing command |
+| 2 | Invalid usage: unknown or missing option, invalid dataset ID or rights, missing input file, unknown or ambiguous snapshot, changed metadata on re-import |
+| 3 | Rejected input or workspace: invalid source data or schema drift, a source that changed during import, a missing, locked, unsafe or incompatible workspace |
 
 ### Diagnostics and credentials
 
 - Every stderr line passes through one redacting channel. Bearer tokens, authorization headers, DeepL keys, `sk-` keys and `api_key=`/`token=`/`password=`-style values are replaced by `[REDACTED]`. Quoted values, in double or single quotes (`Authorization: "Basic …"`, `password='…'`, JSON), are masked up to the closing quote.
 - Rejected options are named without their value. `--name=value` is reported as `--name=[REDACTED]`, whatever the value is.
+- Rejected input or workspace (exit codes 2 and 3) prints one line with a reason that never contains label text.
 - Internal failures print one line naming only the exception type. Exception messages, causes and stack traces are never shown by default.
 - Run with `java -Drepertory.log.level=DEBUG -jar …` to see details. Debug output is redacted too.
 - Residual risk: a secret passed as a plain positional argument that does not look like a key (for example `repertory hunter2`) is echoed in the "Unmatched argument" message. Never pass credentials on the command line; later milestones read them from environment variables only.

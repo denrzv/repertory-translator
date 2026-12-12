@@ -1,0 +1,2 @@
+{"datasetId": "demo", "rowKey": "d", "rubricId": "0", "structure": "FLAT_PATH", "sourceLanguage": "de", "sourceText": "Tag, Wetter (Wind, Regen)", "textRu": "День, погода (ветер, дождь)"}
+{"datasetId": "demo", "rowKey": "e", "rubricId": "1", "parentId": null, "level": null, "structure": "FLAT_PATH", "sourceLanguage": "de", "sourceText": "Nacht"}
