@@ -54,6 +54,15 @@ Report findings with file locations and severity. Do not edit, archive or merge.
 
 Network isolation is enforced only in the Linux CI job. Local runs, and the macOS and Windows runs, are credential-free but not network-isolated.
 
+## Troubleshooting environments
+
+These notes are environment-specific. General build instructions live in the README.
+
+- **Claude Code cloud environment.** The environment's setup script installs OpenJDK 25 and writes `/etc/mavenrc` pointing Maven at it, because the container inherits a `JAVA_HOME` for JDK 21. Maven and `./mvnw` read that file, so a `JAVA_HOME=... ./mvnw` override is ignored there unless you also set `MAVEN_SKIP_RC=true`.
+- **JVM-wide proxies.** Some environments (cloud containers, corporate machines) set `JAVA_TOOL_OPTIONS` with proxy properties, and the JVM then prints `Picked up JAVA_TOOL_OPTIONS` to stderr. Tests bypass proxies explicitly for loopback stubs. The packaged-JAR integration tests clear the environment, so this line does not affect their stderr assertions.
+- **Older-JDK check (optional).** To see the enforcer reject an older JDK, run it only where one is installed, for example `JAVA_HOME=/path/to/jdk-21 ./mvnw validate` (add `MAVEN_SKIP_RC=true` in the cloud environment). The expected result is a failure stating that Java 25 or newer is required. If no older JDK is available, record the check as not run.
+- **Shade overlap warnings.** Running `./mvnw package` twice without `clean` re-shades the already shaded JAR and prints "overlapping classes" warnings. They are harmless. `./mvnw clean verify` produces none.
+
 ## Source of truth
 
 GitHub issues track delivery. ADRs record accepted design decisions. Active artifacts live under openspec/changes. Main specs describe delivered behavior only. Keep future milestones in the roadmap until work begins. For later stages use the linked issue and change name in the roadmap. Keep one writer per change.

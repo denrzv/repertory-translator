@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Default logging for the repertory CLI.
+  - All log output goes to stderr; stdout is reserved for command results.
+  - Default level WARN; enable debug with the JVM system property -Drepertory.log.level=DEBUG.
+  - No file or network appenders.
+  - Messages and stack traces pass through credential redaction (defense in depth: never log secrets).
+-->
+<configuration>
+  <conversionRule conversionWord="redactedMessage"
+                  class="com.github.denrzv.repertorytranslator.bootstrap.logging.RedactingMessageConverter"/>
+  <conversionRule conversionWord="redactedException"
+                  class="com.github.denrzv.repertorytranslator.bootstrap.logging.RedactingThrowableConverter"/>
+
+  <appender name="STDERR" class="ch.qos.logback.core.ConsoleAppender">
+    <target>System.err</target>
+    <encoder>
+      <pattern>%-5level %logger{0} - %redactedMessage%n%redactedException</pattern>
+    </encoder>
+  </appender>
+
+  <root level="${repertory.log.level:-WARN}">
+    <appender-ref ref="STDERR"/>
+  </root>
+</configuration>

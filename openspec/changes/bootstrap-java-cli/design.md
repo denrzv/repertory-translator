@@ -45,7 +45,7 @@ The build passed on Maven 3.9.16 and on Maven 3.10.3, with every plugin below pi
 | Maven Wrapper | 3.3.4, `only-script` | No committed `maven-wrapper.jar`. Distribution SHA-256 pinned (`5af3b743dd8b876b5c45da33b676251e5f1687712644abb4ee519ca56e1d89ce`, derived from an archive matching Apache's published SHA-512). |
 | Picocli | 4.7.7 | No annotation processor needed (no native-image). |
 | SLF4J API | 2.0.19 | Aligned with what `logback-classic` 1.6.8 declares. In the spike, 2.0.20 failed `dependencyConvergence`. |
-| Logback Classic | 1.6.8 | Runtime scope. |
+| Logback Classic | 1.6.8 | Compile scope, because the redacting converters (D4) extend Logback classes. ArchUnit keeps Logback types out of every layer except `bootstrap`. |
 | JUnit | BOM 5.14.5 (Jupiter) | ADR-001 names JUnit 5. JUnit 6.1.x exists, but upgrading is a separate decision. |
 | AssertJ | 3.27.7 | |
 | WireMock | `wiremock-standalone` 3.13.2 | Shaded artifact. Its Jetty and Jackson are relocated, so they cannot clash with the Jackson the project adds in M1. WireMock 4 is still in beta. |
@@ -126,6 +126,7 @@ In `src/test/java/.../architecture/ArchitectureTest.java`:
 
 Rules:
 0. Package placement: every imported class resides in `..repertorytranslator.(domain|application|adapter.in|adapter.out|bootstrap)..`. Base-package and foreign-package classes fail. `package-info` classes are included, so they must sit in a layer too.
+1. The layered architecture from the `architecture-boundaries` spec, with optional layers.
 2. No dependencies between sub-packages of `adapter.out` or between `adapter.in` and `adapter.out`.
 3. The domain depends only on `java..` packages, excluding `java.net..`, `java.sql..`, `java.awt..` and `javax.swing..`.
 4. Classes outside `..adapter.out..` do not depend on `java.net.http..`, `java.net.URL#openConnection`, `java.net.Socket` or `HttpURLConnection`.
