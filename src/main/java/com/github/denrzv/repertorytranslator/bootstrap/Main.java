@@ -4,6 +4,7 @@ import com.github.denrzv.repertorytranslator.adapter.in.cli.RepertoryCommand;
 import com.github.denrzv.repertorytranslator.bootstrap.logging.RedactingWriter;
 import java.io.OutputStreamWriter;
 import java.io.PrintWriter;
+import java.time.Clock;
 import picocli.CommandLine;
 import picocli.CommandLine.Help.Ansi;
 
@@ -40,12 +41,14 @@ public final class Main {
     static int execute(Object command, String[] args, PrintWriter out, PrintWriter err) {
         RedactingWriter protectedErr = err instanceof RedactingWriter redacting ? redacting : new RedactingWriter(err);
         try {
-            CommandLine commandLine = new CommandLine(command)
+            FailureReporter failures = new FailureReporter();
+            CommandLine commandLine = new CommandLine(command, new CommandFactory(Clock.systemUTC()))
                     .setOut(out)
                     .setErr(protectedErr)
                     .setColorScheme(CommandLine.Help.defaultColorScheme(Ansi.OFF))
                     .setParameterExceptionHandler(new ParameterErrorReporter())
-                    .setExecutionExceptionHandler(new InternalErrorReporter());
+                    .setExecutionExceptionHandler(failures)
+                    .setExitCodeExceptionMapper(failures);
             return commandLine.execute(args);
         } finally {
             out.flush();

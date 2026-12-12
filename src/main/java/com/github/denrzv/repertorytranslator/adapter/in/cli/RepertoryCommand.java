@@ -7,15 +7,15 @@ import picocli.CommandLine.ParameterException;
 import picocli.CommandLine.Spec;
 
 /**
- * Root {@code repertory} command. In M0 it only offers help and version; operations are added as
- * subcommands in later milestones.
+ * Root {@code repertory} command. It offers help and version, and runs operations through its subcommands.
  */
 @Command(
         name = "repertory",
         mixinStandardHelpOptions = true,
         versionProvider = VersionProvider.class,
         description = "Local-first CLI for Russian localization of historical repertory rubric labels.",
-        footer = {"", "Exit codes: 0 success, 1 internal error, 2 invalid usage."})
+        subcommands = {ImportCommand.class, CoverageCommand.class},
+        footer = {"", "Exit codes: 0 success, 1 internal error, 2 invalid usage, 3 rejected input or workspace."})
 public final class RepertoryCommand implements Callable<Integer> {
 
     /** Message used when no operation was requested. */
@@ -26,7 +26,7 @@ public final class RepertoryCommand implements Callable<Integer> {
 
     @Override
     public Integer call() {
-        // No subcommands exist yet, so any invocation without --help/--version is a usage error.
+        // Without a subcommand, any invocation other than --help or --version is a usage error.
         throw new ParameterException(spec.commandLine(), MISSING_COMMAND);
     }
 }

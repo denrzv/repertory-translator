@@ -15,6 +15,9 @@ public final class ExitCodes {
     /** The command line was invalid: unknown or missing arguments. */
     public static final int USAGE = 2;
 
+    /** The input or the workspace was rejected: invalid source data, an unsafe or locked workspace. */
+    public static final int DATA_REJECTED = 3;
+
     private ExitCodes() {
     }
 }

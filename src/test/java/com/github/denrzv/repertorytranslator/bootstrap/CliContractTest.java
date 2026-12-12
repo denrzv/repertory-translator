@@ -3,15 +3,23 @@ package com.github.denrzv.repertorytranslator.bootstrap;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.github.denrzv.repertorytranslator.adapter.in.cli.ExitCodes;
+import com.github.denrzv.repertorytranslator.adapter.out.filesystem.LocalWorkspaceGuard;
+import com.github.denrzv.repertorytranslator.application.importing.InputRejected;
+import com.github.denrzv.repertorytranslator.application.importing.InvalidRequest;
+import com.github.denrzv.repertorytranslator.application.importing.WorkspaceLock;
+import com.github.denrzv.repertorytranslator.application.importing.WorkspaceRejected;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.util.concurrent.Callable;
+import java.util.function.Supplier;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import picocli.CommandLine.Command;
@@ -132,6 +140,56 @@ class CliContractTest {
         assertThat(result.out()).isEmpty();
     }
 
+    @Test
+    void rejectedInputExitsThreeWithItsMessage() {
+        Result result = run(new ThrowingCommand(() -> new InputRejected("line 2: missing required field rowKey")));
+
+        assertThat(result.exitCode()).isEqualTo(ExitCodes.DATA_REJECTED);
+        assertThat(result.err().lines()).containsExactly("repertory: line 2: missing required field rowKey");
+        assertThat(result.out()).isEmpty();
+    }
+
+    @Test
+    void rejectedWorkspaceExitsThree() {
+        Result result = run(new ThrowingCommand(() -> new WorkspaceRejected("the workspace layout is unsafe")));
+
+        assertThat(result.exitCode()).isEqualTo(ExitCodes.DATA_REJECTED);
+        assertThat(result.err().lines()).containsExactly("repertory: the workspace layout is unsafe");
+        assertThat(result.out()).isEmpty();
+    }
+
+    @Test
+    void invalidRequestExitsTwo() {
+        Result result = run(new ThrowingCommand(() -> new InvalidRequest("the input file does not exist")));
+
+        assertThat(result.exitCode()).isEqualTo(ExitCodes.USAGE);
+        assertThat(result.err().lines()).containsExactly("repertory: the input file does not exist");
+        assertThat(result.out()).isEmpty();
+    }
+
+    @Test
+    void typedFailureMessageStillPassesRedaction() {
+        Result result = run(new ThrowingCommand(() -> new InputRejected("rejected sk-proj-ABCDEFGHIJKLMNOPQRSTUV")));
+
+        assertThat(result.exitCode()).isEqualTo(ExitCodes.DATA_REJECTED);
+        assertThat(result.err()).doesNotContain("sk-proj-ABCDEFGHIJKLMNOPQRSTUV").contains("[REDACTED]");
+    }
+
+    @Test
+    void heldWorkspaceLockExitsThree(@TempDir Path dir) {
+        Path workspace = dir.resolve("ws");
+        try (WorkspaceLock lock = new LocalWorkspaceGuard().lock(workspace)) {
+            assertThat(lock).isNotNull();
+            Result result = run("import", "--adapter", "jsonl", "--dataset", "synthetic-tree", "--input",
+                    "examples/rubrics.jsonl", "--workspace", workspace.toString());
+
+            assertThat(result.exitCode()).isEqualTo(ExitCodes.DATA_REJECTED);
+            assertThat(result.err().lines()).singleElement().asString()
+                    .startsWith("repertory: the workspace is in use by another process");
+            assertThat(result.out()).isEmpty();
+        }
+    }
+
     // --- credential protection (diagnostic-logging) ---
 
     @Test
@@ -182,6 +240,20 @@ class CliContractTest {
 
         assertThat(result.exitCode()).isEqualTo(ExitCodes.INTERNAL_ERROR);
         assertThat(result.err()).doesNotContain("abc123SECRETxyz").doesNotContain("upstream rejected");
+    }
+
+    @Command(name = "repertory")
+    static final class ThrowingCommand implements Callable<Integer> {
+        private final Supplier<RuntimeException> failure;
+
+        ThrowingCommand(Supplier<RuntimeException> failure) {
+            this.failure = failure;
+        }
+
+        @Override
+        public Integer call() {
+            throw failure.get();
+        }
     }
 
     @Command(name = "repertory")

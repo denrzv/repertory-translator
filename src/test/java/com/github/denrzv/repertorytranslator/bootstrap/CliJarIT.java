@@ -2,6 +2,8 @@ package com.github.denrzv.repertorytranslator.bootstrap;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.github.denrzv.repertorytranslator.support.SynthesisFixture;
+
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -14,6 +16,8 @@ import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
  * Runs the packaged executable JAR as a separate process (spec {@code build-verification}: executable artifact).
@@ -25,6 +29,12 @@ class CliJarIT {
     private static final Path JAR = Path.of(System.getProperty("cli.jar", "missing.jar"));
     private static final String JAVA = Path.of(System.getProperty("java.home"), "bin", "java").toString();
     private static final String PROJECT_VERSION = System.getProperty("project.version");
+    private static final JsonMapper MAPPER = JsonMapper.builder().build();
+    private static final String IMPORT = "import";
+    private static final String COVERAGE = "coverage";
+    private static final String DATASET = "--dataset";
+    private static final String JSON = "--json";
+    private static final String HELP = "--help";
 
     @TempDir
     Path workDir;
@@ -123,5 +133,75 @@ class CliJarIT {
         assertThat(result.err()).contains("Usage: repertory");
         assertThat(result.out()).isEmpty();
         assertWorkDirEmpty();
+    }
+
+    @Test
+    void subcommandHelpCreatesNothing() throws Exception {
+        for (String subcommand : List.of(IMPORT, COVERAGE)) {
+            Result result = run(subcommand, HELP);
+
+            assertThat(result.exitCode()).as(subcommand).isZero();
+            assertThat(result.out()).as(subcommand).startsWith("Usage: repertory " + subcommand);
+            assertThat(result.err()).as(subcommand).isEmpty();
+        }
+        assertWorkDirEmpty();
+    }
+
+    @Test
+    void importsJsonlIntoTheDefaultWorkspaceAndReportsCoverage() throws Exception {
+        String input = Path.of("examples/rubrics.jsonl").toAbsolutePath().toString();
+
+        Result imported = run(IMPORT, "--adapter", "jsonl", DATASET, "synthetic-tree", "--input", input, JSON);
+        Result coverage = run(COVERAGE, DATASET, "synthetic-tree", JSON);
+
+        assertThat(imported.exitCode()).isZero();
+        assertThat(imported.err()).as("no native-access warning or other diagnostics").isEmpty();
+        JsonNode summary = MAPPER.readTree(imported.out());
+        assertThat(summary.get("status").stringValue()).isEqualTo("IMPORTED");
+        assertThat(summary.get("rows").longValue()).isEqualTo(3);
+        assertThat(workDir.resolve("workspace/workspace.sqlite")).isRegularFile();
+        assertThat(coverage.exitCode()).isZero();
+        assertThat(coverage.err()).isEmpty();
+        JsonNode report = MAPPER.readTree(coverage.out());
+        assertThat(report.get("basis").stringValue()).isEqualTo("SUPPLIED");
+        assertThat(report.get("snapshot").get("reference").stringValue())
+                .isEqualTo(summary.get("reference").stringValue());
+        JsonNode all = report.get("scopes").get(0);
+        assertThat(all.get("scope").stringValue()).isEqualTo("ALL");
+        assertThat(all.get("suppliedLabels").longValue()).isEqualTo(2);
+        assertThat(all.get("completePaths").longValue()).isEqualTo(1);
+    }
+
+    @Test
+    void importsTheSynthesisFixtureAndReportsScopes(@TempDir Path data) throws Exception {
+        Path input = SynthesisFixture.base().buildIn(data);
+        String workspace = workDir.resolve("ws").toString();
+
+        Result imported = run(IMPORT, "--adapter", "synthesis", DATASET, "synthesis", "--input", input.toString(),
+                "--workspace", workspace, JSON);
+        Result coverage = run(COVERAGE, DATASET, "synthesis", "--workspace", workspace, JSON);
+
+        assertThat(imported.exitCode()).isZero();
+        assertThat(imported.err()).isEmpty();
+        assertThat(MAPPER.readTree(imported.out()).get("rows").longValue()).isEqualTo(16);
+        assertThat(coverage.exitCode()).isZero();
+        assertThat(coverage.err()).isEmpty();
+        assertThat(MAPPER.readTree(coverage.out()).get("scopes")).extracting(s -> s.get("scope").stringValue())
+                .containsExactly("MAIN", "CHAPTER:1", "CHAPTER:43", "TOTAL");
+        try (Stream<Path> entries = Files.list(data)) {
+            assertThat(entries).as("nothing is created beside the input").containsExactly(input);
+        }
+    }
+
+    @Test
+    void rejectedInputExitsThree() throws Exception {
+        String input = Path.of("src/test/resources/fixtures/jsonl/error-wrong-type.jsonl").toAbsolutePath().toString();
+
+        Result result = run(IMPORT, "--adapter", "jsonl", DATASET, "demo", "--input", input, "--workspace",
+                workDir.resolve("ws").toString());
+
+        assertThat(result.exitCode()).isEqualTo(3);
+        assertThat(result.out()).isEmpty();
+        assertThat(result.err().strip()).isEqualTo("repertory: line 1: field level has a wrong value type");
     }
 }
