@@ -13,6 +13,9 @@ Register and inspect source → normalize → dry-run cost estimate → resumabl
 ## Stack
 Java 25 LTS, Maven Wrapper, Picocli, Java HttpClient, Jackson (JSON/YAML), SQLite JDBC, versioned SQL migrations, SLF4J/Logback, virtual threads with bounded concurrency, JUnit 5, AssertJ, WireMock, ArchUnit, GitHub Actions. No Spring Boot or HTTP server in the MVP. Exact dependency versions will be pinned and compatibility tested during bootstrap.
 
+## Development workflow
+Use standard OpenSpec (built-in spec-driven schema, core profile) with Codex and Claude Code. GitHub Issues remain the backlog. See [setup and workflow](docs/development-workflow.md) and [project configuration](openspec/config.yaml). Official skills must be initialized using the OpenSpec CLI; do not recreate them manually.
+
 ## Design documents
 - [Product requirements](docs/PRD.md)
 - [Architecture and data model](docs/architecture.md)

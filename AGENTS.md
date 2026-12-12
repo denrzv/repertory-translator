@@ -1,15 +1,15 @@
 # Agent instructions
 
 ## Product and source of truth
-Read README.md, docs/PRD.md, docs/architecture.md, docs/translation-quality.md and the accepted ADRs before implementation. Follow docs/roadmap.md and the current GitHub issue. Keep project documentation, code, tests and commit messages in English.
+Read README.md, docs/PRD.md, docs/architecture.md, docs/translation-quality.md and the accepted ADRs before implementation. Follow docs/roadmap.md and the current GitHub issue. Use the standard OpenSpec workflow described in docs/development-workflow.md; openspec/config.yaml contains project context. Keep project documentation, code, tests and commit messages in English.
 
 ## Stack and boundaries
 Java 25 LTS, Maven Wrapper, Picocli, Java HttpClient, Jackson, SQLite JDBC, versioned SQL migrations, SLF4J/Logback, JUnit 5, AssertJ, WireMock, ArchUnit. Single Maven module, modular monolith, ports and adapters. No Spring Boot, PostgreSQL, message broker, web server, frontend or extra infrastructure without an accepted ADR. Use explicit constructor injection and short SQLite write transactions; never hold a transaction open during a provider request. Prefer small, composable classes and Java records for immutable value objects. Avoid speculative abstractions.
 
 ## Agent workflow
-1. Inspect current repository and issue, then identify the smallest coherent implementation increment.
-2. Write or update tests for acceptance criteria; implement; run the relevant tests and ./mvnw verify once bootstrap exists.
-3. Review the diff, report actual commands/results and unresolved risks. Update documentation if behavior changes.
+1. Inspect current repository and issue. Use the official OpenSpec propose skill to create change artifacts; stop for approval before applying. Do not implement from an issue alone.
+2. Apply the approved OpenSpec change; write or update tests for acceptance criteria and run the relevant tests and ./mvnw verify once bootstrap exists. Check off tasks only with evidence.
+3. Review the diff, report actual commands/results and unresolved risks. Keep the active change for independent review. Archive and sync specs only after review and owner approval; then revalidate and commit on the PR branch.
 4. Work on a dedicated branch for nontrivial changes; do not merge, force-push, publish artifacts or change repository settings without owner authorization. Do not overwrite another agent's uncommitted changes.
 5. Keep changes scoped to the issue. If working in parallel, agree on ownership of files and interfaces first. Do not claim tests passed unless executed.
 

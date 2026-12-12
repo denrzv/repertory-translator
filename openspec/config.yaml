@@ -1,0 +1,27 @@
+schema: spec-driven
+
+context: |
+  Repertory Translator is a local-first CLI for batch translation of historical
+  English and German repertory rubric labels into Russian.
+  Write all project artifacts in English.
+  Read AGENTS.md, README.md, docs/PRD.md, docs/architecture.md,
+  docs/translation-quality.md and accepted ADRs as relevant.
+  Accepted stack: Java 25 LTS, Maven Wrapper, Picocli, SQLite JDBC,
+  Java HttpClient, Jackson, JUnit 5, AssertJ, WireMock and ArchUnit.
+  Use a single-module modular monolith with ports and adapters.
+  Sources are immutable; no patient records, secrets, or real paid API
+  calls in default tests. Manual translation review is optional.
+  GitHub issues track delivery scope; archived OpenSpec specs describe
+  delivered behavior. Do not spec future milestones as delivered.
+
+rules:
+  proposal:
+    - Reference the GitHub issue and milestone; state scope and non-goals.
+  specs:
+    - Use testable requirements and Given/When/Then scenarios.
+    - Specify observable behavior; preserve source and safety invariants.
+  design:
+    - Respect accepted ADRs and explain meaningful trade-offs.
+  tasks:
+    - Keep tasks small and verifiable; include relevant tests and documentation.
+    - Include a final Maven verification step when the wrapper exists.
