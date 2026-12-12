@@ -1,6 +1,6 @@
 # ADR-001: Java 25 local CLI with SQLite
 
-Status: proposed for MVP; owner prefers Java.
+Status: accepted by project owner.
 
 ## Context
 Batch import, translation APIs, validation, caching and export dominate the workload. No ML training, server or UI required. Primary development environment is macOS.

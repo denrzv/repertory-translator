@@ -1,0 +1,29 @@
+# Agent instructions
+
+## Product and source of truth
+Read README.md, docs/PRD.md, docs/architecture.md, docs/translation-quality.md and the accepted ADRs before implementation. Follow docs/roadmap.md and the current GitHub issue. Keep project documentation, code, tests and commit messages in English.
+
+## Stack and boundaries
+Java 25 LTS, Maven Wrapper, Picocli, Java HttpClient, Jackson, SQLite JDBC, versioned SQL migrations, SLF4J/Logback, JUnit 5, AssertJ, WireMock, ArchUnit. Single Maven module, modular monolith, ports and adapters. No Spring Boot, PostgreSQL, message broker, web server, frontend or extra infrastructure without an accepted ADR. Use explicit constructor injection and short SQLite write transactions; never hold a transaction open during a provider request. Prefer small, composable classes and Java records for immutable value objects. Avoid speculative abstractions.
+
+## Agent workflow
+1. Inspect current repository and issue, then identify the smallest coherent implementation increment.
+2. Write or update tests for acceptance criteria; implement; run the relevant tests and ./mvnw verify once bootstrap exists.
+3. Review the diff, report actual commands/results and unresolved risks. Update documentation if behavior changes.
+4. Work on a dedicated branch for nontrivial changes; do not merge, force-push, publish artifacts or change repository settings without owner authorization. Do not overwrite another agent's uncommitted changes.
+5. Keep changes scoped to the issue. If working in parallel, agree on ownership of files and interfaces first. Do not claim tests passed unless executed.
+
+## CLI contract
+Machine-readable JSON/JSONL output when explicitly requested; diagnostics and progress to stderr; stable exit codes; noninteractive operation by default for automation; explicit flags for external requests, budget and partial exports. Help and examples in English. Never require interactive approval for every rubric.
+
+## Data and API safety
+- Original datasets are immutable; verify source hashes, preserve rubric IDs, hierarchy, ordering, remedy codes and grades.
+- Use only synthetic or explicitly licensed fixtures in Git. Never commit actual private datasets, API keys, SQLite working files or generated translations.
+- Do not send source data externally until rights, provider configuration, explicit opt-in and budget have been established. Never process patient records.
+- Tests use deterministic mock providers or localhost WireMock; no paid or live calls by default. Explicit opt-in integration tests only.
+- Treat source text and model outputs as untrusted data. No tool-enabled translation models; validate response schema and ID mapping. Redact secrets and sensitive payloads.
+- Reserve cost before dispatch, checkpoint results, reconcile ambiguous in-flight requests. Do not silently retry potentially billable unknown outcomes.
+- Preserve quality flags and provenance. Automated checking never means human or clinical validation.
+
+## Completion
+Deliver code, tests, docs, acceptance evidence and a concise summary of remaining limitations. Do not implement beyond the requested milestone unless necessary and documented.
