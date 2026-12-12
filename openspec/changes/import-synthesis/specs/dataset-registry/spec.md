@@ -73,7 +73,7 @@ Each snapshot SHALL record three independent decisions: external processing, cro
 - **AND** the process exits with code 2
 
 ### Requirement: Idempotent registration
-Importing an input whose snapshot identity is already registered SHALL NOT create a snapshot or change stored rows. It SHALL report the existing snapshot reference and exit with code 0. If the given `--edition`, `--license-evidence` or `--rights` values differ from the recorded ones, the import SHALL be rejected with exit code 2, because M1 cannot amend registered metadata.
+Importing an input whose snapshot identity is already registered SHALL NOT create a snapshot or change stored rows. If the input passes the source stability checks, it SHALL report the existing snapshot reference and exit with code 0. If the given `--edition`, `--license-evidence` or `--rights` values differ from the recorded ones, the import SHALL be rejected with exit code 2, because M1 cannot amend registered metadata.
 
 #### Scenario: Repeated identical import
 - **GIVEN** a snapshot imported from `fixture.jsonl`
@@ -89,6 +89,17 @@ Importing an input whose snapshot identity is already registered SHALL NOT creat
 - **AND** the recorded rights are unchanged
 - **AND** the process exits with code 2
 
+### Requirement: Stability checked before reporting a registered snapshot
+Before reporting an already registered snapshot, the import SHALL apply the same source stability checks as a new import: the adapter's stability check before and after the input digest is computed, and unchanged size, file identity and modification time across that computation. A failed check SHALL exit with code 3, with empty stdout, no reported reference and no workspace change.
+
+#### Scenario: Input changes while an already registered snapshot is checked
+- **GIVEN** a snapshot imported from `fixture.jsonl`
+- **WHEN** the same file is imported again and its modification time changes while its digest is computed
+- **THEN** stderr states that the source changed during import
+- **AND** stdout is empty
+- **AND** the workspace still contains exactly one snapshot for that dataset, unchanged
+- **AND** the process exits with code 3
+
 ### Requirement: Snapshots are immutable
 A registered snapshot's metadata and rows SHALL never be modified or replaced. An input with a different digest SHALL be registered as a new snapshot of the same dataset, and existing snapshots stay unchanged.
 
@@ -97,3 +108,17 @@ A registered snapshot's metadata and rows SHALL never be modified or replaced. A
 - **WHEN** a fixture with one changed label is imported as dataset `demo`
 - **THEN** dataset `demo` has two snapshots with different references
 - **AND** the first snapshot's rows and content digest are unchanged
+
+### Requirement: Content digest over logical content
+Each published snapshot SHALL record a content digest that identifies its logical content as the adapter read it: the header fields, the source records in source order, the derived paths, eligibility and anomalies. The content digest SHALL NOT include the input file's SHA-256 digest, its size or name, the rights, edition, license evidence, import time or any workspace identifier. Physical identity SHALL remain in the snapshot identity and reference, which keep the input digest.
+
+#### Scenario: Same logical content in different file bytes
+- **GIVEN** two Synthesis-shaped files with the same rows and rowids that differ in their bytes, one built with page size 4096 and the other with page size 8192 and a different `user_version`
+- **WHEN** both are imported as dataset `demo` into one workspace
+- **THEN** dataset `demo` has two snapshots with different references
+- **AND** both snapshots have the same content digest
+
+#### Scenario: Content digest ignores registration metadata
+- **GIVEN** the same input imported into two empty workspaces, once with `--edition a --rights external-processing=permitted` and once without options, from copies with different file names
+- **WHEN** both imports complete
+- **THEN** both snapshots have the same content digest

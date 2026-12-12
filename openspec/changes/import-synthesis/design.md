@@ -9,7 +9,7 @@ M1 constraints come from ADR-001 (JDBC repositories, explicit transactions, plai
 ## Goals / Non-Goals
 
 **Goals:**
-- One import pipeline that is the same for every adapter: check paths, lock, fingerprint, read, stage, validate, derive paths and eligibility, re-fingerprint, publish. Adapters differ only in how they read.
+- One import pipeline that is the same for every adapter: check paths, lock, check stability and fingerprint, read, stage, validate, derive paths and eligibility, compute the content digest, re-check the source, publish. Adapters differ only in how they read.
 - Write in bounded batches, with no long transaction, while a snapshot stays invisible until published.
 - At most one mutating process per workspace, with crash recovery that never touches another process's work or any file the application does not own.
 - Deterministic content digests that make fixture tests reproducible regardless of SQLite file bytes.
@@ -58,24 +58,25 @@ Alternative: putting readers in `adapter.out` (classic "driven adapter") would c
 1. **Validate the request, without mutating anything:** dataset ID pattern, rights syntax, and the path checks of D13 (input exists and is a regular file, input not inside the workspace, input not identical to any existing managed file). Failures map to exit code 2. Nothing is created yet.
 2. **Lock:** create the workspace directory if it is missing, then acquire the exclusive workspace lock (D13). If another process holds it, fail with `WorkspaceRejected` (exit 3) without touching any other file. Every later step runs while the lock is held, and the lock is released in `finally`.
 3. **Re-check and recover:** repeat the D13 identity checks against managed files that may have appeared before the lock was acquired. Open or create the workspace and apply migrations (D5). Then remove abandoned `STAGING` snapshots in batched deletes and abandoned managed temporary files (D13). Holding the lock guarantees that both belong to a process that no longer runs.
-4. **Fingerprint** the input (SHA-256, size, file key and modification time), then look up the identity `(dataset, sha256, adapterId, adapterVersion)`. If it is already published, compare the metadata options: equal means report `ALREADY_REGISTERED` and exit 0, different means exit 2.
+4. **Fingerprint and check stability:** run the reader's source stability check (for Synthesis, no `-wal`, `-shm` or `-journal` beside the input, D4), take the input fingerprint (SHA-256, size, file key and modification time), then run the stability check again and compare size, file key and modification time with the values taken before hashing. Any failure is the hard error "source changed during import" or "source is not a stable snapshot" (exit 3). Then look up the identity `(dataset, sha256, adapterId, adapterVersion)`. If it is already published, compare the metadata options: equal means report `ALREADY_REGISTERED` and exit 0, different means exit 2. The `ALREADY_REGISTERED` path therefore never reports a snapshot for an input that was unstable while its digest was computed, and it writes nothing.
 5. **Stage:** insert a `STAGING` snapshot row, then stream the reader's records into the store in batches of 5,000 rows. Each batch is one transaction. Readers yield chapters, then all rubrics, then remedy links, then reference records. While rubrics stream, only the light graph nodes are kept in memory (D8). When the first remedy link arrives, the native-ID index is complete, so each link is resolved as it streams, and no second pass over links is needed.
-6. **Validate and derive:** run `GraphValidator` on the nodes. A hard error leads to the cleanup in step 9. Otherwise write the derived paths, eligibility (D14) and the anomalies in batches.
-7. **Re-fingerprint** the input. A different digest, size, file key or modification time, or a digest of the bytes the reader consumed that differs from step 4, is the hard error "source changed during import".
-8. **Publish:** compute the content digest (D7), then publish in one short transaction: set status `PUBLISHED`, the counts and the digest.
-9. **On any hard error,** delete the staged rows in batches, then the snapshot row, delete this run's managed temporary file, and rethrow `InputRejected`, which maps to exit code 3. The lock is released last.
+6. **Validate and derive:** run `GraphValidator` on the nodes. A hard error leads to the cleanup in step 10. Otherwise write the derived paths, eligibility (D14) and the anomalies in batches.
+7. **Content digest:** compute the content digest (D7) from the staged rows. It reads only the workspace, never the source.
+8. **Re-check the source** immediately before publishing: re-fingerprint the input and run the reader's stability check again. A different digest, size, file key or modification time, a digest of the bytes the reader consumed that differs from step 4, or a sidecar that appeared during the import is a hard error.
+9. **Publish** in one short transaction: set status `PUBLISHED`, the counts and the content digest.
+10. **On any hard error,** delete the staged rows in batches, then the snapshot row, delete this run's managed temporary file, and rethrow `InputRejected`, which maps to exit code 3. The lock is released last.
 
-`SourceReader` yields a typed stream of `SourceItem`s (`Chapter`, `Rubric`, `RemedyLinkRow`, `Reference`) and reports adapter metadata: ID, version, structure kind, source language, schema fingerprint and the SHA-256 of the input bytes it consumed. Readers throw `InputRejected` with a diagnostic that identifies the record by line, row key or native ID, never by label text.
+`SourceReader` yields a typed stream of `SourceItem`s (`Chapter`, `Rubric`, `RemedyLinkRow`, `Reference`) and reports adapter metadata: ID, version, structure kind, source language, schema fingerprint and the SHA-256 of the input bytes it consumed. It also exposes `checkSourceStable(Path input)`, an adapter-specific check that reads no content and throws `InputRejected` when the file is not a stable snapshot. The Synthesis reader checks for sidecar files (D4); the JSONL reader has nothing extra to check. The service, not the reader, decides when the check runs (steps 4 and 8), so the new-import and `ALREADY_REGISTERED` paths share it. Readers throw `InputRejected` with a diagnostic that identifies the record by line, row key or native ID, never by label text.
 
 ### D4 — Synthesis reading through a private copy
 
 The adapter never lets SQLite open the user's file:
-- It rejects the input if `<file>-wal`, `<file>-shm` or `<file>-journal` exists, because the committed content may not be in the main file alone.
+- It rejects the input if `<file>-wal`, `<file>-shm` or `<file>-journal` exists, because the committed content may not be in the main file alone. This is its `checkSourceStable` check. The service runs it before and after fingerprinting (D3 step 4), which also covers the `ALREADY_REGISTERED` path, and again after reading, immediately before publishing (D3 step 8). A sidecar created by another program while the import runs is therefore detected before anything is published or reported.
 - It copies the input byte by byte into a managed temporary file (D13) while hashing. The copy's digest is the consumed-bytes digest, and it must equal the step 4 digest.
 - It opens the copy with `jdbc:sqlite:file:<copy>?mode=ro&immutable=1` and `PRAGMA query_only=ON`, then runs `PRAGMA encoding` (must be `UTF-8`) and `PRAGMA quick_check` (must be `ok`).
 - It deletes the copy in a `finally` block. A copy left by a crash is removed by the next import under the lock.
 
-This rules out sidecar creation, locking and accidental writes by SQLite on the original, including for a WAL-mode database file, whose read-only open would otherwise need a `-shm` file. Step 7 still re-checks the original, to detect a concurrent change.
+This rules out sidecar creation, locking and accidental writes by SQLite on the original, including for a WAL-mode database file, whose read-only open would otherwise need a `-shm` file. Step 8 still re-checks the original and its sidecars, to detect a concurrent change.
 
 Alternative: opening the original with `mode=ro` was rejected, because it can create `-shm` files for WAL-mode databases, and it couples correctness to locking semantics on a file we do not own. The cost of the copy is temporary disk space of one input size (about 200 MB for the inspected snapshot), which is acceptable for a local single-user tool.
 
@@ -175,7 +176,7 @@ There is no REAL tag: M1 contracts admit no floating-point values. A record is t
 
 **Path digest.** It is computed over the TEXT `repertory-path-v1`, followed by a LIST with one element per row from the root to the row, both included. Each element is a LIST of two values: the native ID, typed as read, and the source text. Flat rows and `UNRESOLVED` rows have no path digest.
 
-**Content digest.** It is computed over the TEXT `repertory-content-v1`, then a header record (`dataset_id`, `adapter_id`, `adapter_version`, `structure_kind`, `source_language`, `schema_fingerprint`, `input_sha256`), then sections in this fixed order, each record in ascending source position, and finally the byte `0xFF`:
+**Content digest.** It is computed over the TEXT `repertory-content-v1`, then a header record (`dataset_id`, `adapter_id`, `adapter_version`, `structure_kind`, `source_language`, `schema_fingerprint`), then sections in this fixed order, each record in ascending source position, and finally the byte `0xFF`:
 
 | Section | Fields in order |
 |---|---|
@@ -186,7 +187,13 @@ There is no REAL tag: M1 contracts admit no floating-point values. A record is t
 | `reference` | table name, source position, every contract column in name order (tables in name order) |
 | `anomaly` | sequence, type, row keys as LIST, native ID, line, detail |
 
-Absent values are NULL, never an empty string. Rights, edition, license evidence, file name, import time and workspace identifiers are excluded, so the digest describes content only and is identical across workspaces. `dataset_snapshot.content_digest_version` stores `canon-v1`.
+Absent values are NULL, never an empty string. The input digest, file size, rights, edition, license evidence, file name, import time and workspace identifiers are excluded, so the digest describes content only and is identical across workspaces.
+
+**Physical versus logical identity.** The two identities answer different questions and are kept apart:
+- *Snapshot identity* `(dataset, input_sha256, adapter, adapter_version)` and the snapshot reference identify the physical input. They keep `input_sha256`, so a file whose bytes differ is always a new snapshot (`Snapshots are immutable`), and an unchanged file is `ALREADY_REGISTERED`.
+- *Content digest* identifies the logical content as the adapter read it. It excludes `input_sha256`, so two SQLite files with different bytes but equal contracted content (for example after a different `page_size`, a changed `user_version`, a rebuilt index or free pages) have the same content digest, while still being two snapshots with different references. Comparing content digests is how later milestones and the tests tell "same data, different file" apart from "changed data".
+
+`dataset_snapshot.content_digest_version` stores `canon-v1`.
 
 **Input digest:** over the raw file bytes. **Schema fingerprint:** the `canon-v1` digest of a LIST of tables in name order, each a LIST of `(name, columns)` where columns is a LIST of `(name, declared type in lower case, primary-key position)` in name order, plus the per-column allowed storage classes.
 
@@ -244,11 +251,12 @@ JSON output is rendered by Jackson from renderer-local records with explicit pro
 
   Variants come from small SQL patch scripts: a missing column, an extra column, a changed declared type, a `WITHOUT ROWID` rubric table, a REAL value in `level`, an invalid UTF-8 blob cast to text, and a cycle. The `-wal` case creates an empty sidecar file.
 - **JSONL fixtures:** `src/test/resources/fixtures/jsonl/*.jsonl`, one valid tree, one flat file (with labeled and unlabeled rows), a tree whose children precede their parents, and one file per error case. `examples/rubrics.jsonl` is imported as is.
+- **Physical versus logical identity:** the Synthesis fixture is built twice, once with `PRAGMA page_size=4096` and once with `page_size=8192` and a different `user_version`. The two files differ in SHA-256 but hold the same rows with the same rowids. Both are imported as dataset `demo`: the test asserts two snapshots with different references and an identical content digest.
 - **Golden values:** expected counts and content digests are constants in the tests, and listed in `src/test/resources/fixtures/README.md` with the reason for each value.
 - **Unit tests:** `GraphValidator` (including shuffled input and the depth limit), eligibility propagation, `CoverageCalculator`, the `canon-v1` encoder (one test per tag, boundary ambiguity cases, integer versus text native IDs), the digests, the strict decoding and the migration runner (checksum mismatch, unknown version, idempotent reopen).
 - **Integration tests (in-process CLI):** every spec scenario, including:
   - crash cleanup: a `STAGING` row inserted directly, plus an orphaned managed temporary file
-  - source mutation: an `InputFingerprinter` that returns a different digest after reading, and an input replaced by rename during import
+  - source mutation: an `InputFingerprinter` that returns a different digest after reading, an input replaced by rename during import, a `-wal` sidecar created after reading and before publishing (through a test reader hook), and the same mutations on the `ALREADY_REGISTERED` path (a sidecar beside a registered input, and a fingerprinter whose modification time changes while hashing), each asserting exit 3, empty stdout and an unchanged workspace
   - path safety: symbolic links, hard links, an input inside the workspace and inside `tmp/`, and foreign or symlinked entries in `tmp/`
   - byte-identical coverage output and an unchanged workspace file
 - **Concurrency tests (Failsafe, separate processes):** a test-only `WorkspaceLockHolder` main class, launched with the test class path, acquires the lock, stages a `STAGING` row and a managed temporary file, prints `READY` and waits on stdin. While it waits, a second import through `java -jar` must exit 3 and leave the holder's rows and file intact, and `coverage` must still report only published snapshots. After `destroyForcibly()` on the holder (crash), the next import succeeds and removes the abandoned row and file. An in-process test covers two threads, where the second sees the lock as held.
@@ -272,7 +280,7 @@ JSON output is rendered by Jackson from renderer-local records with explicit pro
 
 The input is only ever opened with `READ`. No operation creates, renames or deletes anything outside the workspace directory.
 
-**Concurrent source changes.** The input is fingerprinted by SHA-256, size, file key and modification time before reading (D3 step 4). The reader's consumed-bytes digest must equal the first digest, and the full fingerprint is taken again after reading (step 7). Any difference, including replacement by rename, which changes the file key, rejects the import with exit 3.
+**Concurrent source changes.** The input is fingerprinted by SHA-256, size, file key and modification time before reading (D3 step 4). The reader's consumed-bytes digest must equal the first digest, and the full fingerprint and the adapter's stability check are taken again after reading, immediately before publishing (step 8). Any difference, including replacement by rename, which changes the file key, or a sidecar that appeared, rejects the import with exit 3. The `ALREADY_REGISTERED` path runs the same stability check and metadata comparison around its fingerprint (step 4) before it reports anything.
 
 Alternative: a lock row inside `workspace.sqlite` was rejected, because a crashed holder leaves the row behind, and that would need timeouts or PID liveness checks. The operating-system lock is released automatically.
 

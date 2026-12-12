@@ -7,7 +7,7 @@ Imports a Synthesis repertory SQLite file as an explicit-parent snapshot. It nev
 ## ADDED Requirements
 
 ### Requirement: Source never opened in place
-The `synthesis` adapter SHALL never let SQLite open the input in place. It SHALL read a read-only private copy made inside the workspace and remove that copy when the import ends. It SHALL reject the input with exit code 3, publishing nothing, when a `-wal`, `-shm` or `-journal` file sits next to it.
+The `synthesis` adapter SHALL never let SQLite open the input in place. It SHALL read a read-only private copy made inside the workspace and remove that copy when the import ends. It SHALL reject the input with exit code 3, publishing and reporting nothing, when a `-wal`, `-shm` or `-journal` file sits next to it.
 
 #### Scenario: Pending write-ahead log
 - **GIVEN** a Synthesis-shaped file with a `-wal` file beside it
@@ -19,6 +19,24 @@ The `synthesis` adapter SHALL never let SQLite open the input in place. It SHALL
 #### Scenario: Private copy removed
 - **WHEN** a Synthesis-shaped input is imported successfully or rejected
 - **THEN** no copy of it remains in the workspace afterwards
+
+### Requirement: Sidecar files rechecked
+The sidecar check SHALL run before the input digest is computed, again after it is computed, and again after the source has been read, immediately before the snapshot is published. It SHALL also run when the input is already registered, before the existing snapshot is reported.
+
+#### Scenario: Sidecar appears during import
+- **GIVEN** a Synthesis-shaped file with no sidecar files
+- **WHEN** it is imported with `--adapter synthesis` and a `-wal` file is created beside it after reading finishes and before publishing
+- **THEN** stderr states that the source is not a stable snapshot
+- **AND** no snapshot is published and no staged rows remain
+- **AND** the process exits with code 3
+
+#### Scenario: Sidecar beside an already registered input
+- **GIVEN** a Synthesis-shaped file that is already registered as a snapshot
+- **AND** a `-journal` file that now sits beside it
+- **WHEN** the same file is imported again with the same options
+- **THEN** stderr states that the source is not a stable snapshot
+- **AND** stdout is empty and the existing snapshot is unchanged
+- **AND** the process exits with code 3
 
 ### Requirement: Stable and consistent source
 The adapter SHALL reject the input with exit code 3, publishing nothing, when the database text encoding is not UTF-8, when the SQLite quick integrity check fails, or when the copy's digest, or the input's SHA-256 digest, size, file identity or modification time taken after reading, differs from the values taken before reading.
