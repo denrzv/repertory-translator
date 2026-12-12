@@ -40,7 +40,7 @@ The default logging configuration SHALL NOT write log files or send log events t
 - **THEN** the working directory remains empty
 
 ### Requirement: Credential masking in log output
-Before writing a log event, the application SHALL mask credential-like values, so that a credential passed into a log message or exception by mistake is never written verbatim. Masked values include bearer tokens, authorization header values, and API-key-shaped tokens.
+Before writing a log event, the application SHALL mask credential-like values, so that a credential passed into a log message or exception by mistake is never written verbatim. Masked values include bearer tokens, authorization header values, API-key-shaped tokens and the values of secret parameters such as `password`, `token` and `api_key`. A quoted value, in double or single quotes, SHALL be masked up to its closing quote, including any spaces, scheme names or separators inside the quotes.
 
 #### Scenario: Bearer token in a log message
 - **WHEN** a log event contains `Authorization: Bearer abc123SECRETxyz`
@@ -50,6 +50,16 @@ Before writing a log event, the application SHALL mask credential-like values, s
 #### Scenario: API-key-shaped token in a log message
 - **WHEN** a log event contains the token `sk-proj-ABCDEFGHIJKLMNOPQRSTUV`
 - **THEN** the written log line does not contain that token
+- **AND** the written log line contains a redaction marker in its place
+
+#### Scenario: Quoted authorization value in a log message
+- **WHEN** a log event contains `{"Authorization": "Basic dXNlcjpwYXNz"}`
+- **THEN** the written log line does not contain `dXNlcjpwYXNz`
+- **AND** the written log line contains a redaction marker in its place
+
+#### Scenario: Single-quoted secret assignment in a log message
+- **WHEN** a log event contains `password='correct horse'`
+- **THEN** the written log line contains neither `correct` nor `horse`
 - **AND** the written log line contains a redaction marker in its place
 
 #### Scenario: Exception message containing a credential at debug level

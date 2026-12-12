@@ -46,7 +46,7 @@ Dependencies SHALL point inward only:
 - Adapters depend only on `application` and `domain`.
 - Only `bootstrap` may depend on every layer, because it wires them together.
 
-Adapters SHALL NOT depend on other adapters.
+Adapters SHALL NOT depend on other adapters; in particular, an inbound adapter SHALL NOT depend on an outbound adapter.
 
 #### Scenario: Domain referencing an adapter
 - **GIVEN** a domain class that references a class in an adapter package
@@ -55,6 +55,19 @@ Adapters SHALL NOT depend on other adapters.
 
 #### Scenario: Inbound adapter referencing an outbound adapter
 - **GIVEN** a class in an inbound adapter that references a class in an outbound adapter
+- **WHEN** the build runs its verification
+- **THEN** verification fails and reports the violating dependency
+
+### Requirement: Independent adapters
+Each sub-package of `adapter.in` and each sub-package of `adapter.out` is a distinct adapter. Distinct inbound adapters SHALL NOT depend on each other, and distinct outbound adapters SHALL NOT depend on each other.
+
+#### Scenario: Inbound adapter referencing another inbound adapter
+- **GIVEN** a class in one inbound adapter package that references a class in a different inbound adapter package
+- **WHEN** the build runs its verification
+- **THEN** verification fails and reports the violating dependency
+
+#### Scenario: Outbound adapter referencing another outbound adapter
+- **GIVEN** a class in one outbound adapter package that references a class in a different outbound adapter package
 - **WHEN** the build runs its verification
 - **THEN** verification fails and reports the violating dependency
 

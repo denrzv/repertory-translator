@@ -7,7 +7,9 @@ import com.tngtech.archunit.core.importer.ClassFileImporter;
 import com.tngtech.archunit.lang.ArchRule;
 import com.tngtech.archunit.lang.EvaluationResult;
 import fixtures.arch.UnlayeredClass;
+import fixtures.arch.adapter.in.batch.BatchAdapter;
 import fixtures.arch.adapter.in.cli.InboundUsesOutbound;
+import fixtures.arch.adapter.in.watch.WatchUsesBatch;
 import fixtures.arch.adapter.out.alpha.AlphaAdapter;
 import fixtures.arch.adapter.out.beta.BetaAdapter;
 import fixtures.arch.application.ApplicationUsesHttp;
@@ -61,6 +63,12 @@ class ArchitectureRulesNonVacuityTest {
     void layeringDetectsInboundAdapterDependingOnOutboundAdapter() {
         assertViolates(FIXTURE_RULES.layeredArchitecture(), fixtures(InboundUsesOutbound.class, BetaAdapter.class),
                 InboundUsesOutbound.class.getName());
+    }
+
+    @Test
+    void sliceRuleDetectsInboundAdaptersDependingOnEachOther() {
+        assertViolates(FIXTURE_RULES.inboundAdaptersIndependent(), fixtures(WatchUsesBatch.class, BatchAdapter.class),
+                WatchUsesBatch.class.getName());
     }
 
     @Test

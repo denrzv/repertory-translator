@@ -145,6 +145,18 @@ class CliContractTest {
     }
 
     @Test
+    void quotedCredentialInPositionalArgumentIsMasked() {
+        // Regression for review finding MAJOR-01.
+        Result result = run("Authorization: \"Basic dXNlcjpwYXNz\"", "password='hunter2'");
+
+        assertThat(result.exitCode()).isEqualTo(ExitCodes.USAGE);
+        assertThat(result.err()).contains("Unmatched argument")
+                .doesNotContain("dXNlcjpwYXNz")
+                .doesNotContain("hunter2")
+                .contains("[REDACTED]");
+    }
+
+    @Test
     void optionValueIsNeverEchoed() {
         Result result = run("--api-key=hunter2-not-key-shaped");
 

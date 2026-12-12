@@ -49,7 +49,7 @@ stdout carries command results only (help, version, and later JSON/JSONL output)
 
 ### Diagnostics and credentials
 
-- Every stderr line passes through one redacting channel. Bearer tokens, authorization headers, DeepL keys, `sk-` keys and `api_key=`/`token=`-style values are replaced by `[REDACTED]`.
+- Every stderr line passes through one redacting channel. Bearer tokens, authorization headers, DeepL keys, `sk-` keys and `api_key=`/`token=`/`password=`-style values are replaced by `[REDACTED]`. Quoted values, in double or single quotes (`Authorization: "Basic …"`, `password='…'`, JSON), are masked up to the closing quote.
 - Rejected options are named without their value. `--name=value` is reported as `--name=[REDACTED]`, whatever the value is.
 - Internal failures print one line naming only the exception type. Exception messages, causes and stack traces are never shown by default.
 - Run with `java -Drepertory.log.level=DEBUG -jar …` to see details. Debug output is redacted too.

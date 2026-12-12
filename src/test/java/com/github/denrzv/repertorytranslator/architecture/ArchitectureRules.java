@@ -63,11 +63,22 @@ final class ArchitectureRules {
                 .whereLayer("Bootstrap").mayNotBeAccessedByAnyLayer();
     }
 
-    /** Rule 2: outbound adapters do not depend on each other. */
+    /** Rule 2a: distinct inbound adapters (sub-packages of {@code adapter.in}) do not depend on each other. */
+    ArchRule inboundAdaptersIndependent() {
+        return adaptersIndependent("adapter.in");
+    }
+
+    /** Rule 2b: distinct outbound adapters (sub-packages of {@code adapter.out}) do not depend on each other. */
     ArchRule outboundAdaptersIndependent() {
-        return slices().matching(base + ".adapter.out.(*)..")
+        return adaptersIndependent("adapter.out");
+    }
+
+    private ArchRule adaptersIndependent(String side) {
+        return slices().matching(base + "." + side + ".(*)..")
+                .namingSlices(side + " adapter '$1'")
                 .should().notDependOnEachOther()
-                .allowEmptyShould(true);
+                .allowEmptyShould(true)
+                .as("distinct " + side + " adapters do not depend on each other");
     }
 
     /** Rule 3: the domain depends only on the Java standard library (minus networking, SQL and desktop APIs). */

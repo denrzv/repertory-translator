@@ -94,7 +94,8 @@ Alternative considered: creating packages only when they get code. That was reje
   - `Authorization:` / `Bearer` values
   - `DeepL-Auth-Key` values
   - `sk-`-prefixed keys
-  - `api_key`/`auth_key`/`token` query or assignment values
+  - `api_key`/`auth_key`/`token`/`secret`/`password` query or assignment values
+  - quoted values of the authorization header and of those parameters, in double or single quotes and with quoted names as in JSON (`"Authorization": "Basic …"`, `password='a b'`). The quoted span is masked as a whole up to its closing quote on the same line, honouring backslash escapes, and the quotes are kept. This rule runs first, so a scheme, space, comma or semicolon inside the quotes cannot end the masked span early (review finding MAJOR-01). An unterminated quote falls back to the unquoted rules. All rules are idempotent.
 - Redaction is not a substitute for not logging secrets. The primary rule, from AGENTS.md, stays "never log credentials or payloads".
 - Logback's own status messages stay silent on a valid configuration. A test asserts that `--help` produces an empty stderr.
 
@@ -122,12 +123,12 @@ Alternatives considered:
 
 In `src/test/java/.../architecture/ArchitectureTest.java`:
 
-**Import.** Classes are imported from the production output directory itself, not by package name. Surefire passes `${project.build.outputDirectory}` as the system property `architecture.classes.dir`, and the test calls `new ClassFileImporter().importPath(dir)`. A class compiled into any package, including outside `com.github.denrzv.repertorytranslator`, is therefore analyzed. A guard assertion fails the test when the import is empty or lacks `bootstrap.Main`, which catches a wrong or missing path.
+**Import.** Classes are imported from the production output directory itself, not by package name. Surefire passes `${project.build.outputDirectory}` as the system property `architecture.classes.dir`, and the test calls `new ClassFileImporter().importPath(dir)`. A class compiled into any package, including outside `com.github.denrzv.repertorytranslator`, is therefore analyzed. A guard assertion fails the test when the import is empty or lacks `bootstrap.Main`, which catches a wrong or missing path. Code-source locations are converted with `URL.toURI()`, never `URL.getPath()`, which keeps percent-escapes and breaks on paths with spaces, non-ASCII characters or Windows drive letters (review finding MINOR-01).
 
 Rules:
 0. Package placement: every imported class resides in `..repertorytranslator.(domain|application|adapter.in|adapter.out|bootstrap)..`. Base-package and foreign-package classes fail. `package-info` classes are included, so they must sit in a layer too.
 1. The layered architecture from the `architecture-boundaries` spec, with optional layers.
-2. No dependencies between sub-packages of `adapter.out` or between `adapter.in` and `adapter.out`.
+2. No dependencies between `adapter.in` and `adapter.out` (layer rule), and none between distinct sub-packages of `adapter.in` or between distinct sub-packages of `adapter.out` (two slice rules, review finding MINOR-02).
 3. The domain depends only on `java..` packages, excluding `java.net..`, `java.sql..`, `java.awt..` and `javax.swing..`.
 4. Classes outside `..adapter.out..` do not depend on `java.net.http..`, `java.net.URL#openConnection`, `java.net.Socket` or `HttpURLConnection`.
 5. No classes in `org.springframework..` are referenced.

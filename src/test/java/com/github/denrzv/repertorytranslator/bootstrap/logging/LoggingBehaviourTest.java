@@ -112,6 +112,18 @@ class LoggingBehaviourTest {
     }
 
     @Test
+    void quotedCredentialsAreMaskedInMessages() {
+        // Regression for review finding MAJOR-01.
+        LoggerFactory.getLogger("test").warn("request headers {\"Authorization\": \"Basic dXNlcjpwYXNz\"}");
+        LoggerFactory.getLogger("test").warn("config password='correct horse'");
+
+        assertThat(stderr()).doesNotContain("dXNlcjpwYXNz")
+                .doesNotContain("correct")
+                .doesNotContain("horse")
+                .contains(Redactor.MARKER);
+    }
+
+    @Test
     void credentialsAreMaskedInStackTracesAtDebug() throws JoranException {
         System.setProperty(LEVEL_PROPERTY, "DEBUG");
         reconfigure();

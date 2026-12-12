@@ -7,6 +7,7 @@ import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.domain.JavaClasses;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
 import java.io.IOException;
+import java.net.URISyntaxException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Set;
@@ -71,12 +72,13 @@ class ArchitectureTest {
     }
 
     @Test
-    void guardRejectsEmptyOrWrongInput(@TempDir Path empty) throws IOException {
+    void guardRejectsEmptyOrWrongInput(@TempDir Path empty) throws URISyntaxException {
         assertThatThrownBy(() -> importAndGuard(empty, RULES.entryPoint()))
                 .hasMessageContaining("contains no classes");
         assertThatThrownBy(() -> importAndGuard(empty.resolve("missing"), RULES.entryPoint()))
                 .hasMessageContaining("not a directory");
-        Path testClasses = Path.of(ArchitectureTest.class.getProtectionDomain().getCodeSource().getLocation().getPath());
+        // Via URI, not URL.getPath(): the path form keeps percent-escapes (spaces, non-ASCII) and breaks on Windows.
+        Path testClasses = Path.of(ArchitectureTest.class.getProtectionDomain().getCodeSource().getLocation().toURI());
         assertThatThrownBy(() -> importAndGuard(testClasses, RULES.entryPoint()))
                 .hasMessageContaining("lacks the entry point");
     }
@@ -89,6 +91,11 @@ class ArchitectureTest {
     @Test
     void dependenciesPointInward() {
         RULES.layeredArchitecture().check(production);
+    }
+
+    @Test
+    void inboundAdaptersDoNotDependOnEachOther() {
+        RULES.inboundAdaptersIndependent().check(production);
     }
 
     @Test

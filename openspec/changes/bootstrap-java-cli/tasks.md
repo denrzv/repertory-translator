@@ -117,6 +117,13 @@
 - [x] 8.5 Document installation, local commands, the pre-commit hook, redaction and the exception policy in `README.md`; add the secret-scanning rules to `AGENTS.md` and the hook setup to `docs/development-workflow.md`. Update the `build-verification` delta spec, the design (D12) and the proposal. Verify with `openspec validate bootstrap-java-cli --strict`.
 - [x] 8.6 Push to the pull-request branch and confirm that the `Secret scan` workflow passes on both the push and the pull-request runs. Record the run URLs in the pull request description. Evidence for commit `f18c826`: Secret scan push run 48967719425 and pull_request run 48967722973 succeeded, and CI run 48967723044 succeeded (https://github.com/denrzv/repertory-translator/actions/runs/<id>).
 
+## 9. Independent review findings
+
+- [x] 9.1 MAJOR-01: mask quoted authorization values and single-quoted secret assignments in `Redactor` (design D4), with the quotes kept and the whole quoted span masked. Add regression tests in `RedactorTest` (double- and single-quoted headers, JSON-quoted names, scheme followed by a quoted token, single-quoted assignments with spaces and separators, escaped quotes, an unterminated quote, idempotence, unchanged ordinary quoted text), `CliContractTest` (quoted values in a positional argument) and `LoggingBehaviourTest` (quoted values in log messages). Verify that the new tests fail against the previous `Redactor` (15 failures) and pass with the fix.
+- [x] 9.2 MINOR-01: in `ArchitectureTest`, convert the code-source location with `URL.toURI()` instead of `URL.getPath()`. Verify with `./mvnw -B test -Dtest='Architecture*'`.
+- [x] 9.3 MINOR-02: add the slice rule "distinct inbound adapters do not depend on each other" next to the outbound rule, with the production check in `ArchitectureTest` and the violating fixture `fixtures.arch.adapter.in.watch.WatchUsesBatch` → `fixtures.arch.adapter.in.batch.BatchAdapter` in the non-vacuity test. Verify that the non-vacuity test fails when the rule targets the wrong packages, and that the spec has scenarios for both slice rules.
+- [x] 9.4 Run `./mvnw -B -ntp clean verify`, `openspec validate --all --strict`, `gitleaks git --redact .` and `scripts/verify-secret-scanning.sh`, push, and confirm that the `CI` and `Secret scan` checks pass. Record the evidence in the pull request description.
+
 ## Workflow follow-up
 
 - The second agent performs the read-only implementation review on the draft pull request, as described in `docs/development-workflow.md`. Resolve the findings, and CI re-runs on each push.
