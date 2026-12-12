@@ -3,6 +3,11 @@ schema: spec-driven
 context: |
   Repertory Translator is a local-first CLI for batch translation of historical
   English and German repertory rubric labels into Russian.
+  Discovery is complete. Follow docs/roadmap.md by milestone, starting with
+  M0 bootstrap-java-cli (#1). No import or translation implementation in M0.
+  Later stages fill missing Synthesis labels in chapters 2-42, preserve supplied
+  Russian originals, audit separately, defer Old Symptoms, build contextual
+  memory and export JSONL and SQLite sidecars. Publicum and Kent DE use flat paths.
   Write all project artifacts in English.
   Read AGENTS.md, README.md, docs/PRD.md, docs/architecture.md,
   docs/translation-quality.md and accepted ADRs as relevant.

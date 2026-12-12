@@ -27,3 +27,9 @@ Machine-readable JSON/JSONL output when explicitly requested; diagnostics and pr
 
 ## Completion
 Deliver code, tests, docs, acceptance evidence and a concise summary of remaining limitations. Do not implement beyond the requested milestone unless necessary and documented.
+
+## Approved localization scope
+
+Discovery is complete. Start from the current milestone in docs/roadmap.md and its linked issue. Use the local acceptance criteria when GitHub is inaccessible. M0 covers bootstrap only. Read docs/datasets.md and the relevant discovery notes from M1 onward. Keep all project artifacts in English.
+
+Treat native IDs as source values. Preserve duplicate rows and quarantine ambiguous references. Synthesis defaults to missing labels in chapters 2–42. Audit supplied translations separately without overwriting them. Defer Old Symptoms. Keep memory evidence, glossary approval and cache identity separate. Restrict reuse and export by rights scope. Never commit actual localizations or benchmark extracts. Export separate JSONL and SQLite files. Do not repeat discovery unless a snapshot or input contract changes.

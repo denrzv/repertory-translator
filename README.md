@@ -1,33 +1,24 @@
 # Repertory Translator
 
-Local-first batch translation of historical homeopathic repertory datasets from English and German into Russian. Preserve source rubric IDs, hierarchy, remedy codes, grades and references.
+Local-first CLI for Russian localization of English and German historical repertories. The project will preserve original records, reuse permitted translations and export separate JSONL and SQLite localizations.
 
-**Status:** planning / pre-MVP. No translation engine implemented.
+**Planning baseline approved. Dataset discovery complete. No application code delivered yet.**
 
-## Goal
-Automatically translate entire datasets with little or no manual review; optionally select individual terms, rubric IDs or subtrees for translation and correction. Produce auditable localization sidecars for a separate multilingual repertory application.
+## Start with M0
 
-## Workflow
-Register and inspect source → normalize → dry-run cost estimate → resumable batch translation → automated quality checks and bounded repair → optional targeted review → export.
+1. Read [issue #1](https://github.com/denrzv/repertory-translator/issues/1) and the [Codex and Claude Code guide](docs/development-workflow.md). The project includes OpenSpec 2.4.0 skills for both agents.
+2. Propose `bootstrap-java-cli` on a dedicated branch and review its artifacts before applying. M0 requires no source files, provider keys or translation jobs.
+3. Follow the [roadmap](docs/roadmap.md) in milestone order. GitHub issue numbers reflect creation order.
 
-## Stack
-Java 25 LTS, Maven Wrapper, Picocli, Java HttpClient, Jackson (JSON/YAML), SQLite JDBC, versioned SQL migrations, SLF4J/Logback, virtual threads with bounded concurrency, JUnit 5, AssertJ, WireMock, ArchUnit, GitHub Actions. No Spring Boot or HTTP server in the MVP. Exact dependency versions will be pinned and compatibility tested during bootstrap.
+## Product decisions
 
-## Development workflow
-Use standard OpenSpec (built-in spec-driven schema, core profile) with Codex and Claude Code. GitHub Issues remain the backlog. See [setup and workflow](docs/development-workflow.md) and [project configuration](openspec/config.yaml). Official skills must be initialized using the OpenSpec CLI; do not recreate them manually.
+Start with missing Synthesis labels in chapters 2–42. Preserve supplied Russian text and audit it separately. Keep Old Symptoms as a deferred reference. Build portable, evidence-backed translation memory under the applicable permissions. Pilot Sleep, then prioritize high-impact parents. Extend to flat Publicum and Kent DE paths after the first export. Boericke prose is deferred.
 
-## Design documents
-- [Product requirements](docs/PRD.md)
-- [Architecture and data model](docs/architecture.md)
-- [ADR-001: Java CLI and storage](docs/adr/001-java-cli.md)
-- [Translation and quality policy](docs/translation-quality.md)
-- [Dataset onboarding](docs/datasets.md)
-- [Implementation roadmap](docs/roadmap.md)
-- [Example configuration](examples/config.yaml)
-- [Canonical rubric example](examples/rubrics.jsonl)
+## Design and evidence
 
-## Scope and safeguards
-Translation utility only, not a medical diagnosis or treatment engine. Historical homeopathic content and machine translations are not clinically validated. Accurate translation does not establish efficacy. Never upload patient records. Verify dataset rights for processing and redistribution. Credentials, real datasets and outputs remain local by default. Preserve all original data unchanged.
+- [Requirements](docs/PRD.md) · [Architecture and decisions](docs/architecture.md) · [Domain model](docs/domain-model.md) · [SQLite design](docs/database-schema.md)
+- [Datasets](docs/datasets.md) · [Synthesis](docs/discovery/synthesis.md) · [OOREP](docs/discovery/oorep.md)
+- [Memory](docs/translation-memory.md) · [Strategies](docs/translation-strategies.md) · [Quality](docs/translation-quality.md)
+- [Example configuration](examples/config.yaml) · [Synthetic JSONL](examples/rubrics.jsonl)
 
-## Current assumptions
-Boericke is the intended first candidate; actual user-owned source formats, editions, sizes and licenses are not yet inspected. Start with synthetic JSONL fixtures and add source-specific adapters after inspection. Translation providers, pricing and quality thresholds are configurable and must be tested before full runs.
+Java 25 LTS, Maven Wrapper, Picocli, SQLite JDBC, Java HttpClient and Jackson. Single-module modular monolith. This is a translation utility. Historical content and machine translations have no clinical validation. Keep patient data, real databases, translation memories, outputs and credentials outside Git. External processing requires confirmed permissions, explicit opt-in and a budget.
