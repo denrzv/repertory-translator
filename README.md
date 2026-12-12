@@ -32,7 +32,7 @@ java -jar target/repertory-translator-0.1.0-SNAPSHOT.jar --help
 | Platform | Status |
 |---|---|
 | Linux x64, JDK 25 | Verified locally and covered by CI (including network isolation) |
-| macOS arm64 (Apple Silicon), JDK 25 | Covered by CI; not verified locally |
+| macOS arm64 (Apple Silicon), JDK 25 | Verified in CI (credential-free, not network-isolated); not verified locally |
 | Windows | Not verified (`mvnw.cmd` is committed but untested) |
 
 CI runs on pushes to `main` and on every pull request, including drafts. Run results are recorded in the pull request.

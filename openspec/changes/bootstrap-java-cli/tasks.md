@@ -97,7 +97,7 @@
   - verify the workflow YAML parses, that every `uses:` is pinned to a 40-character SHA, and that no secret is referenced
 - [x] 6.2 Add the Linux-only isolated re-verification step from design D6 (namespace with only loopback, failing preflight, then `./mvnw -o verify` as the runner user). Verify the snippet locally in a Linux namespace where possible (root container: isolation preflight fails as expected and offline verify passes), and record that the `sudo`/`setpriv` handling is confirmed by task 6.4.
 - [x] 6.3 Add a "Troubleshooting environments" section to `docs/development-workflow.md` with the cloud `/etc/mavenrc` / `MAVEN_SKIP_RC` note and the optional older-JDK check from the design appendix. The "Apply and review" draft-pull-request sequence (design D11) was already aligned during planning. Verify that the doc still matches D11 and that the README contains no environment-specific notes.
-- [ ] 6.4 Push the branch and open a **draft** pull request referencing #1 (authorized by the owner through review finding MAJOR-01). Confirm that both matrix jobs and the isolated Linux step pass. Record the run URL and per-job results in the pull request description. If the isolated step fails for runner reasons, switch to the Docker `--network none` fallback from D6 and re-run.
+- [x] 6.4 Push the branch and open a **draft** pull request referencing #1 (authorized by the owner through review finding MAJOR-01). Confirm that both matrix jobs and the isolated Linux step pass. Record the run URL and per-job results in the pull request description. If the isolated step fails for runner reasons, switch to the Docker `--network none` fallback from D6 and re-run.
 
 ## 7. Final verification
 
@@ -106,7 +106,7 @@
   - no source adapters, migrations, SQLite, Jackson, provider code or Spring in `pom.xml` or `src/`
   - no dataset, credential or generated output files tracked (`git status`, `git ls-files`)
   - verify by inspecting the diff and running `./mvnw dependency:tree`
-- [ ] 7.3 Run `openspec validate bootstrap-java-cli --strict`, then review the diff against issue #1's acceptance criteria and each spec scenario, with the draft pull request's CI results as evidence. Record unmet items and the documented limitations (Linux-only isolation, unverified Windows, non-key-shaped positional secrets) in the review summary.
+- [x] 7.3 Run `openspec validate bootstrap-java-cli --strict`, then review the diff against issue #1's acceptance criteria and each spec scenario, with the draft pull request's CI results as evidence. Record unmet items and the documented limitations (Linux-only isolation, unverified Windows, non-key-shaped positional secrets) in the review summary.
 
 ## Workflow follow-up
 
