@@ -35,3 +35,26 @@ together, and explain why in the commit.
 The `error-*.jsonl` files each trigger one hard error and are asserted by `JsonlImportTest`. Cases that need
 bytes a text file cannot hold reliably (a byte order mark, invalid UTF-8 at line 7, CRLF endings) are built in
 the test itself.
+
+## Synthesis fixture (`fixtures/synthesis/`)
+
+`base.sql` mirrors the verified declared schema of design D4, including its three views and indexes, plus one
+table outside the allowlist. `SynthesisFixture` builds it into a `@TempDir` (page size 4096, `user_version` 0,
+UTF-8); the database file itself is never committed. Each script in `patches/` applies one drift or data error
+on top of the base script and is asserted by `SynthesisImportTest`.
+
+| Value | Golden |
+|---|---:|
+| Rubric rows | 16 |
+| Chapters | 4 (1, 2, 3, 43) |
+| Remedy links | 7 |
+| Reference records | 8 (2 authors, 2 notes, 3 remedies, 1 image) |
+| Anomalies | 1 each of `DUPLICATE_NATIVE_ID`, `LEVEL_MISMATCH`, `CHAPTER_MISMATCH`, `AMBIGUOUS_REFERENCE`, `MISSING_REFERENCE`, `GRADE_OUT_OF_RANGE` |
+| Quarantined rows / links | 6 / 3 |
+| Main scope labels (rows, labeled, gaps) | 13, 9, 4 |
+| Schema fingerprint (contract version 1) | `1e73dd22c24b87c0589bae1c24ddbcd5cf9a70cf40f9d246d4478a7fd168131f` |
+| Content digest | `e3097578e0732ab95c23f2d3888f899d5e22c98b24d7cbba3134c6bdd8b706c1` |
+
+The input digest is not golden: SQLite file bytes depend on the library version that builds the fixture. A
+build with `page_size=8192` and `user_version=7` has a different input digest and snapshot reference but the
+same content digest (`SynthesisGoldenTest`).

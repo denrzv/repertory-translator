@@ -1,6 +1,7 @@
 package com.github.denrzv.repertorytranslator.support;
 
 import com.github.denrzv.repertorytranslator.adapter.in.source.jsonl.JsonlSourceReader;
+import com.github.denrzv.repertorytranslator.adapter.in.source.synthesis.SynthesisSourceReader;
 import com.github.denrzv.repertorytranslator.adapter.out.filesystem.LocalWorkspaceGuard;
 import com.github.denrzv.repertorytranslator.adapter.out.sqlite.SqliteWorkspaceStorage;
 import com.github.denrzv.repertorytranslator.application.coverage.CoverageReport;
@@ -33,7 +34,7 @@ public final class TestImports {
 
     public static ImportSnapshotService importService() {
         return new ImportSnapshotService(
-                new SourceReaders(List.of(new JsonlSourceReader())),
+                new SourceReaders(List.of(new JsonlSourceReader(), new SynthesisSourceReader())),
                 new LocalWorkspaceGuard(), new SqliteWorkspaceStorage(CLOCK), InputFingerprinter.standard());
     }
 
