@@ -34,17 +34,25 @@ openspec validate bootstrap-java-cli --strict
 
 ## Apply and review
 
-After owner approval, stay on the same feature branch. Select openspec-apply-change in Desktop, use `$openspec-apply-change bootstrap-java-cli` in Codex CLI or `/openspec-apply-change bootstrap-java-cli` in Claude Code. Run `./mvnw verify` and record results. Commit the active change and implementation together for review. Reference #1 in the PR.
+After owner approval, stay on the same feature branch. Select openspec-apply-change in Desktop, use `$openspec-apply-change bootstrap-java-cli` in Codex CLI or `/openspec-apply-change bootstrap-java-cli` in Claude Code. Run `./mvnw verify` locally and record the results. Commit the implementation on the branch that holds the active change.
 
-Give the second agent the same branch and this read-only prompt
+CI runs on pull requests, not on feature-branch pushes. To get CI evidence before review:
+
+1. Push the branch and open a **draft** pull request that references #1. CI runs `./mvnw verify` on Linux and macOS, plus a network-isolated re-verification on Linux.
+2. Record the CI run URL and per-job results in the pull request description. Each later push re-runs CI.
+3. Give the second agent the draft pull request branch and this read-only prompt:
 
 ```text
 Review the current diff and bootstrap-java-cli artifacts against issue #1, M0, ADR-001 and AGENTS.md.
-Check acceptance coverage, actual test evidence, network isolation and scope creep.
+Check acceptance coverage, actual test and CI evidence, network isolation and scope creep.
 Report findings with file locations and severity. Do not edit, archive or merge.
 ```
 
-Resolve findings. After owner approval use openspec-archive-change with the change name and sync deltas into main specs, using openspec-sync-specs when needed. Verify the resulting specs, run `openspec validate --all --strict` and rerun Maven verification. Commit the archive on the same branch. The owner merges after review and CI.
+4. Resolve the findings on the same branch.
+5. After owner approval, use openspec-archive-change with the change name and sync the deltas into main specs, using openspec-sync-specs when needed. Verify the resulting specs, run `openspec validate --all --strict`, rerun Maven verification, and commit and push the archive on the same branch. CI re-runs on the archived state.
+6. The owner marks the pull request ready for review and merges after review and green CI.
+
+Network isolation is enforced only in the Linux CI job. Local runs, and the macOS and Windows runs, are credential-free but not network-isolated.
 
 ## Source of truth
 

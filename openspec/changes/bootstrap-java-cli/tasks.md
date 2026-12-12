@@ -2,67 +2,102 @@
 
 ## 1. Build scaffolding
 
-- [ ] 1.1 Generate the Maven Wrapper 3.3.4 (`only-script`) for Maven 3.9.16 with the pinned `distributionSha256Sum` from design D1. Commit `mvnw` (executable), `mvnw.cmd` and `.mvn/wrapper/maven-wrapper.properties`, and no `maven-wrapper.jar`. Verify with `./mvnw -v`, which reports Maven 3.9.16 on Java 25.
+- [ ] 1.1 Generate the Maven Wrapper 3.3.4 (`only-script`) for Maven 3.9.16 with the pinned `distributionSha256Sum` from design D1. Commit `mvnw` (executable), `mvnw.cmd` and `.mvn/wrapper/maven-wrapper.properties`, and no `maven-wrapper.jar`. Verify with `./mvnw -v`, which reports Maven 3.9.16 on Java 25, and check that a deliberately wrong checksum in a scratch copy makes the wrapper abort.
 - [ ] 1.2 Add `.gitattributes` with LF for `mvnw` and `*.sh` and CRLF for `*.cmd`. Verify with `git ls-files --eol mvnw mvnw.cmd`.
 - [ ] 1.3 Create `pom.xml` (`com.github.denrzv:repertory-translator:0.1.0-SNAPSHOT`, packaging `jar`) with these settings:
   - UTF-8, `maven.compiler.release` 25, `-Xlint:all -Werror`, `-parameters` and `project.build.outputTimestamp`
   - the JUnit BOM 5.14.5 and the dependency versions from design D1, with every plugin version pinned
+  - the `architecture.classes.dir=${project.build.outputDirectory}` Surefire system property from design D5
   - verify with `./mvnw -B validate`
 - [ ] 1.4 Configure `maven-enforcer-plugin` 3.7.0 with the rules from design D8:
   - `requireJavaVersion [25,)` with a custom message, `requireMavenVersion`, `dependencyConvergence`, `requirePluginVersions`
   - `bannedDependencies`: Spring in all scopes; Jetty, Undertow and Tomcat in compile/runtime scope
-  - verify that `MAVEN_SKIP_RC=true JAVA_HOME=<jdk21> ./mvnw validate` fails with the Java 25 message, and that `./mvnw validate` on JDK 25 passes
+  - verify that `./mvnw validate` passes on JDK 25
+  - only if a JDK older than 25 is installed locally: verify that the build fails with the Java 25 message, using the invocation in the design appendix; otherwise record "not run: no older JDK available" in the review summary
 
 ## 2. Architecture skeleton and rules
 
 - [ ] 2.1 Create the package layout from design D2 under `src/main/java/com/github/denrzv/repertorytranslator/`. Give the empty layers `package-info.java` files that state each layer's responsibility and allowed dependencies. Verify `./mvnw -B compile` passes with warnings as errors.
-- [ ] 2.2 Add `ArchitectureTest` with the rules from design D5: layered architecture with optional layers, no adapter-to-adapter dependencies, framework-free domain, network APIs only in `adapter.out`, and no Spring. Verify `./mvnw -B test -Dtest=ArchitectureTest` passes.
-- [ ] 2.3 Add violating fixtures under `src/test/java/.../architecture/fixtures/`, with a test per rule asserting that the rule reports at least one violation against its fixture. Keep the fixtures out of the production import. Verify that all non-vacuity tests pass and that the production rule tests still pass.
+- [ ] 2.2 Add `ArchitectureTest` with these parts from design D5:
+  - the path-based import of `architecture.classes.dir`, with a guard that fails on an empty import or a missing `bootstrap.Main`
+  - package placement (rule 0)
+  - layered architecture with optional layers
+  - no adapter-to-adapter dependencies
+  - framework-free domain
+  - network APIs only in `adapter.out`
+  - no Spring
+  - the standard-stream and `printStackTrace` rule from D4a
+  - verify `./mvnw -B test -Dtest=ArchitectureTest` passes, and that pointing the property at an empty directory makes the guard fail
+- [ ] 2.3 Add violating fixtures, with a non-vacuity test per rule that imports its fixtures explicitly and asserts at least one violation. The fixtures:
+  - a class in the test-only package `misplaced.fixture`, outside the base package
+  - a class directly in the base package
+  - one fixture for each dependency, network, framework and standard-stream rule
+  - verify that all non-vacuity tests pass, and that no fixture class appears in the production import (the guard test lists the imported classes)
 
-## 3. CLI contract
+## 3. CLI contract and protected diagnostic channel
 
 - [ ] 3.1 Add `adapter.in.cli.ExitCodes` (`OK = 0`, `INTERNAL_ERROR = 1`, `USAGE = 2`) and the `RepertoryCommand` Picocli root command with standard help/version options, a version provider (manifest first, then a filtered resource) and the "missing command" usage error from design D3. Verify it compiles and the ArchUnit rules still pass.
-- [ ] 3.2 Add `bootstrap.Main` as the composition root. It has a testable `execute(args, out, err)` that returns the exit code, plus a custom execution-exception handler that prints a one-line message to stderr and logs the stack trace at DEBUG. Verify with `./mvnw -B compile`.
-- [ ] 3.3 Add in-process tests for every `cli-contract` scenario:
-  - `--help` and `-h`
-  - `--version` matches the project version
+- [ ] 3.2 Implement `bootstrap.logging.Redactor` (masking rules shared with logging, design D4/D4a) and `RedactingWriter`. Verify with unit tests: each credential pattern is masked; ordinary text such as rubric labels, file paths and option names is unchanged; and masking works for text written in fragments that spans a line flush.
+- [ ] 3.3 Add `bootstrap.Main` as the composition root, with these parts:
+  - a testable `execute(args, out, err)` that wraps `err` in `RedactingWriter` and wires it into Picocli
+  - a custom `IParameterExceptionHandler` that names unknown options without their `=value`, and echoes positional arguments only through the `Redactor`
+  - a custom `IExecutionExceptionHandler` that prints one generic line with the exception type only and logs the full exception at DEBUG
+  - a top-level `Throwable` catch in `main` that routes to the same handler
+  - verify with `./mvnw -B compile`, and that the standard-stream ArchUnit rule passes with `Main` as the only exception
+- [ ] 3.4 Add in-process tests for every `cli-contract` scenario:
+  - `--help`, `-h`, `--version` and `-V` each give stdout output, **empty stderr** and exit 0; `-V` output equals `--version` output and matches the project version
   - `--bogus` and `frobnicate` give stderr only and exit 2
   - no arguments gives stderr usage and exit 2
-  - an injected failing command gives exit 1 with a one-line stderr message and no stack trace
+  - an injected failing command gives exit 1 and exactly one stderr line, which names the exception type and contains no message or stack trace
   - verify with `./mvnw -B test`
-- [ ] 3.4 Document the exit-code table and the stdout/stderr contract in `README.md`. Verify that the documented codes match `ExitCodes`.
+- [ ] 3.5 Add in-process tests for the credential-protection scenarios in `diagnostic-logging`:
+  - `repertory sk-proj-ABCDEFGHIJKLMNOPQRSTUV` masks the token
+  - `repertory --api-key=hunter2-not-key-shaped` names `--api-key` but not the value
+  - an injected failure whose message contains `Bearer abc123SECRETxyz` leaks neither the token nor the message
+  - verify with `./mvnw -B test`
+- [ ] 3.6 Document in `README.md`:
+  - the exit-code table and the stdout/stderr contract
+  - the diagnostic-channel policy: option values are never echoed, internal errors show only the exception type, and debug details come from `-Drepertory.log.level=DEBUG`
+  - the documented residual risk for non-key-shaped positional secrets
+  - verify that the documented codes match `ExitCodes`
 
 ## 4. Diagnostic logging
 
-- [ ] 4.1 Add `src/main/resources/logback.xml`: one stderr console appender, root level `WARN`, no file or network appenders, and redacting message and throwable converters. Verify that `--help` produces empty stderr in the in-process tests.
-- [ ] 4.2 Implement the redaction rules and converters in `bootstrap.logging` (design D4). Verify with unit tests that the bearer, authorization header, DeepL key, `sk-` key and query/assignment patterns are masked, and that ordinary text such as rubric labels and file paths is left unchanged.
-- [ ] 4.3 Add logging behavior tests:
+- [ ] 4.1 Add `src/main/resources/logback.xml`: one stderr console appender, root level `${repertory.log.level:-WARN}`, no file or network appenders, and redacting message and throwable converters that delegate to `Redactor`. Verify that `--help` and `--version` produce empty stderr in the in-process tests.
+- [ ] 4.2 Add logging behavior tests:
   - a WARN event appears on stderr and not on stdout
   - an INFO event is suppressed by default
-  - an exception message containing a DeepL key is masked in the rendered stack trace
+  - a DEBUG event appears when `repertory.log.level=DEBUG`
+  - at DEBUG, an exception message containing a DeepL key is masked in the rendered stack trace
   - no log file is created
   - verify with `./mvnw -B test`
-- [ ] 4.4 Document the logging defaults and the "never log credentials; redaction is defense in depth" rule in `README.md`. Verify the README states where to find the default `logback.xml`.
+- [ ] 4.3 Document the logging defaults, the `repertory.log.level` property and the rule "never log credentials; redaction is defense in depth" in `README.md`. Verify that the README states where to find the default `logback.xml`.
 
 ## 5. Packaging and offline test foundation
 
 - [ ] 5.1 Configure `maven-shade-plugin` 3.6.2 to produce the executable `target/repertory-translator-<version>.jar` (manifest transformer with `Main-Class` and `Implementation-Version`, a services transformer, and signature and `module-info` filters). Verify `./mvnw -B package` and `java -jar target/repertory-translator-0.1.0-SNAPSHOT.jar --help` exits 0, and review the shade overlap warnings.
-- [ ] 5.2 Add `CliJarIT` (Failsafe 3.5.6), which runs the shaded JAR with `${java.home}/bin/java` in a `@TempDir` with a scrubbed environment. It covers `--help`, `--version`, `--bogus`, no arguments and "working directory remains empty". Verify with `./mvnw -B verify`, which reports the IT results.
+- [ ] 5.2 Add `CliJarIT` (Failsafe 3.5.6), which runs the shaded JAR with `${java.home}/bin/java` in a `@TempDir` with a scrubbed environment (`PATH`, `JAVA_HOME` and `HOME` only). It covers:
+  - `--help`, `-V` and `--version`, each with empty stderr
+  - `--bogus`, `--api-key=hunter2-not-key-shaped` (value not echoed) and no arguments
+  - "working directory remains empty"
+  - verify with `./mvnw -B verify`, which reports the IT results
 - [ ] 5.3 Add `WireMockSmokeTest`: WireMock on `127.0.0.1` with a dynamic port, a `java.net.http.HttpClient` built with `NO_PROXY`, an asserted stubbed response, and exactly one recorded request. Verify with `./mvnw -B test -Dtest=WireMockSmokeTest`.
 - [ ] 5.4 Add a "Build and run" section to `README.md`:
   - JDK 25 prerequisite, `./mvnw verify` and `java -jar target/repertory-translator-<version>.jar --help`
-  - the offline-test policy
-  - the cloud note about `/etc/mavenrc` and `MAVEN_SKIP_RC`
+  - a "Verification guarantees" subsection that separates credential-free verification (all platforms) from network-isolated verification (Linux CI only), and lists macOS, Windows and local runs as not isolated
+  - no environment-specific troubleshooting
   - verify by running the documented commands as written
 
-## 6. Continuous integration
+## 6. Continuous integration and delivery workflow
 
 - [ ] 6.1 Add `.github/workflows/ci.yml` (design D9):
-  - triggers: `push` to `main` and `pull_request`; `permissions: contents: read`; per-ref concurrency
+  - triggers: `push` to `main` and `pull_request` with default types, which include drafts; `permissions: contents: read`; per-ref concurrency
   - matrix: `ubuntu-latest` and `macos-latest`; Temurin 25 through SHA-pinned `actions/setup-java` v6.3.0 with the Maven cache; SHA-pinned `actions/checkout` v7.0.1
   - steps: `./mvnw -B -ntp verify` with a 20-minute timeout, and test reports uploaded only on failure through a SHA-pinned `actions/upload-artifact`
   - verify the workflow YAML parses, that every `uses:` is pinned to a 40-character SHA, and that no secret is referenced
-- [ ] 6.2 Push the branch and confirm that both matrix jobs pass in GitHub Actions. Record the run URL and the per-OS result in `README.md`, listing macOS arm64 as CI-verified only after it passes and Windows as unverified.
+- [ ] 6.2 Add the Linux-only isolated re-verification step from design D6 (namespace with only loopback, failing preflight, then `./mvnw -o verify` as the runner user). Verify the snippet locally in a Linux namespace where possible (root container: isolation preflight fails as expected and offline verify passes), and record that the `sudo`/`setpriv` handling is confirmed by task 6.4.
+- [ ] 6.3 Add a "Troubleshooting environments" section to `docs/development-workflow.md` with the cloud `/etc/mavenrc` / `MAVEN_SKIP_RC` note and the optional older-JDK check from the design appendix. The "Apply and review" draft-pull-request sequence (design D11) was already aligned during planning. Verify that the doc still matches D11 and that the README contains no environment-specific notes.
+- [ ] 6.4 Push the branch and open a **draft** pull request referencing #1 (authorized by the owner through review finding MAJOR-01). Confirm that both matrix jobs and the isolated Linux step pass. Record the run URL and per-job results in the pull request description. If the isolated step fails for runner reasons, switch to the Docker `--network none` fallback from D6 and re-run.
 
 ## 7. Final verification
 
@@ -71,10 +106,10 @@
   - no source adapters, migrations, SQLite, Jackson, provider code or Spring in `pom.xml` or `src/`
   - no dataset, credential or generated output files tracked (`git status`, `git ls-files`)
   - verify by inspecting the diff and running `./mvnw dependency:tree`
-- [ ] 7.3 Run `openspec validate bootstrap-java-cli --strict`, then review the diff against issue #1's acceptance criteria and each spec scenario. Record any unmet item as a remaining limitation.
+- [ ] 7.3 Run `openspec validate bootstrap-java-cli --strict`, then review the diff against issue #1's acceptance criteria and each spec scenario, with the draft pull request's CI results as evidence. Record unmet items and the documented limitations (Linux-only isolation, unverified Windows, non-key-shaped positional secrets) in the review summary.
 
 ## Workflow follow-up
 
-- Hand the branch to the second agent for the read-only review described in `docs/development-workflow.md`, and resolve the findings.
-- After owner approval, archive the change with `openspec-archive-change`, sync the specs, run `openspec validate --all --strict` and rerun `./mvnw verify`.
-- Open the pull request referencing #1 only when the owner asks. The owner merges after review and CI.
+- The second agent performs the read-only implementation review on the draft pull request, as described in `docs/development-workflow.md`. Resolve the findings, and CI re-runs on each push.
+- After owner approval, archive the change with `openspec-archive-change`, sync the specs, run `openspec validate --all --strict` and `./mvnw verify`, and push. CI re-runs on the archived state.
+- The owner marks the pull request ready for review and merges.

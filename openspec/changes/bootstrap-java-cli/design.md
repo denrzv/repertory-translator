@@ -7,7 +7,8 @@ The repository holds the approved planning baseline, accepted ADRs (ADR-001: Jav
 Constraints that shape the approach:
 - Single Maven module with ports and adapters, plain constructor wiring, and no Spring or servers (ADR-001, AGENTS.md).
 - macOS Apple Silicon is the primary development platform. Linux is used for CI and cloud agents.
-- Default tests are offline. Agent and cloud environments set a JVM-wide HTTPS proxy through `JAVA_TOOL_OPTIONS`, so tests must bypass system proxies explicitly when talking to loopback stubs.
+- Default tests are offline. Developer, corporate or agent environments may set JVM-wide proxy properties (for example through `JAVA_TOOL_OPTIONS`), so tests must bypass system proxies explicitly when talking to loopback stubs.
+- Credentials and payloads must never reach logs or the terminal (AGENTS.md "Data and API safety"). CLI diagnostics are therefore treated as an output channel with the same protection as logs.
 - Later milestones add Jackson, SQLite JDBC, migrations and providers. M0 must not pre-build them, but it must not block them either.
 
 ## Goals / Non-Goals
@@ -35,7 +36,8 @@ A throwaway spike project outside the repository was built with `mvn verify` on 
 
 The build passed on Maven 3.9.16 and on Maven 3.10.3, with every plugin below pinned and the build checks of D8 active. The spike also confirmed two failure paths:
 - A wrong `distributionSha256Sum` makes the wrapper abort before Maven runs.
-- JDK 21 fails `requireJavaVersion` with "Detected JDK … is version 21 … not in the allowed range [25,)". The cloud environment's `/etc/mavenrc` pins Maven to JDK 25, so this check needs `MAVEN_SKIP_RC=true` there.
+- JDK 21 fails `requireJavaVersion` with "Detected JDK … is version 21 … not in the allowed range [25,)".
+- A full `./mvnw -o verify` passed inside a Linux network namespace with only loopback up, while the preflight's external DNS lookup failed (see D6).
 
 | Component | Version | Notes |
 |---|---|---|
@@ -81,12 +83,13 @@ Alternative considered: creating packages only when they get code. That was reje
 - `RepertoryCommand` uses `mixinStandardHelpOptions` and a version provider that reads the implementation version from the JAR manifest. It falls back to a Maven-filtered resource when running from classes, so tests that don't use the JAR see the same version.
 - Exit codes are defined in one `ExitCodes` type: `OK = 0`, `INTERNAL_ERROR = 1`, `USAGE = 2`, matching Picocli's defaults. Later milestones add codes, such as "incomplete run", in this type and document them in the README.
 - No arguments: `RepertoryCommand` is a `Callable` that throws a Picocli `ParameterException` ("Missing command") when it is invoked without a subcommand. Picocli's parameter-exception handler then prints the message and usage to stderr with code 2. A plain non-runnable root would instead fail with an execution error and code 1.
-- A custom `IExecutionExceptionHandler` prints a one-line message to stderr. It logs the stack trace at DEBUG level, so it is hidden by default.
-- Picocli's `--help` and `--version` go to stdout. Errors go to stderr.
+- Picocli's `--help` and `--version` go to stdout. Errors go to stderr through the protected diagnostic channel (D4a).
+- A custom `IExecutionExceptionHandler` prints exactly one generic line: `repertory: internal error (<ExceptionSimpleName>); rerun with -Drepertory.log.level=DEBUG for details`. It never prints `getMessage()`, causes or stack traces. The full exception is logged at DEBUG level through Logback, so the redacting converters (D4) apply.
+- `Main.main` also catches any `Throwable` that escapes `execute` (for example a failure while the logging framework starts) and routes it to the same handler, so no JVM default stack trace reaches the terminal.
 
 ### D4. Logging
 
-- SLF4J API in the code, with Logback as the runtime binding. A packaged `logback.xml` defines a single `ConsoleAppender` targeting `System.err`, with root level `WARN` and no file or network appenders.
+- SLF4J API in the code, with Logback as the runtime binding. A packaged `logback.xml` defines a single `ConsoleAppender` targeting `System.err`, with root level `${repertory.log.level:-WARN}` and no file or network appenders. The level is the only externally controllable setting.
 - Defense-in-depth redaction is done with Logback `MessageConverter` and `ThrowableProxyConverter` subclasses in `bootstrap.logging`. They run a small, unit-tested set of regex rules over the formatted message and the rendered stack trace:
   - `Authorization:` / `Bearer` values
   - `DeepL-Auth-Key` values
@@ -97,16 +100,39 @@ Alternative considered: creating packages only when they get code. That was reje
 
 Alternative considered: a Logback `TurboFilter` that drops events with secrets. It was rejected because dropping events loses diagnostics, while masking keeps them.
 
+### D4a. Protected diagnostic channel
+
+Picocli echoes rejected arguments verbatim. The spike showed `Unknown option: '--api-key=sk-proj-…'` and `Unmatched argument at index 0: 'sk-proj-…'` on stderr. Logger-level redaction alone therefore does not cover CLI diagnostics. The approach:
+
+- One `Redactor` in `bootstrap.logging` holds the masking rules. It is used by the Logback converters and by a `RedactingWriter`, a `PrintWriter` decorator that masks complete lines before they are written.
+- `Main` creates the only stderr writer as `RedactingWriter(System.err)` and passes it to Picocli (`CommandLine.setErr`) and to both exception handlers. stdout is a plain writer used only for help, version and, later, command results.
+- A custom `IParameterExceptionHandler` builds the message itself instead of reusing Picocli's text:
+  - Unknown options are reported by name, and any `=value` part is replaced with `[REDACTED]`, whatever it looks like.
+  - Unmatched positional arguments are echoed, but only through the `Redactor`, so key-shaped tokens are masked.
+  - Usage help follows on the same channel, with exit code 2.
+- ArchUnit enforces the channel: no production class except `bootstrap.Main` may access `System.out`, `System.err`, `System.console()` or call `Throwable.printStackTrace`. That rule has its own violating fixture.
+
+Arbitrary secrets that are not key-shaped and not attached to an option (`repertory hunter2`) cannot be recognized. They are echoed through the `Redactor` unchanged. This residual risk is documented. The mitigation is that M0 has no option that takes a secret, and later options must take credentials only from environment variables (AGENTS.md).
+
+Alternatives considered:
+- Suppressing all argument echoes. That was rejected because it makes usage errors hard to diagnose, and `cli-contract` requires naming the offending argument.
+- Redirecting `System.err` with `System.setErr`. That was rejected as global, hidden behavior that also affects third-party libraries and tests.
+
 ### D5. Architecture rules (ArchUnit)
 
 In `src/test/java/.../architecture/ArchitectureTest.java`:
-1. The layered architecture from the `architecture-boundaries` spec, with optional layers.
+
+**Import.** Classes are imported from the production output directory itself, not by package name. Surefire passes `${project.build.outputDirectory}` as the system property `architecture.classes.dir`, and the test calls `new ClassFileImporter().importPath(dir)`. A class compiled into any package, including outside `com.github.denrzv.repertorytranslator`, is therefore analyzed. A guard assertion fails the test when the import is empty or lacks `bootstrap.Main`, which catches a wrong or missing path.
+
+Rules:
+0. Package placement: every imported class resides in `..repertorytranslator.(domain|application|adapter.in|adapter.out|bootstrap)..`. Base-package and foreign-package classes fail. `package-info` classes are included, so they must sit in a layer too.
 2. No dependencies between sub-packages of `adapter.out` or between `adapter.in` and `adapter.out`.
 3. The domain depends only on `java..` packages, excluding `java.net..`, `java.sql..`, `java.awt..` and `javax.swing..`.
 4. Classes outside `..adapter.out..` do not depend on `java.net.http..`, `java.net.URL#openConnection`, `java.net.Socket` or `HttpURLConnection`.
 5. No classes in `org.springframework..` are referenced.
+6. Standard streams: see D4a.
 
-Every rule also has a test that evaluates it against a dedicated violating fixture under `src/test/java/.../architecture/fixtures/`. The fixtures sit outside the production import (the import option excludes test classes), so they never pollute the real check.
+Every rule also has a test that evaluates it against a dedicated violating fixture. The fixtures are test classes in `target/test-classes`, so they are never part of the production import. Each non-vacuity test imports its fixture classes explicitly with `importClasses(...)`. The placement fixture is a class in the test-only package `misplaced.fixture`, outside the base package, and a second one sits directly in the base package.
 
 Banned Maven dependencies are enforced separately by the enforcer `bannedDependencies` rule:
 - `org.springframework*`, `org.springframework.boot*`, in all scopes
@@ -119,9 +145,39 @@ Banned Maven dependencies are enforced separately by the enforcer `bannedDepende
 | Unit (`*Test`) | Surefire | CLI contract in-process, redaction rules, logging stream routing, architecture rules, WireMock smoke |
 | Integration (`*IT`) | Failsafe, after `package` | Runs the shaded JAR with `ProcessBuilder` using `${java.home}/bin/java`, and checks help, version, unknown option, no arguments and the empty working directory |
 
-- WireMock binds to `127.0.0.1` on a dynamic port. The HTTP client is built with `HttpClient.Builder.NO_PROXY`, so the agent or corporate proxy set by `JAVA_TOOL_OPTIONS` is bypassed.
-- The JAR integration tests run in a JUnit `@TempDir` as the working directory with a scrubbed environment: provider variables are removed and only `PATH` and `JAVA_HOME` are kept. They then assert that the directory is still empty.
+Two guarantees are kept separate.
+
+**Credential-free (all platforms, every `./mvnw verify`).**
 - No test reads `DEEPL_API_KEY` or `OPENAI_API_KEY`.
+- The JAR integration tests run in a JUnit `@TempDir` as the working directory with a scrubbed environment: only `PATH`, `JAVA_HOME` and `HOME` are kept. They then assert that the directory is still empty.
+- WireMock binds to `127.0.0.1` on a dynamic port, and the HTTP client is built with `HttpClient.Builder.NO_PROXY`, so any JVM-wide proxy configuration is bypassed.
+
+This proves that tests do not need credentials. It does not prove that they make no external connections.
+
+**Network-isolated (Linux CI only).** After the normal online `verify` step has filled the Maven cache, the Linux job re-runs the build inside a network namespace that has only loopback:
+
+```sh
+RUNNER_HOME="$HOME" sudo --preserve-env=JAVA_HOME,RUNNER_HOME unshare --net -- sh -ec '
+  ip link set lo up
+  if getent hosts repo.maven.apache.org || curl -sS --max-time 5 https://repo.maven.apache.org >/dev/null 2>&1; then
+    echo "isolation preflight failed: external network reachable" >&2; exit 1
+  fi
+  exec setpriv --reuid="$SUDO_UID" --regid="$SUDO_GID" --init-groups env HOME="$RUNNER_HOME" ./mvnw -o -B -ntp verify'
+```
+
+- `sudo` is needed because Ubuntu 24.04 runners restrict unprivileged user namespaces. `sudo` resets `HOME` and `PATH`, so the runner's home travels in `RUNNER_HOME`, and `JAVA_HOME` (set by `setup-java`) selects the JDK for `mvnw`. Privileges are dropped back to the runner user before Maven starts, so the build uses the runner's `~/.m2` and file ownership in `target/` is unchanged.
+- The spike ran this sequence (as root, without `setpriv`) in a Linux container. External DNS failed, and `./mvnw -o verify` passed, including the WireMock loopback test and the packaged-JAR ITs. The exact `sudo`/`setpriv` environment handling is confirmed on the first draft-PR CI run.
+- Fallback, if namespaces are unavailable on the runner: `docker run --network none` with a digest-pinned Temurin 25 image that mounts the workspace and `~/.m2`. This is CI-only and adds no product infrastructure.
+
+**Not isolated.**
+- macOS: there is no supported, unprivileged per-process network sandbox (`sandbox-exec` is deprecated).
+- Windows, and local developer runs on any OS.
+
+These runs are credential-free only. The limitation is stated in the README and in `docs/development-workflow.md`.
+
+Alternatives considered:
+- A JVM-level guard (a custom `ProxySelector` or `SocketImplFactory`). That was rejected because it is bypassable by native code and child processes, and adds hidden global behavior. The `SecurityManager` is gone in Java 25.
+- Isolating only the unit tests. That was rejected because the packaged-JAR ITs are the most realistic offline check.
 
 ### D7. Packaging
 
@@ -150,11 +206,12 @@ Alternatives considered:
 ### D9. CI
 
 `.github/workflows/ci.yml`:
-- Triggers: `push` to `main` and `pull_request`.
+- Triggers: `push` to `main` and `pull_request` with the default activity types (`opened`, `synchronize`, `reopened`). These include draft pull requests, which is how implementation branches get CI before review (D11). A push to a feature branch without a pull request intentionally does not trigger CI, which avoids double runs.
 - Permissions: `contents: read`.
 - Concurrency: per-ref cancel-in-progress.
 - Matrix: `ubuntu-latest` (x64) and `macos-latest` (arm64). Temurin 25 through `setup-java` with the Maven cache enabled.
 - Command: `./mvnw -B -ntp verify`. The job runs with a 20-minute timeout.
+- The Linux job adds the isolated re-verification step from D6.
 - No secrets and no deploy steps.
 - Surefire and Failsafe reports are uploaded as artifacts only on failure. That uses `actions/upload-artifact`, pinned by SHA when implemented.
 
@@ -162,20 +219,45 @@ Alternatives considered:
 
 `.gitattributes` forces LF for `mvnw` and `*.sh`, and CRLF for `*.cmd`. `mvnw` is committed with its executable bit. `.gitignore` already covers `target/`.
 
+### D11. Delivery workflow and CI sequencing
+
+The earlier task "push and confirm CI" contradicted the triggers, because a branch push alone runs nothing. The workflow is:
+
+1. Apply on the feature branch and run local verification.
+2. Push and open a **draft** pull request referencing #1. That triggers CI on both platforms, including the isolated Linux step.
+3. Record the CI run URL and per-job results in the pull request description and the change's review summary. They are not recorded in the README, where they would go stale and need a follow-up commit.
+4. The independent read-only review happens on the draft pull request, with CI evidence available. Then the findings are resolved, with CI re-running on each push.
+5. After owner approval: archive, sync specs, revalidate, and push. CI runs again on the archived state.
+6. Mark the pull request ready for review. The owner merges.
+
+`docs/development-workflow.md` ("Apply and review") was updated during planning to reflect this sequence. Opening the draft pull request is part of applying the change and was authorized by the owner's review finding MAJOR-01. Marking it ready and merging remain owner decisions.
+
 ## Risks / Trade-offs
 
 - [Only Linux x64 was verified locally; Apple Silicon is unverified until CI runs] → The CI matrix includes `macos-latest` arm64. The README lists macOS as "CI-verified" only after a green run. Windows is documented as unverified.
 - [Very recent dependency releases may contain regressions] → Every version was exercised in the JDK 25 spike, and D1 avoids the newest lines where a mature one passes. Exact pins make upgrades deliberate.
 - [Regex redaction can miss credential formats or over-mask] → It is documented as defense in depth. Patterns are covered by unit tests with positive and negative cases. The primary control is not logging secrets at all.
+- [A positional secret that is not key-shaped (`repertory hunter2`) is echoed in parser errors] → Accepted residual risk, documented. No M0 option accepts secrets, and credentials come only from environment variables.
+- [The isolated CI step depends on runner details (`sudo`, AppArmor user-namespace restrictions, `setpriv`)] → The isolation preflight fails loudly rather than passing vacuously. A Docker `--network none` fallback is defined in D6.
+- [Network isolation covers Linux CI only] → Documented limitation. macOS, Windows and local runs are credential-free but not isolated.
 - [Optional-layer ArchUnit rules pass vacuously while layers are empty] → The non-vacuity fixtures prove each rule can fail.
-- [JVM-wide proxy settings from agent environments could route loopback traffic through a proxy] → Tests use `NO_PROXY` explicitly. `http.nonProxyHosts` also covers loopback in the known environments.
+- [JVM-wide proxy settings could route loopback traffic through a proxy] → Tests use `NO_PROXY` explicitly.
 - [A shaded JAR can hide duplicate-class conflicts] → The shade plugin's overlap warnings are reviewed during apply. Dependency convergence is enforced before packaging.
 - [The enforcer's `dependencyConvergence` may get noisy when Jackson and SQLite arrive in M1] → Conflicts are resolved with explicit `dependencyManagement` entries, never by disabling the rule.
 
 ## Migration Plan
 
-This is greenfield, so nothing is migrated. Rollback means reverting the change's commits. CI starts running as soon as the workflow file reaches the branch, without changing repository settings. Making the CI check required on `main` is an owner decision outside this change.
+This is greenfield, so nothing is migrated. Rollback means reverting the change's commits. CI first runs when the draft pull request is opened (D11). No repository settings change. Making the CI check required on `main` is an owner decision outside this change.
 
 ## Open Questions
 
 - Whether to also gate `openspec validate --all --strict` in CI (it needs Node and the OpenSpec CLI). This can be added independently later and does not affect the M0 specs.
+
+## Appendix: environment-specific notes (non-normative)
+
+These notes help in particular development environments. They are not requirements and do not change the specs.
+
+- **Claude Code cloud environment (`repertory-translator`).** Its setup script installs OpenJDK 25 and writes `/etc/mavenrc` with `JAVA_HOME` pointing at JDK 25, because the container's inherited `JAVA_HOME` points at JDK 21. Consequently, Maven ignores a `JAVA_HOME` override there unless `MAVEN_SKIP_RC=true` is set. The container also sets JVM proxy properties through `JAVA_TOOL_OPTIONS`; the explicit `NO_PROXY` in tests makes this harmless.
+- **Negative JDK check.** Running the build on an older JDK to see the enforcer message is a manual, optional check. It runs only where such a JDK is installed (for example `JAVA_HOME=/path/to/jdk-21 ./mvnw validate`, plus `MAVEN_SKIP_RC=true` where an `mavenrc` file pins the JDK, as in the cloud environment above). Otherwise it is recorded as "not run". The enforcer rule itself is always active.
+- These notes go into a "Troubleshooting environments" section of `docs/development-workflow.md`, not into the README's general build instructions.
+

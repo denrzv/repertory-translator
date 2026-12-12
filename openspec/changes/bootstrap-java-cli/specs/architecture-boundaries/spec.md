@@ -6,11 +6,36 @@ Keeps the single-module modular monolith on its ports-and-adapters structure. De
 
 ## ADDED Requirements
 
-### Requirement: Layered package structure
-Production code SHALL be organized under the base package `com.github.denrzv.repertorytranslator` into the layers `domain`, `application`, `adapter` (inbound and outbound) and `bootstrap`, as described in `docs/architecture.md`.
+### Requirement: Complete production analysis
+Architecture verification SHALL analyze every class in the compiled production output, whatever its package, and SHALL fail when the analyzed set is empty or does not contain the CLI entry point. A class outside the expected packages is then never silently skipped.
 
-#### Scenario: Build verifies layer placement
-- **GIVEN** a production class outside the base package or outside a known layer
+#### Scenario: Analysis covers the whole production output
+- **WHEN** the build runs its architecture verification
+- **THEN** the analyzed classes include every class compiled from production sources
+- **AND** they include the CLI entry point
+
+#### Scenario: Misconfigured analysis input
+- **GIVEN** the architecture verification is pointed at an empty or wrong class location
+- **WHEN** the build runs its verification
+- **THEN** verification fails instead of passing with zero analyzed classes
+
+### Requirement: Layered package structure
+Every production class SHALL reside in one of these layers under `com.github.denrzv.repertorytranslator`, as described in `docs/architecture.md`:
+- `domain`
+- `application`
+- `adapter.in`
+- `adapter.out`
+- `bootstrap`
+
+Classes directly in the base package or outside it are misplaced.
+
+#### Scenario: Class outside the base package
+- **GIVEN** a production class in a package outside `com.github.denrzv.repertorytranslator`
+- **WHEN** the build runs its verification
+- **THEN** verification fails and names the misplaced class
+
+#### Scenario: Class in the base package but outside any layer
+- **GIVEN** a production class directly in `com.github.denrzv.repertorytranslator` or in an unknown sub-package
 - **WHEN** the build runs its verification
 - **THEN** verification fails and names the misplaced class
 
@@ -58,9 +83,14 @@ Production code SHALL NOT depend on dependency-injection containers, application
 - **THEN** verification fails and names the banned dependency
 
 ### Requirement: Rules proven non-vacuous
-Each architecture rule SHALL be accompanied by a check showing that it fails on a deliberately violating example. A rule that cannot detect violations then does not pass silently.
+Each architecture rule, including package placement, SHALL be accompanied by a check showing that it fails on a deliberately violating example. A rule that cannot detect violations then does not pass silently.
 
 #### Scenario: Violating fixture is detected
 - **GIVEN** a test-only fixture that breaks a rule
 - **WHEN** that rule is evaluated against the fixture
 - **THEN** the evaluation reports at least one violation
+
+#### Scenario: Misplaced fixture is detected
+- **GIVEN** a test-only fixture class in a package outside `com.github.denrzv.repertorytranslator`
+- **WHEN** the package-placement rule is evaluated against it
+- **THEN** the evaluation reports that class as misplaced

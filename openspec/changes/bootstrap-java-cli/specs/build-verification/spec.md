@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Guarantees that anyone, human, agent or CI, can build and verify the project reproducibly with one committed command on the supported toolchain, without network services beyond artifact downloads, datasets or credentials.
+Guarantees that anyone, human, agent or CI, can build and verify the project reproducibly with one committed command on the supported toolchain, without datasets or credentials. Network isolation is proven where the platform supports it.
 
 ## ADDED Requirements
 
@@ -27,7 +27,7 @@ The wrapper SHALL pin the Maven distribution version and verify its checksum bef
 The build SHALL compile for Java release 25 and SHALL fail early with a clear message when run on a JDK older than 25.
 
 #### Scenario: Build on an older JDK
-- **GIVEN** `JAVA_HOME` points to JDK 21
+- **GIVEN** Maven runs on a JDK older than 25
 - **WHEN** the user runs `./mvnw verify`
 - **THEN** the build fails before compiling
 - **AND** the failure message states that Java 25 or newer is required
@@ -48,8 +48,16 @@ Compilation of production and test code SHALL treat compiler lint warnings as er
 - **WHEN** the project is compiled
 - **THEN** compilation fails
 
-### Requirement: Offline-by-default tests
-Default tests SHALL NOT need datasets, credentials, paid services or network hosts other than the loopback interface. HTTP behavior SHALL be tested only against stub servers bound to the loopback interface.
+### Requirement: Credential-free verification
+Default tests SHALL pass without datasets, provider credentials or paid services on every supported platform. Tests that launch the CLI SHALL run it with an environment stripped of provider credential variables.
+
+#### Scenario: Verification without credentials
+- **GIVEN** no provider credential environment variables are set
+- **WHEN** the user runs `./mvnw verify`
+- **THEN** all default tests pass
+
+### Requirement: Loopback-only HTTP tests
+Default tests SHALL exercise HTTP behavior only against stub servers bound to the loopback interface, with clients that bypass any configured system proxy.
 
 #### Scenario: HTTP stub on loopback
 - **GIVEN** a stub HTTP server started by a test on a dynamic loopback port
@@ -57,10 +65,27 @@ Default tests SHALL NOT need datasets, credentials, paid services or network hos
 - **THEN** the client receives the stubbed response
 - **AND** the stub server records exactly one matching request
 
-#### Scenario: Verification without credentials
-- **GIVEN** no provider credential environment variables are set
-- **WHEN** the user runs `./mvnw verify`
-- **THEN** all default tests pass
+### Requirement: Network-isolated verification on Linux CI
+CI SHALL re-run the full offline verification on Linux inside a network namespace that has only a loopback interface. It SHALL first assert that an external host cannot be reached, so the check cannot pass vacuously. A test that needs external network access then fails the build.
+
+#### Scenario: Isolation is effective
+- **GIVEN** the Linux CI job has created the isolated network namespace
+- **WHEN** the isolation preflight attempts to reach an external host
+- **THEN** the attempt fails
+- **AND** the job continues to the isolated verification only after that failure
+
+#### Scenario: Offline verification inside isolation
+- **GIVEN** build dependencies were resolved by an earlier, non-isolated step
+- **WHEN** `./mvnw -o verify` runs inside the isolated namespace
+- **THEN** all default tests, including loopback HTTP tests and packaged-JAR tests, pass
+
+### Requirement: Documented isolation limitations
+The project SHALL document that network isolation is enforced only in the Linux CI job. On macOS, on Windows and in local developer runs, verification is credential-free but not network-isolated.
+
+#### Scenario: Developer reads the verification guarantees
+- **WHEN** a developer reads the build documentation
+- **THEN** it distinguishes credential-free verification from network-isolated verification
+- **AND** it lists the platforms where isolation is not enforced
 
 ### Requirement: Executable artifact
 Packaging SHALL produce a single self-contained executable JAR that runs the CLI with `java -jar` on an installed JDK 25. The packaged JAR SHALL be verified against the CLI contract during `./mvnw verify`.
@@ -78,16 +103,17 @@ Packaging SHALL produce a single self-contained executable JAR that runs the CLI
 - **AND** the process exits with code 2
 
 ### Requirement: Continuous integration on supported platforms
-Every push to `main` and every pull request SHALL trigger CI that runs `./mvnw verify` on Java 25 on Linux x64 and macOS arm64. CI SHALL use no repository secrets and only read-only repository permissions.
+CI SHALL run `./mvnw verify` on Java 25 on Linux x64 and macOS arm64 for every push to `main` and for every pull request, including draft pull requests. CI SHALL use no repository secrets and only read-only repository permissions.
 
-#### Scenario: Pull request verification
-- **WHEN** a pull request is opened or updated
+#### Scenario: Draft pull request verification
+- **WHEN** a draft pull request is opened or updated
 - **THEN** CI runs `./mvnw verify` on Java 25 on both Linux x64 and macOS arm64
-- **AND** the pull request shows a failing status if either run fails
+- **AND** CI runs the network-isolated verification on Linux
+- **AND** the pull request shows a failing status if any run fails
 
-### Requirement: Documented build evidence
-The README SHALL document the commands to build, test and run the CLI, the platforms verified, and the platforms not verified.
+### Requirement: Documented build commands
+The README SHALL document the JDK requirement, the commands to build, test and run the CLI, and the platforms covered by CI and those not covered.
 
 #### Scenario: Developer reads build instructions
 - **WHEN** a developer opens `README.md`
-- **THEN** it lists the JDK requirement, `./mvnw verify`, the command to run the packaged JAR, and verified and unverified platforms
+- **THEN** it lists the JDK requirement, `./mvnw verify`, the command to run the packaged JAR, and covered and uncovered platforms
