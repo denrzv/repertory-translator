@@ -7,7 +7,7 @@ The CLI SHALL use these documented exit codes:
 - 0 for success
 - 1 for an unexpected internal failure
 - 2 for invalid usage
-- 3 for rejected input or workspace data
+- 3 for rejected input or workspace data, including a workspace locked by another process
 
 On an unexpected internal failure, it SHALL write a single generic diagnostic line to stderr that names the failure type but not the exception message or stack trace.
 
@@ -62,7 +62,7 @@ The root help SHALL list the `import` and `coverage` subcommands. Each subcomman
 - **AND** the process exits with code 2
 
 ### Requirement: Import command
-`repertory import` SHALL require `--adapter` (`synthesis` or `jsonl`), `--dataset` and `--input`. It SHALL accept `--workspace`, `--edition`, `--license-evidence`, a repeatable `--rights` and `--json`. On success it SHALL print a summary to stdout and exit 0. The summary covers the snapshot reference, whether the snapshot was newly imported or already registered, the row and reference counts, the anomaly counts by type and the rights.
+`repertory import` SHALL require `--adapter` (`synthesis` or `jsonl`), `--dataset` and `--input`. It SHALL accept `--workspace`, `--edition`, `--license-evidence`, a repeatable `--rights` and `--json`. On success it SHALL print a summary to stdout and exit 0. The summary covers the snapshot reference, whether the snapshot was newly imported or already registered, the row and reference counts, the anomaly counts by type, the quarantined row and link counts, and the rights.
 
 #### Scenario: Successful import summary in JSON
 - **WHEN** the user runs `repertory import --adapter jsonl --dataset synthetic-tree --input examples/rubrics.jsonl --workspace ws --json`

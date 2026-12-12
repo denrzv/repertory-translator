@@ -40,7 +40,12 @@ For each scope, the report SHALL give:
 - **THEN** that row adds 2 to the gap code points
 
 ### Requirement: Full-path coverage reported separately
-For explicit-parent snapshots, a row SHALL have a complete path when its path is resolved and every row from the root to it, both included, has a supplied label. Rows with `UNRESOLVED` paths SHALL be counted separately and never as complete. For flat-path snapshots, a row's path is complete when its own label is supplied. Each scope reports complete paths next to, not merged with, label coverage.
+Each row's path completeness SHALL depend on its path kind:
+- `RESOLVED`: complete when the row has a supplied label and it is a root or its parent's path is complete
+- `FLAT`: complete when the row has a supplied label
+- `UNRESOLVED`: never complete, and counted as an unresolved path
+
+Completeness SHALL be evaluated in a topological order of the resolved parent links, independent of source order. Each scope reports complete paths and unresolved paths next to, not merged with, label coverage.
 
 #### Scenario: Missing parent blocks the child's path
 - **GIVEN** rows `Day` (labeled), `Weather` (no label) and `Rain` (labeled), where `Rain` is a child of `Weather`
@@ -53,21 +58,50 @@ For explicit-parent snapshots, a row SHALL have a complete path when its path is
 - **THEN** that row counts as a supplied label and as an unresolved path
 - **AND** it does not count as a complete path
 
+#### Scenario: Translated flat paths are complete
+- **GIVEN** a flat-path snapshot with the labeled row `Tag, Wetter (Wind, Regen)` and one unlabeled row
+- **WHEN** coverage is reported
+- **THEN** it shows 1 supplied label, 1 complete path and 0 unresolved paths
+
+#### Scenario: Children before parents in source order
+- **GIVEN** labeled rows in source order `Rain` (child of `Weather`), `Weather` (child of `Day`) and `Day` (root)
+- **WHEN** coverage is reported
+- **THEN** it shows 3 complete paths
+- **AND** the counts equal those for the same rows in root-first order
+
+#### Scenario: Unlabeled parent after its child in source order
+- **GIVEN** rows in source order `Rain` (labeled, child of `Weather`), `Weather` (no label, child of `Day`) and `Day` (labeled root)
+- **WHEN** coverage is reported
+- **THEN** it shows 1 complete path, for `Day`
+
+### Requirement: Quarantined rows reported
+Each scope SHALL report the number of quarantined rows. Quarantine SHALL NOT change label, gap, complete-path or unresolved-path counts. Each row is counted in the scope of its own chapter.
+
+#### Scenario: Quarantined rows counted apart
+- **GIVEN** a labeled root and its labeled child with a `LEVEL_MISMATCH` anomaly
+- **WHEN** coverage is reported
+- **THEN** the scope shows 2 supplied labels, 2 complete paths and 1 quarantined row
+
 ### Requirement: Remedy-linked path coverage
-For snapshots with remedy links, each scope SHALL also report the rows that have at least one resolved remedy link, and how many of those have a complete path. Snapshots without remedy links SHALL report these counts as not applicable.
+For snapshots with remedy links, each scope SHALL also report the rows that have at least one resolved, eligible remedy link, and how many of those have a complete path. Links that are ambiguous, missing or quarantined SHALL NOT count. Snapshots without remedy links SHALL report these counts as not applicable.
 
 #### Scenario: Complete path with a remedy link
-- **GIVEN** a Synthesis fixture in which one complete-path row and one gap row each have a resolved remedy link
+- **GIVEN** a Synthesis fixture in which one complete-path row and one gap row each have a resolved, eligible remedy link
 - **WHEN** coverage is reported
 - **THEN** the scope shows 2 rows with remedy links and 1 complete path with remedy links
 
+#### Scenario: Only a quarantined link
+- **GIVEN** a row whose only remedy link has grade 5
+- **WHEN** coverage is reported
+- **THEN** that row is not counted as a row with remedy links
+
 ### Requirement: Scopes with main chapters as default
-For Synthesis snapshots, the report SHALL show the main scope (chapters 2–42) first, as the default working scope. It SHALL then show every other chapter as its own scope, with its native ID and display name, and finally the snapshot total. Other snapshots SHALL report one scope covering all rows.
+For Synthesis snapshots, the report SHALL show the main scope (chapters 2–42) first, as the default working scope. It SHALL then show every other chapter as its own scope in ascending chapter ID, with its native ID and display name, and finally the snapshot total. Other snapshots SHALL report one scope covering all rows.
 
 #### Scenario: Old Symptoms and Personal reported separately
-- **GIVEN** a Synthesis fixture with main chapters 2–3, an "Old Symptoms" chapter 1 and a "Personal" chapter 43
+- **GIVEN** a Synthesis fixture with main chapters 2–3, a "Personal" chapter 1 and an "Old Symptoms" chapter 43
 - **WHEN** coverage is reported
-- **THEN** the scopes appear in this order: main, chapter 1 `Old Symptoms`, chapter 43 `Personal`, total
+- **THEN** the scopes appear in this order: main, chapter 1 `Personal`, chapter 43 `Old Symptoms`, total
 - **AND** the main counts exclude the rows of chapters 1 and 43
 
 ### Requirement: Basis stated

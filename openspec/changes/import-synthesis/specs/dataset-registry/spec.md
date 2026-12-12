@@ -16,12 +16,25 @@ Every import SHALL name its dataset with `--dataset <id>`. The ID SHALL match `[
 - **AND** no workspace is created
 
 ### Requirement: Snapshot identity
-A snapshot SHALL be identified by its dataset ID, the SHA-256 digest of the input file, the adapter ID and the adapter version. Its public reference SHALL be `<dataset>:<adapter>:<adapter-version>:<first 16 hex digits of the digest>`, which is deterministic for identical inputs.
+A snapshot SHALL be identified by its dataset ID, the SHA-256 digest of the input file, the adapter ID and the adapter version. Its public reference SHALL be `<dataset>:<adapter>:<adapter-version>:<sha256>`, with the full 64-digit lowercase hexadecimal digest, so that it is deterministic for identical inputs and cannot collide for different ones. Commands that accept a snapshot reference SHALL require the full reference.
 
 #### Scenario: Deterministic snapshot reference
 - **GIVEN** two empty workspaces
 - **WHEN** the same input file is imported into each with the same dataset ID and adapter
 - **THEN** both imports report the same snapshot reference
+- **AND** the reference ends with the input's full 64-digit SHA-256 digest
+
+#### Scenario: Inputs with a common digest prefix
+- **GIVEN** two snapshots of dataset `demo` whose input digests share their first 16 hexadecimal digits
+- **WHEN** both are registered
+- **THEN** their references differ
+- **AND** `repertory coverage --dataset demo --snapshot <reference>` selects exactly the named one
+
+#### Scenario: Abbreviated reference
+- **GIVEN** a registered snapshot of dataset `demo`
+- **WHEN** the user passes its reference truncated to 16 digest digits to `--snapshot`
+- **THEN** stderr states that the snapshot is unknown and lists the available references
+- **AND** the process exits with code 2
 
 ### Requirement: Snapshot metadata
 Each registered snapshot SHALL record:

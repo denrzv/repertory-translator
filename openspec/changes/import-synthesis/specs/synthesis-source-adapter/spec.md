@@ -6,12 +6,8 @@ Imports a Synthesis repertory SQLite file as an explicit-parent snapshot. It nev
 
 ## ADDED Requirements
 
-### Requirement: Read-only and stable source
-The `synthesis` adapter SHALL open the input read-only. It SHALL reject the input with exit code 3, publishing nothing, when:
-- a `-wal` or `-journal` file sits next to it
-- the database text encoding is not UTF-8
-- the SQLite quick integrity check fails
-- the SHA-256 digest taken after reading differs from the one taken before
+### Requirement: Source never opened in place
+The `synthesis` adapter SHALL never let SQLite open the input in place. It SHALL read a read-only private copy made inside the workspace and remove that copy when the import ends. It SHALL reject the input with exit code 3, publishing nothing, when a `-wal`, `-shm` or `-journal` file sits next to it.
 
 #### Scenario: Pending write-ahead log
 - **GIVEN** a Synthesis-shaped file with a `-wal` file beside it
@@ -20,6 +16,13 @@ The `synthesis` adapter SHALL open the input read-only. It SHALL reject the inpu
 - **AND** the process exits with code 3
 - **AND** neither file is modified
 
+#### Scenario: Private copy removed
+- **WHEN** a Synthesis-shaped input is imported successfully or rejected
+- **THEN** no copy of it remains in the workspace afterwards
+
+### Requirement: Stable and consistent source
+The adapter SHALL reject the input with exit code 3, publishing nothing, when the database text encoding is not UTF-8, when the SQLite quick integrity check fails, or when the copy's digest, or the input's SHA-256 digest, size, file identity or modification time taken after reading, differs from the values taken before reading.
+
 #### Scenario: Source changes during import
 - **GIVEN** a Synthesis-shaped input whose content changes between the start and the end of reading
 - **WHEN** it is imported
@@ -27,8 +30,11 @@ The `synthesis` adapter SHALL open the input read-only. It SHALL reject the inpu
 - **AND** no snapshot is published
 - **AND** the process exits with code 3
 
-### Requirement: Allowlisted schema contract
-The adapter SHALL read only the allowlisted tables `rubric`, `chapter`, `rubric_remedy`, `remedy`, `author`, `note` and `rubric_image`. Each must have exactly its contracted columns. A missing table, a missing column or an extra column in an allowlisted table SHALL be schema drift: a hard error that names the table and column. Tables outside the allowlist are never read.
+### Requirement: Rubric tables contract
+The adapter SHALL require these tables with exactly these columns, declared types and keys (contract version 1):
+- `chapter(id integer primary key, name text, name_ru text)`
+- `rubric(id int, parent_id int, chapter_id int, level int, text text, see_also text, n_remedies int, n_children int, text_ru text, comment_ru text, text_ru_source text)`, a rowid table with no declared key
+- `rubric_remedy(rubric_id int, remedy_code int, grade int, author_code int, flags int)`
 
 #### Scenario: Missing column
 - **GIVEN** a Synthesis-shaped file whose `rubric` table lacks `text_ru_source`
@@ -42,13 +48,53 @@ The adapter SHALL read only the allowlisted tables `rubric`, `chapter`, `rubric_
 - **THEN** stderr names `rubric_remedy.weight` as unexpected
 - **AND** the process exits with code 3
 
-#### Scenario: Unrelated table ignored
-- **GIVEN** a valid Synthesis-shaped file that also contains a view or table outside the allowlist
-- **WHEN** it is imported
-- **THEN** the import succeeds without reading that object
+### Requirement: Reference tables contract
+The adapter SHALL require these tables with exactly these columns, declared types and keys (contract version 1):
+- `remedy(code integer primary key, abbreviation text, full_name text, name_source text)`
+- `author(code integer primary key, tag text, name_source text)`
+- `note(rubric_id int, remedy_code int, grade int, author_code int, type int, text text)`
+- `rubric_image(rubric_id int, file text)`
 
-### Requirement: Rubric rows preserved verbatim
-Every `rubric` row SHALL become one source rubric. Its row key is derived from its physical row identity within the snapshot, and its native ID is the source `id` kept as a value. The adapter SHALL preserve `id`, `parent_id`, `chapter_id`, `level`, `text`, `n_children`, `n_remedies` and `see_also` verbatim, and SHALL NOT resolve or translate `see_also`.
+#### Scenario: Missing reference table
+- **GIVEN** a Synthesis-shaped file without a `rubric_image` table
+- **WHEN** it is imported
+- **THEN** stderr names `rubric_image` as missing
+- **AND** the process exits with code 3
+
+### Requirement: Schema drift rejected
+Column order SHALL NOT be compared. A missing allowlisted table, a missing or extra column, a changed declared type or primary key, or a `WITHOUT ROWID` table SHALL be schema drift: a hard error that names the table and column. Tables, views and indexes outside the allowlist SHALL never be read.
+
+#### Scenario: Changed declared type
+- **GIVEN** a Synthesis-shaped file whose `rubric.level` is declared `text`
+- **WHEN** it is imported
+- **THEN** stderr names `rubric.level` and its declared type as drift
+- **AND** the process exits with code 3
+
+#### Scenario: Unrelated objects ignored
+- **GIVEN** a valid Synthesis-shaped file that also contains the views `rubric_path`, `rubric_path_ru` and `rubric_remedy_named`, and a table outside the allowlist
+- **WHEN** it is imported
+- **THEN** the import succeeds without reading those objects
+
+### Requirement: Storage classes checked
+Every stored value SHALL have a storage class allowed for its column by the documented contract. Contract version 1 allows only `integer`, `text` and, for nullable columns, `null`. Any other storage class SHALL be a hard error that names the table, column and row identity, but not the value.
+
+#### Scenario: Unexpected storage class
+- **GIVEN** a Synthesis-shaped file in which one `rubric.level` value is stored as a real number
+- **WHEN** it is imported
+- **THEN** stderr names `rubric.level`, the storage class and the row's rowid
+- **AND** the process exits with code 3
+
+### Requirement: Rubric row identity and roots
+Every `rubric` row SHALL become one source rubric. Its row key is `r<rowid>`, from the row's implicit rowid in the snapshot, and its source position is that rowid. Its native ID is the source `id`, kept as a value and never used as a key. A row whose `parent_id` is null SHALL be a root. Any non-null `parent_id`, including 0, SHALL be resolved as a native ID.
+
+#### Scenario: Child stored before its parent
+- **GIVEN** a fixture in which a rubric has a lower rowid than its parent
+- **WHEN** it is imported
+- **THEN** the rubric keeps its own source position
+- **AND** its path is resolved through its parent
+
+### Requirement: Rubric fields preserved verbatim
+The adapter SHALL preserve `id`, `parent_id`, `chapter_id`, `level`, `text`, `n_children`, `n_remedies` and `see_also` verbatim, and SHALL NOT resolve or translate `see_also`.
 
 #### Scenario: Row count and fields
 - **GIVEN** the synthetic Synthesis fixture with a documented number of `rubric` rows
@@ -60,7 +106,7 @@ Every `rubric` row SHALL become one source rubric. Its row key is derived from i
 The adapter SHALL store `text_ru`, `comment_ru` and `text_ru_source` unchanged and separately from the English source text, as imported values in target language `ru`. A blank or missing `text_ru` SHALL stay blank. Source tags SHALL be kept as provenance, with no claim of human review.
 
 #### Scenario: Supplied label, comment and source tag
-- **GIVEN** a fixture row with `text_ru` `Дождь`, a `comment_ru` value and `text_ru_source` `parent-and-text`
+- **GIVEN** a fixture row with `text_ru` `Дождь`, a `comment_ru` value and `text_ru_source` `7.0 parent+text`
 - **WHEN** it is imported
 - **THEN** the stored supplied label, comment and source tag equal those values
 
@@ -71,16 +117,21 @@ The adapter SHALL store `text_ru`, `comment_ru` and `text_ru_source` unchanged a
 - **AND** coverage counts the row as a gap
 
 ### Requirement: Chapters and scopes
-The adapter SHALL store every `chapter` record with its display names verbatim, without inventing an editorial order. Rubrics with `chapter_id` from 2 to 42 SHALL belong to the main scope. Every other chapter SHALL be its own scope, identified by its native chapter ID.
+The adapter SHALL store every `chapter` record with its `name` and its supplied Russian `name_ru` verbatim, without inventing an editorial order. A missing `name_ru` SHALL stay missing. Chapter names SHALL NOT count as rubric labels in coverage. Rubrics with `chapter_id` from 2 to 42 SHALL belong to the main scope. Every other chapter SHALL be its own scope, identified by its native chapter ID. A rubric's scope SHALL come from its own `chapter_id`.
 
 #### Scenario: Non-main chapters kept separate
-- **GIVEN** a fixture with chapters 1, 2, 3 and 43
+- **GIVEN** a fixture with chapters 1 `Personal`, 2, 3 and 43 `Old Symptoms`
 - **WHEN** it is imported
 - **THEN** rubrics of chapters 2 and 3 belong to the main scope
 - **AND** chapters 1 and 43 are separate scopes that keep their display names
 
+#### Scenario: Chapter without a supplied Russian name
+- **GIVEN** a fixture chapter whose `name_ru` is null
+- **WHEN** it is imported
+- **THEN** its stored supplied Russian name is null and its `name` is unchanged
+
 ### Requirement: Remedy links preserved without deduplication
-Every `rubric_remedy` row SHALL be stored in physical order with its rubric and remedy references, grade, author code and flags verbatim, including identical pairs. Links SHALL be attached to the rubric with the matching native ID. They get an `AMBIGUOUS_REFERENCE` anomaly when several rubrics match, and a `MISSING_REFERENCE` anomaly when none does.
+Every `rubric_remedy` row SHALL be stored in physical order with `rubric_id`, `remedy_code`, `grade`, `author_code` and `flags` verbatim, including identical rows. Links SHALL be attached by `rubric_id` to the rubric with the matching native ID. They get an `AMBIGUOUS_REFERENCE` anomaly when several rubrics match, and a `MISSING_REFERENCE` anomaly when none does. `remedy_code` and `author_code` SHALL be stored as values without being resolved.
 
 #### Scenario: Same pair with two grades from different authors
 - **GIVEN** two `rubric_remedy` rows for the same rubric and remedy, with grades 2 and 3 and different author codes
@@ -102,16 +153,22 @@ A remedy link grade outside 1–4 SHALL be kept verbatim and reported as a `GRAD
 - **THEN** the link is stored with grade 5 and a `GRADE_OUT_OF_RANGE` anomaly
 
 ### Requirement: Untranslatable references kept in place
-Every `remedy`, `author`, `note` and `rubric_image` record SHALL be stored verbatim as a reference record of its table, in physical order. Codes, abbreviations and note contents SHALL never be treated as translatable labels or counted in coverage.
+Every `remedy`, `author`, `note` and `rubric_image` record SHALL be stored verbatim as a reference record of its table, in physical order. Their references to rubrics, remedies and authors SHALL be stored as values and not resolved in M1, so a reference without a target is kept without an anomaly. Codes, abbreviations, file names and note contents SHALL never be treated as translatable labels or counted in coverage.
 
 #### Scenario: Reference record counts
-- **GIVEN** a fixture with 3 remedies, 2 authors, 1 note and 1 image record
+- **GIVEN** a fixture with 3 remedies, 2 authors, 2 notes and 1 image record
 - **WHEN** it is imported
 - **THEN** the snapshot holds exactly those reference records with their original values
 - **AND** none of them appears in label or path coverage
 
+#### Scenario: Note naming an unknown author
+- **GIVEN** a fixture note whose `author_code` matches no `author` record
+- **WHEN** it is imported
+- **THEN** the note is stored with that author code unchanged
+- **AND** the import succeeds
+
 ### Requirement: Optional local snapshot expectations
-Default verification SHALL NOT require a real Synthesis file. An opt-in check SHALL import a real local snapshot, given explicitly by the developer, into a temporary workspace and compare its counts with the expectations in `docs/discovery/synthesis.md`. It SHALL report only counts and digests, never label text.
+Default verification SHALL NOT require a real Synthesis file. An opt-in check SHALL import a real local snapshot, given explicitly by the developer, into a temporary workspace. It SHALL compare the counts with the expectations in `docs/discovery/synthesis.md` and with the verified schema facts in the design. It SHALL report only counts, digests, duration and peak heap, never label text.
 
 #### Scenario: Default verification
 - **GIVEN** no local snapshot is configured
@@ -123,4 +180,5 @@ Default verification SHALL NOT require a real Synthesis file. An opt-in check SH
 - **WHEN** the check runs
 - **THEN** it confirms 248,583 rows, 182,355 supplied labels, 66,228 gaps and 1,787,993 remedy links
 - **AND** it confirms 179,041 rows and 97,989 complete paths in main chapters 2–42
-- **AND** it confirms one native ID shared by two rows
+- **AND** it confirms 43 chapters, 2,375 remedies, 956 authors, 778,351 notes and 346 images
+- **AND** it confirms one `DUPLICATE_NATIVE_ID` anomaly over two rows, one `AMBIGUOUS_REFERENCE` link, and no parent, level or chapter anomalies
