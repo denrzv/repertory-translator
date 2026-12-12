@@ -66,13 +66,18 @@ A lookup SHALL consider only evidence that is published, permitted by its reuse 
 - **THEN** its own evidence is not used
 
 ### Requirement: Competing forms and support
-At each tier the usable evidence SHALL be grouped into target forms by normalized target text. A form's support SHALL be the number of distinct `EXACT_PATH` keys among its evidence. Forms SHALL be ordered by descending support, then by normalized text in code-point order, and each SHALL report a verbatim representative text, its support and its evidence IDs.
+At each tier the usable evidence SHALL be grouped into target forms by normalized target text. A form's support SHALL be the number of distinct support units among its usable evidence, where an entry's unit is its `EXACT_PATH` key, or its evidence ID when it has no `EXACT_PATH` key. Forms SHALL be ordered by descending support, then by normalized text in code-point order, and each SHALL report a verbatim representative text, its support and its evidence IDs.
 
 #### Scenario: Repeated snapshots do not inflate support
 - **GIVEN** evidence for one path from two snapshots of the same dataset, with the same target form
 - **WHEN** a row with that path is looked up
 - **THEN** the form's support is 1
 - **AND** both evidence IDs are listed as dependencies
+
+#### Scenario: Evidence without an exact-path key
+- **GIVEN** two usable `TEXT`-tier entries with the same form from flat-path rows of different datasets and one from an explicit tree, none sharing an `EXACT_PATH` key
+- **WHEN** a row with the same text is looked up
+- **THEN** the form's support is 3
 
 ### Requirement: Upstream evidence class
 Rule `upstream-v1` SHALL classify each evidence entry by the last white-space-separated token of its literal upstream tag, compared case-insensitively: `path` → `PATH`, `parent+text` → `PARENT_TEXT`, `text` → `TEXT`, any other token → `UNRECOGNIZED`, and a missing or blank tag → `MISSING`. The class SHALL be reported apart from the computed match tier and the quality state, and the literal tag SHALL stay unchanged.
@@ -103,7 +108,7 @@ Each evidence entry SHALL receive the cap (`NONE`, `SUGGESTION` or `HINT`) that 
 - **THEN** the caps of the version recorded at revision 3 apply
 
 ### Requirement: Reuse decisions
-The best tier is the most specific with usable evidence. If its usable evidence, whatever its caps, has several forms, the decision SHALL be `CONFLICT`. Otherwise `REUSABLE` SHALL require, among evidence capped `NONE`: one entry at `EXACT_PATH`, or support passing `agree-v1` at `CHAPTER_PARENT`. `SUGGESTION` SHALL require evidence capped `NONE` or `SUGGESTION` at `EXACT_PATH`, `CHAPTER_PARENT` or `PARENT`. Otherwise `HINT`; no evidence gives `NO_MATCH`.
+The decision SHALL follow the best (most specific) tier with usable evidence; several forms follow the competing-forms rule. With one form: `EXACT_PATH` gives `REUSABLE` if an entry is capped `NONE`, and `CHAPTER_PARENT` if `agree-v1` passes; otherwise `EXACT_PATH`, `CHAPTER_PARENT` and `PARENT` give `SUGGESTION` if an entry is capped `NONE` or `SUGGESTION`, else `HINT`. `TEXT` gives `HINT`. No usable evidence gives `NO_MATCH`.
 
 #### Scenario: Unambiguous exact path
 - **GIVEN** one active exact-path evidence entry tagged `path` for a gap row
@@ -122,10 +127,20 @@ The best tier is the most specific with usable evidence. If its usable evidence,
 - **THEN** the decision is `SUGGESTION` with tier `PARENT`
 
 #### Scenario: Text-only match is a hint with competing forms
-- **GIVEN** `TEXT` evidence with forms `ночью` (support 3) and `ночь` (support 1)
+- **GIVEN** `TEXT` evidence with forms `ночью` (support 3) and `ночь` (support 1), all tagged `path`
 - **WHEN** the row is looked up
-- **THEN** the decision is `HINT`
+- **THEN** the decision is `HINT`, not `CONFLICT`
 - **AND** both forms are listed, `ночью` first
+
+#### Scenario: Disagreement at the parent tier
+- **GIVEN** two `PARENT` evidence entries tagged `path` with different forms and no more specific evidence
+- **WHEN** the row is looked up
+- **THEN** the decision is `CONFLICT` with tier `PARENT`
+
+#### Scenario: Disagreement at the chapter and parent tier
+- **GIVEN** two `CHAPTER_PARENT` evidence entries with different forms, one tagged `path` and one tagged `text`
+- **WHEN** the row is looked up
+- **THEN** the decision is `CONFLICT` with tier `CHAPTER_PARENT`
 
 #### Scenario: Full path does not upgrade weak upstream evidence
 - **GIVEN** one active exact-path evidence entry tagged `7.0 text`
@@ -161,6 +176,14 @@ The best tier is the most specific with usable evidence. If its usable evidence,
 - **THEN** none of them is `REUSABLE`
 - **AND** their decisions are `NO_MATCH`, `NO_MATCH`, `QUARANTINED`, `HINT` and `CONFLICT` respectively
 
+### Requirement: Competing forms at each tier
+When the best tier's usable evidence has several forms, whatever their caps, the decision SHALL be `CONFLICT` at `EXACT_PATH`, `CHAPTER_PARENT` or `PARENT`, and `HINT` listing every competing form at `TEXT`. A `TEXT` best tier SHALL never give `CONFLICT`.
+
+#### Scenario: Several forms by tier
+- **GIVEN** rows whose best tier is `EXACT_PATH`, `CHAPTER_PARENT`, `PARENT` and `TEXT`, each with two usable forms
+- **WHEN** they are looked up
+- **THEN** the decisions are `CONFLICT`, `CONFLICT`, `CONFLICT` and `HINT` respectively
+
 ### Requirement: Chapter and parent agreement rule
 Rule `agree-v1` SHALL pass when the `CHAPTER_PARENT` tier has exactly one form, that form has support of at least 2 counted over evidence capped `NONE`, and the tier has no excluded evidence. The rule version SHALL be reported with every `CHAPTER_PARENT` result.
 
@@ -181,7 +204,7 @@ Rule `agree-v1` SHALL pass when the `CHAPTER_PARENT` tier has exactly one form, 
 - **AND** one excluded entry is reported
 
 ### Requirement: Lookup command
-`repertory memory lookup` SHALL require `--dataset` and accept `--snapshot`, `--rows gaps|all` (default `gaps`), `--all-scopes`, a repeatable `--row <row key>`, `--workspace`, and either `--json` or `--jsonl`. It SHALL select rows of the default working scope unless `--all-scopes` is given. It SHALL be read-only: it takes no lock and writes no file, candidate or cache entry.
+`repertory memory lookup` SHALL require `--dataset` and accept `--snapshot`, `--revision <n>`, `--rows gaps|all` (default `gaps`), `--all-scopes`, a repeatable `--row <row key>`, `--workspace`, and either `--json` or `--jsonl`. It SHALL select rows of the default working scope unless `--all-scopes` is given. It SHALL be read-only: it takes no lock and writes no file, candidate or cache entry.
 
 #### Scenario: Summary report
 - **GIVEN** memory built from the synthetic fixture
@@ -202,6 +225,30 @@ Rule `agree-v1` SHALL pass when the `CHAPTER_PARENT` tier has exactly one form, 
 - **WHEN** the user passes both `--json` and `--jsonl`
 - **THEN** the process exits with code 2
 
+### Requirement: Lookup at a memory revision
+A lookup SHALL read one memory revision: `--revision <n>`, or by default the latest published revision (0 when none exists, giving an empty memory). It SHALL use only evidence, decisions and policy versions recorded at or before that revision in published revisions. An unknown, staging or discarded revision SHALL be rejected with exit code 2. The report SHALL state the revision read.
+
+#### Scenario: Default revision
+- **GIVEN** published revisions 1 to 4
+- **WHEN** the user runs a lookup without `--revision`
+- **THEN** the report states revision 4
+
+#### Scenario: Historical lookup reproduces earlier results
+- **GIVEN** a `--jsonl` lookup output captured at revision 2, followed by a rejection (revision 3), a policy change (revision 4) and a bundle import (revision 5)
+- **WHEN** the same lookup runs with `--revision 2`
+- **THEN** its output is byte-identical to the captured output
+
+#### Scenario: Unpublished revision
+- **GIVEN** a revision left in staging by an interrupted build
+- **WHEN** the user runs a lookup with `--revision` set to it
+- **THEN** stderr states that the revision is not published
+- **AND** the process exits with code 2
+
+#### Scenario: Unknown revision
+- **WHEN** the user runs a lookup with `--revision 999`
+- **THEN** stderr states that the revision is unknown
+- **AND** the process exits with code 2
+
 ### Requirement: Quarantined rows are not matched
 A lookup SHALL report a quarantined target row with decision `QUARANTINED` and its reasons, and SHALL NOT match it.
 
@@ -212,7 +259,7 @@ A lookup SHALL report a quarantined target row with decision `QUARANTINED` and i
 - **AND** no forms are reported
 
 ### Requirement: Dependencies and determinism
-Each per-row result SHALL list the evidence IDs it depends on, and the report SHALL state the memory revision, `tm-key-v1`, `agree-v1`, `upstream-v1` and the evidence policy version applied per source dataset. Looking up the same rows in an unchanged workspace SHALL produce byte-identical output.
+Each per-row result SHALL list the evidence IDs it depends on, and the report SHALL state the memory revision, `tm-key-v1`, `agree-v1`, `upstream-v1` and the evidence policy version applied per source dataset. Looking up the same rows at the same revision SHALL produce byte-identical output, whatever was written after that revision.
 
 #### Scenario: Repeatable output
 - **GIVEN** an unchanged workspace

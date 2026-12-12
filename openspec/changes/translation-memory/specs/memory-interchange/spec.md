@@ -7,7 +7,7 @@ Moves translation memory between local workspaces as a versioned, deterministic 
 ## ADDED Requirements
 
 ### Requirement: Bundle format
-A memory bundle SHALL be UTF-8 JSONL: a header line with the format name `repertory-memory-bundle`, format version 1, the key, evidence and agreement rule versions and the record count; one line per evidence entry ordered by evidence ID; and a trailer with the record count and the SHA-256 of all preceding bytes. It SHALL contain no timestamps of the export and no workspace path.
+A memory bundle SHALL be UTF-8 JSONL: a header line with the format name `repertory-memory-bundle`, format version 1, the key (`tm-key-v1`), evidence identity (`tm-evidence-id-v1`), evidence (`tm-evidence-v1`), upstream (`upstream-v1`) and agreement (`agree-v1`) versions and the record count; one line per evidence entry ordered by evidence ID; and a trailer with the record count and the SHA-256 of all preceding bytes. It SHALL contain no timestamps of the export and no workspace path.
 
 #### Scenario: Deterministic export
 - **GIVEN** an unchanged workspace
@@ -23,7 +23,7 @@ Each record SHALL carry the evidence ID, origin, quality state, dataset ID, snap
 - **THEN** its record contains its snapshot reference, row key, upstream tag, rights and the rejection with its reason
 
 ### Requirement: Export command
-`repertory memory export` SHALL require `--output <file>` and accept a repeatable `--source-dataset`, `--narrow-scope dataset:<id>`, `--workspace` and `--json`. It SHALL refuse an existing output path and any path inside the workspace with exit code 2, and SHALL write through a temporary file in the output directory that is renamed into place only when complete.
+`repertory memory export` SHALL require `--output <file>` and accept a repeatable `--source-dataset`, `--narrow-scope dataset:<id>`, `--workspace` and `--json`. It SHALL refuse an existing output path and any path inside the workspace with exit code 2.
 
 #### Scenario: Existing output refused
 - **GIVEN** a file at `out.jsonl`
@@ -31,6 +31,17 @@ Each record SHALL carry the evidence ID, origin, quality state, dataset ID, snap
 - **THEN** stderr states that the output exists
 - **AND** the existing file is unchanged
 - **AND** the process exits with code 2
+
+### Requirement: Export never replaces a file
+Export SHALL write a temporary file in the output directory and publish it only when complete, by an operation that fails if the destination exists. It SHALL never replace an existing file. If the destination appears during the export, it SHALL exit with code 3, leave that file unchanged and remove its temporary file.
+
+#### Scenario: Destination created during export
+- **GIVEN** an export that is writing its temporary file
+- **WHEN** another process creates `out.jsonl` before the export publishes
+- **THEN** stderr states that the output exists
+- **AND** the other process's `out.jsonl` is unchanged
+- **AND** no temporary file remains
+- **AND** the process exits with code 3
 
 #### Scenario: Failed export leaves no file
 - **GIVEN** an export that fails while writing
@@ -76,6 +87,16 @@ The export summary SHALL report the number of exported entries whose source redi
 - **THEN** stderr names the unsupported version
 - **AND** the process exits with code 3
 
+### Requirement: Bundle stable during import
+Import SHALL validate and import a private copy taken while hashing, and SHALL reject the import with exit code 3 if the bundle's file identity, size, modification time or digest changes before publication.
+
+#### Scenario: Bundle modified during import
+- **GIVEN** a valid bundle that is rewritten after its private copy was validated and before publication
+- **WHEN** the import checks the bundle again
+- **THEN** stderr states that the input changed during import
+- **AND** no evidence or revision becomes visible
+- **AND** the process exits with code 3
+
 ### Requirement: Local trust policies are not transferred
 Bundles SHALL NOT contain evidence policies. Imported evidence SHALL be capped by the importing workspace's policy for its source dataset, or the default policy when none exists. Import SHALL reject a record whose upstream class differs from its tag's `upstream-v1` class.
 
@@ -89,6 +110,47 @@ Bundles SHALL NOT contain evidence policies. Imported evidence SHALL be capped b
 - **GIVEN** a bundle record tagged `7.0 text` whose class was edited to `PATH` and whose digest was recomputed
 - **WHEN** it is imported
 - **THEN** the import is rejected with exit code 3
+
+### Requirement: Bundled rights and scope are consistent
+Import SHALL reject, with exit code 3 and no visible change, a record whose reuse scope its own rights do not allow: unless cross-dataset reuse is `PERMITTED`, the scope SHALL be exactly `DATASET:<its source dataset>`. With `PERMITTED`, the scope may be `ANY_DATASET` or any single `DATASET:<id>`.
+
+#### Scenario: Unknown rights claiming any dataset
+- **GIVEN** a bundle record with cross-dataset reuse `UNKNOWN` and scope `ANY_DATASET`, with a recomputed digest
+- **WHEN** it is imported
+- **THEN** stderr names the inconsistent scope
+- **AND** the process exits with code 3
+
+#### Scenario: Denied rights scoped to another dataset
+- **GIVEN** a record from dataset `a` with cross-dataset reuse `DENIED` and scope `DATASET:b`
+- **WHEN** it is imported
+- **THEN** the import is rejected with exit code 3
+
+### Requirement: Reconciliation with local snapshots
+When a record's snapshot reference is published in the importing workspace, its dataset ID, row key, native ID, source text, ancestor texts, supplied label, upstream tag and rights SHALL equal the local snapshot's values, and its scope SHALL be no broader than the local rights allow; otherwise the import SHALL be rejected with exit code 3. Records whose snapshot is absent SHALL be counted as unverified provenance.
+
+#### Scenario: Rights broader than the local snapshot
+- **GIVEN** a local snapshot of dataset `a` with cross-dataset reuse `UNKNOWN`, and a bundle record for it claiming `PERMITTED` and `ANY_DATASET`
+- **WHEN** it is imported
+- **THEN** stderr states that the record disagrees with the local snapshot
+- **AND** no evidence is added
+- **AND** the process exits with code 3
+
+#### Scenario: Provenance disagrees with the local snapshot
+- **GIVEN** a bundle record whose supplied label differs from the local snapshot's label for that row
+- **WHEN** it is imported
+- **THEN** the import is rejected with exit code 3
+
+#### Scenario: Snapshot not present locally
+- **GIVEN** a valid bundle whose snapshots are not in the importing workspace
+- **WHEN** it is imported
+- **THEN** the summary counts its records as unverified provenance
+
+### Requirement: Trusted local bundle assumption
+The application SHALL treat a bundle as a local file supplied by the workspace owner. The trailer digest SHALL be described as detecting corruption only, not as proof of authenticity or authorization. Every import summary and the documentation SHALL state this.
+
+#### Scenario: Notice on import
+- **WHEN** a bundle is imported
+- **THEN** the summary states that the digest checks integrity only and that rights claimed by records without a local snapshot are trusted as supplied
 
 ### Requirement: Import keeps or narrows permissions
 Imported evidence SHALL keep its bundled reuse scope, or the narrower scope given by `--narrow-scope dataset:<id>`, which omits entries that do not permit that dataset. Evidence already present SHALL keep its stored scope. Import SHALL never broaden any scope.

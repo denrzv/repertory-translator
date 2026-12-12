@@ -1,5 +1,36 @@
 # Spec Delta
 
+## ADDED Requirements
+
+### Requirement: Shared mutation lifecycle
+Every mutating command (`import`, `memory build`, `memory import`, `memory evidence`, `memory policy set`, `glossary approve`, `glossary retire`) SHALL: check input and output paths; acquire the workspace lock; create (only where allowed) or open the workspace; check and apply migrations; recover abandoned work; perform its writes; and publish in one final short transaction. Nothing SHALL be written before the lock is held.
+
+#### Scenario: Locked workspace refused by every mutating command
+- **GIVEN** a separate process holding the workspace lock
+- **WHEN** the user runs each mutating command against that workspace
+- **THEN** each exits with code 3, stating that the workspace is in use
+- **AND** the workspace database is byte-for-byte unchanged
+
+### Requirement: Unified recovery of abandoned work
+After acquiring the lock and before its own writes, every mutating command SHALL remove abandoned `STAGING` snapshots and `STAGING` memory revisions with their rows, and managed temporary files. Recovery SHALL delete only rows of a staging snapshot or revision, checking the staging state in the deleting transaction, and SHALL never change a published snapshot or revision.
+
+#### Scenario: Memory staging recovered by a snapshot import
+- **GIVEN** a memory build killed after committing a staged batch
+- **WHEN** the user runs `repertory import` into the workspace
+- **THEN** the staged memory revision and its rows are removed
+- **AND** every published memory revision is unchanged
+
+#### Scenario: Snapshot staging recovered by a memory command
+- **GIVEN** an import killed after committing a staged batch
+- **WHEN** the user runs `repertory memory policy set` on the workspace
+- **THEN** the staged snapshot and its rows are removed
+- **AND** every published snapshot is unchanged
+
+#### Scenario: Published work survives a later failure
+- **GIVEN** a memory import that published its revision and then failed before exiting
+- **WHEN** `repertory memory build` and `repertory import` run next
+- **THEN** the imported revision and its evidence are still published and unchanged
+
 ## MODIFIED Requirements
 
 ### Requirement: Workspace location

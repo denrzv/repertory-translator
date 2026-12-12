@@ -48,7 +48,7 @@ A build SHALL record one evidence entry for each row in the selected scope whose
 - **AND** it is counted as skipped
 
 ### Requirement: Evidence content and provenance
-Each evidence entry SHALL record: its ID, its origin (`SUPPLIED_LABEL`), the dataset ID, snapshot reference, row key and native ID of its source row, the source and target language, the verbatim source text and supplied label, the literal upstream source tag, the ancestor source texts that define its context, its quality state, its reuse scope and the evidence rule version. Stored text SHALL be byte-for-byte the imported value.
+Each evidence entry SHALL record: its ID, its origin (`SUPPLIED_LABEL`), the dataset ID, snapshot reference, row key and native ID of its source row, the source and target language, the verbatim source text and supplied label, the literal upstream source tag, the ancestor source texts that define its context, its quality state, its reuse scope, the evidence rule version (`tm-evidence-v1`) and the identity version (`tm-evidence-id-v1`). Stored text SHALL be byte-for-byte the imported value.
 
 #### Scenario: Verbatim values and upstream tag
 - **GIVEN** a supplied label `  Сон, беспокойный` with a leading double space and the upstream tag `7.0 parent+text`
@@ -64,8 +64,21 @@ Evidence built from supplied labels SHALL have the quality state `IMPORTED_UNVER
 - **WHEN** memory is built and inspected
 - **THEN** every entry's quality state is `IMPORTED_UNVERIFIED`
 
+### Requirement: Canonical evidence identity
+An evidence ID SHALL be the lowercase hex SHA-256 of the `canon-v1` encoding of the list of TEXT values: identity version `tm-evidence-id-v1`, origin, evidence rule version, snapshot reference, row key and verbatim target text. Build, export and import SHALL compute it by this one contract. The identity version names the encoding; the evidence rule version names the selection and flag rules.
+
+#### Scenario: Golden identity
+- **GIVEN** origin `SUPPLIED_LABEL`, rule `tm-evidence-v1`, snapshot reference `demo:jsonl:1:` followed by 64 zeros, row key `r1` and target text `сон`
+- **WHEN** its evidence ID is computed by build, by export and by import validation
+- **THEN** all three give the same documented golden value
+
+#### Scenario: Identity is sensitive to every field
+- **GIVEN** the golden inputs
+- **WHEN** any one field changes, including only the target's NFC form or the rule version
+- **THEN** the evidence ID differs
+
 ### Requirement: Evidence identity and idempotent builds
-An evidence ID SHALL be determined by its origin, source snapshot reference, row key, evidence rule version and target text. Building the same snapshot again SHALL add no evidence and change no stored evidence, status or decision. A different snapshot of the same dataset SHALL add its own evidence and leave existing evidence unchanged.
+Evidence identity SHALL follow the canonical evidence identity contract. Building the same snapshot again SHALL add no evidence and change no stored evidence, status or decision. A different snapshot of the same dataset SHALL add its own evidence and leave existing evidence unchanged.
 
 #### Scenario: Repeated build
 - **GIVEN** memory built from a snapshot
@@ -117,13 +130,19 @@ A build SHALL flag evidence, recording every applicable reason, when: its source
 - **THEN** the evidence is not flagged
 
 ### Requirement: Manual evidence decisions
-`repertory memory evidence reject|flag|clear` SHALL require `--evidence <id>` and `--reason <text>`. `reject` sets status `REJECTED`, `flag` sets `FLAGGED`, and `clear` withdraws the manual decisions so the automatic status applies again. Each decision SHALL be appended to the evidence's history with its kind, reason, time and memory revision; no decision is deleted or rewritten.
+`repertory memory evidence reject|flag|clear` SHALL require `--evidence <id>` and `--reason <text>`. `reject` and `flag` record a manual rejection or flag, and `clear` withdraws manual decisions; the resulting status follows the status replay rule. Each decision SHALL be appended to the evidence's history with its kind, reason, time and memory revision; no decision is deleted or rewritten.
 
 #### Scenario: Reject and clear
 - **GIVEN** an active evidence entry
 - **WHEN** the user rejects it with reason `wrong polarity` and later clears it
 - **THEN** its history lists both decisions in order
 - **AND** its status is `REJECTED` after the first command and `ACTIVE` after the second
+
+#### Scenario: Flag does not downgrade a rejection
+- **GIVEN** a rejected evidence entry
+- **WHEN** the user flags it
+- **THEN** its status stays `REJECTED`
+- **AND** its history lists the rejection and the flag in order
 
 #### Scenario: Clearing does not remove automatic flags
 - **GIVEN** evidence flagged `NO_CYRILLIC` and then rejected manually
@@ -134,6 +153,14 @@ A build SHALL flag evidence, recording every applicable reason, when: its source
 - **WHEN** the user rejects an evidence ID that does not exist
 - **THEN** stderr states that the evidence is unknown
 - **AND** the process exits with code 2
+
+### Requirement: Deterministic status replay
+Status SHALL be replayed in decision order: `reject` sets the manual status to `REJECTED`; `flag` raises it to `FLAGGED` but never lowers `REJECTED`; `clear` removes it. The effective status is the more severe of the manual and automatic status (`REJECTED` > `FLAGGED` > `ACTIVE`).
+
+#### Scenario: Replay sequence
+- **GIVEN** an active entry without automatic flags
+- **WHEN** it receives `reject`, `flag`, `clear` and `flag` in that order
+- **THEN** its status after each decision is `REJECTED`, `REJECTED`, `ACTIVE` and `FLAGGED`
 
 ### Requirement: Excluded evidence is never reused automatically
 Evidence whose status is `FLAGGED` or `REJECTED` SHALL NOT contribute to a `REUSABLE` or `SUGGESTION` decision or to support counts. It SHALL be counted as excluded in lookup results and MAY appear only in hint listings marked with its status.
@@ -154,7 +181,7 @@ Every evidence decision command SHALL accept `--preview`. With `--preview` it SH
 - **AND** the workspace database is byte-for-byte unchanged
 
 ### Requirement: Memory revisions
-Every successful memory build, bundle import, evidence decision and policy change SHALL append a memory revision with its kind and counts. Lookup reports, glossary candidate reports and exports SHALL state the latest revision they read. A command that changes nothing SHALL NOT append a revision.
+Every successful memory build, bundle import, evidence decision and policy change SHALL append a memory revision with its kind (`BUILD`, `IMPORT`, `DECISION` or `POLICY`) and counts. Lookup reports, glossary candidate reports and exports SHALL state the revision they read. A command that changes nothing SHALL NOT append a revision.
 
 #### Scenario: Revision advances on change only
 - **GIVEN** memory at revision 1 after a build
@@ -163,13 +190,19 @@ Every successful memory build, bundle import, evidence decision and policy chang
 - **AND** the rejection creates revision 2
 
 ### Requirement: Atomic memory writes
-Memory builds and bundle imports SHALL take the workspace lock, write evidence in bounded batches under a staging revision and make it visible in one final short transaction. A failed or interrupted write SHALL leave no visible evidence and its staged rows SHALL be removed by the next mutating command that holds the lock. Reads SHALL see only published revisions.
+Memory builds and bundle imports SHALL take the workspace lock, write evidence in bounded batches under a staging revision and make it visible in one final short transaction. A failed or interrupted write SHALL leave no visible evidence; its staged rows SHALL be removed under the workspace mutation lifecycle. A published revision and its rows SHALL never be removed. Reads SHALL see only published revisions.
 
 #### Scenario: Interrupted build
 - **GIVEN** a build killed after its first batch was committed
 - **WHEN** the user runs `repertory memory lookup`
 - **THEN** none of the staged evidence is used
 - **AND** the next `repertory memory build` removes the staged rows before writing
+
+#### Scenario: Failure after publication
+- **GIVEN** a build whose publishing transaction committed and which then fails while printing its summary
+- **WHEN** the command ends and another mutating command runs
+- **THEN** the revision is still published with all its evidence
+- **AND** the process exited with code 1
 
 #### Scenario: Concurrent build refused
 - **GIVEN** a separate process holding the workspace lock
