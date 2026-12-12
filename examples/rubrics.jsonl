@@ -1,5 +1,9 @@
-{"datasetId":"synthetic-en","rubricId":"r1","parentId":null,"ordinal":0,"sourceLanguage":"en","sourceText":"Head","metadata":{}}
-{"datasetId":"synthetic-en","rubricId":"r2","parentId":"r1","ordinal":0,"sourceLanguage":"en","sourceText":"Pain","metadata":{}}
-{"datasetId":"synthetic-en","rubricId":"r3","parentId":"r2","ordinal":0,"sourceLanguage":"en","sourceText":"Stitching","metadata":{}}
-{"datasetId":"synthetic-de","rubricId":"r1","parentId":null,"ordinal":0,"sourceLanguage":"de","sourceText":"Kopf","metadata":{}}
-{"datasetId":"synthetic-de","rubricId":"r2","parentId":"r1","ordinal":0,"sourceLanguage":"de","sourceText":"Schmerz","metadata":{}}
+{"datasetId": "synthetic-en", "rubricId": "r1", "parentId": null, "ordinal": 0, "sourceLanguage": "en", "sourceText": "Head", "metadata": {}, "structure": "EXPLICIT_PARENT", "rowKey": "r1"}
+{"datasetId": "synthetic-en", "rubricId": "r2", "parentId": "r1", "ordinal": 0, "sourceLanguage": "en", "sourceText": "Pain", "metadata": {}, "structure": "EXPLICIT_PARENT", "rowKey": "r2"}
+{"datasetId": "synthetic-en", "rubricId": "r3", "parentId": "r2", "ordinal": 0, "sourceLanguage": "en", "sourceText": "Stitching", "metadata": {}, "structure": "EXPLICIT_PARENT", "rowKey": "r3"}
+{"datasetId": "synthetic-de", "rubricId": "r1", "parentId": null, "ordinal": 0, "sourceLanguage": "de", "sourceText": "Kopf", "metadata": {}, "structure": "EXPLICIT_PARENT", "rowKey": "r1"}
+{"datasetId": "synthetic-de", "rubricId": "r2", "parentId": "r1", "ordinal": 0, "sourceLanguage": "de", "sourceText": "Schmerz", "metadata": {}, "structure": "EXPLICIT_PARENT", "rowKey": "r2"}
+{"datasetId": "synthetic-tree", "rowKey": "a", "rubricId": "0", "parentId": null, "ordinal": 0, "structure": "EXPLICIT_PARENT", "sourceLanguage": "en", "sourceText": "Day", "textRu": "День", "metadata": {}}
+{"datasetId": "synthetic-tree", "rowKey": "b", "rubricId": "1", "parentId": "0", "ordinal": 0, "structure": "EXPLICIT_PARENT", "sourceLanguage": "en", "sourceText": "Weather", "textRu": null, "metadata": {}}
+{"datasetId": "synthetic-tree", "rowKey": "c", "rubricId": "2", "parentId": "1", "ordinal": 0, "structure": "EXPLICIT_PARENT", "sourceLanguage": "en", "sourceText": "Rain", "textRu": "Дождь", "metadata": {}}
+{"datasetId": "synthetic-flat", "rowKey": "d", "rubricId": "0", "parentId": null, "ordinal": null, "structure": "FLAT_PATH", "sourceLanguage": "de", "sourceText": "Tag, Wetter (Wind, Regen)", "metadata": {}}

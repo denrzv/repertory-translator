@@ -25,3 +25,17 @@ quality:
   sampleSeed: 42
   maxRepairAttempts: 2
   manualReviewLimit: 20
+dataset:
+  adapter: synthesis
+  structure: EXPLICIT_PARENT
+  firstChapter: 2
+  lastChapter: 42
+  mode: FILL_MISSING
+  priority: path-coverage
+memory:
+  preserveImported: true
+  allowCrossDataset: false
+  allowRedistribution: false
+export:
+  formats: [jsonl, sqlite]
+  allowPartial: false

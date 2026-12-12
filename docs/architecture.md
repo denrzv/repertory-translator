@@ -1,4 +1,4 @@
-# Architecture — proposed MVP
+# Architecture — approved direction
 
 ## Component view
 ```plantuml
@@ -19,7 +19,14 @@ cloud "OpenAI API" as OpenAI
 User --> CLI
 CLI --> Import
 Source --> Import
-Import --> DB
+component "Translation planner" as Plan
+  component "Memory and glossary" as TM
+  CLI --> Plan
+  Plan --> TM
+  Plan --> DB
+  TM --> DB
+  Orch --> TM
+  Import --> DB
 CLI --> Orch
 Orch --> DB
 Orch --> Port
@@ -37,9 +44,9 @@ DB --> Export
 
 ## Domain model
 - Dataset: ID, edition, source language, checksum, adapter version, provenance, rights status.
-- Rubric: composite dataset ID + rubric ID, parent ID scoped to dataset, ordinal, original text, source hash, metadata. Validate parent existence and cycles before translation.
-- TranslationCandidate: immutable candidate ID, rubric ID, target language, text, context hash, glossary/prompt version, provider/model, run ID, quality state, created time.
-- ActiveTranslation: rubric + target language → candidate ID; history retained.
+- Rubric: snapshot + row key, original native ID, optional ordinal, verbatim label and metadata. Validate explicit parents and cycles. Keep flat navigation derived.
+- TranslationCandidate: immutable candidate ID, source row key and unit, target language, text, context hash, glossary/prompt version, provider/model, run ID, quality state, created time.
+- ActiveTranslation: snapshot + row key + target language → candidate ID; history retained.
 - GlossaryEntry: language pair, source/target term, context scope, version, status.
 - TranslationMemory: exact-context key including source text, language pair, context, glossary/prompt/provider-policy versions → reusable candidate. Never reuse ambiguous words solely by spelling.
 - Run/WorkItem: config hash, input checksum, budget, state, attempts, last error, checkpoint.
@@ -49,20 +56,34 @@ DB --> Export
 Keep remedies and references non-translatable. Source changes create a distinct snapshot or explicit migration; never silently overwrite identity.
 
 ## Execution
-Import → validate graph → select items → resolve context/glossary → memory lookup → reserve budget → dispatch batch → validate mapping → persist candidate + usage/checkpoint transaction → semantic checks/repair → select active candidate → export.
+Import → validate source structure → select items → resolve context/glossary → memory lookup → reserve budget → dispatch batch → validate mapping → persist candidate + usage/checkpoint transaction → semantic checks/repair → select active candidate → export.
 
 DeepL positional responses map through verified request order; group only items sharing context. LLM returns strict JSON schema keyed by stable IDs; verify exact ID set; split/retry invalid batches rather than guess identity. Provider port returns usage, model metadata and typed errors. No tools or instructions from source data. Transient retries bounded. A crash after dispatch may incur cost; mark ambiguous requests and reconcile before retry (no exactly-once billing promise).
 
 ## CLI (proposed)
 ```sh
 repertory inspect --input /path/to/data
-repertory import --dataset boericke --input /path/to/data --adapter jsonl
-repertory plan --dataset boericke --target ru --provider deepl
-repertory translate --dataset boericke --target ru --max-cost 5
+repertory import --dataset synthesis --input /path/to/synthesis.sqlite --adapter synthesis
+repertory memory build --dataset synthesis --source existing
+repertory plan --dataset synthesis --target ru --chapter SLEEP --mode fill-missing --provider deepl
+repertory translate --dataset synthesis --chapter SLEEP --mode fill-missing --memory-only
 repertory resume --run-id RUN_ID
-repertory translate --dataset boericke --term "stitching" --force
-repertory translate --dataset boericke --subtree RUBRIC_ID --force
-repertory quality --dataset boericke --review-limit 20
-repertory export --dataset boericke --output ./output
+repertory plan --dataset synthesis --term "stitching" --mode retranslate
+repertory plan --dataset synthesis --subtree RUBRIC_ID --priority path-coverage
+repertory quality --dataset synthesis --review-limit 20
+repertory export --dataset synthesis --format jsonl --output ./output
+repertory export --dataset synthesis --format sqlite --output ./output
 ```
 Selectors intersect; case-insensitive Unicode term match. Force creates candidate history. Nonzero exit for incomplete runs; export partial only explicitly, with manifest. Default paths under a configurable local workspace.
+
+## Design references
+
+[Domain model](domain-model.md) · [Storage](database-schema.md) · [Strategies](translation-strategies.md) · [Translation memory](translation-memory.md)
+
+- [ADR-001: Java 25 local CLI with SQLite](adr/001-java-cli.md)
+- [ADR-002 — Immutable sources and localization sidecars](adr/002-immutable-sources.md)
+- [ADR-003 — Canonical rubric identity and source adapters](adr/003-canonical-rubrics.md)
+- [ADR-004 — Context-aware translation memory](adr/004-translation-memory.md)
+- [ADR-005 — Translation provenance and quality](adr/005-translation-provenance.md)
+- [ADR-006 — Provider-independent pipeline](adr/006-translation-providers.md)
+- [ADR-007 — Resumable execution and budget control](adr/007-resumable-execution.md)

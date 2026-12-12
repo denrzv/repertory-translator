@@ -1,4 +1,4 @@
-# Product requirements — v0.1 (draft)
+# Product requirements — approved planning baseline
 
 ## Problem
 The owner has multiple historical repertories in English and German and wants Russian localization without proofreading thousands of rubrics. A future repertory application consumes the exported localizations and is out of scope.
@@ -18,17 +18,41 @@ The owner has multiple historical repertories in English and German and wants Ru
 | FR-09 | Validate every record structurally; independently assess high-risk items and a sampled subset semantically. |
 | FR-10 | No mandatory manual approval; export machine-translated records with explicit unresolved quality flags. |
 | FR-11 | Optional bounded review; correct individual rubrics or terms and selectively retranslate. |
-| FR-12 | Deterministic JSONL sidecars and machine-readable quality/usage summaries. |
+| FR-12 | Deterministic JSONL and logically reproducible SQLite sidecars and machine-readable quality/usage summaries. |
 | FR-13 | Repeatable provider benchmark and error analysis before choosing a default. |
 | FR-14 | Native format round-trip adapters after actual formats are inspected (post-MVP if not needed). |
 
-FR-01–13 are MVP scope; FR-14 is conditional.
+FR-01 through FR-13 apply across the rollout. FR-14 is conditional. M0–M8 deliver the Synthesis workflow. M9 extends it to OOREP. See [delivery criteria](roadmap.md).
+
+| ID | Additional requirement | Priority |
+|---|---|---|
+| FR-15 | Preserve supplied labels, comments and source tags. | Must |
+| FR-16 | Seed local translation memory from authorized existing translations. | Must |
+| FR-17 | Fill only missing labels by default for Synthesis. | Must |
+| FR-18 | Distinguish explicit trees from flat source paths. | Must |
+| FR-19 | Resolve memory matches using source, context and permission scope. | Must |
+| FR-20 | Extract glossary candidates with frequencies and evidence. | Must |
+| FR-21 | Prioritize gains in complete localized paths. | Should |
+| FR-22 | Audit supplied translations without automatic replacement. | Should |
+| FR-23 | Suggest cross-source alignments. | Later |
+| FR-24 | Detect source conflicts separately from translation errors. | Later |
+| FR-25 | Track origin, match method, dependencies and independent quality state. | Must |
+| FR-26 | Report label coverage and full paths separately. | Must |
+| FR-27 | Import and export a versioned portable memory under source permissions. | Should |
+| FR-28 | Preview and selectively retranslate dependencies of a changed term. | Must |
 
 ## Non-functional requirements
 Local-first, macOS Apple Silicon and Linux; secrets via environment variables, never Git/logs. Sources are read-only; outputs atomic and cannot overwrite inputs. Every expected rubric accounted for by candidate or explicit failure status. UTF-8; preserve original codepoints; use NFC for matching keys only. Stable order and provenance: source/context hash, provider/model, glossary/prompt version, run ID and usage. Bounded concurrency, transient-only retries with backoff and jitter; checkpoint results. Explicit configuration before external transmission; no patient data. Reserve conservative estimated costs before sending requests; stop when budget exhausted or usage cannot be reconciled. Provider-side limits recommended; exact hard billing guarantees are not assumed. Offline tests by default.
 
 ## Acceptance examples
 ```gherkin
+Scenario: Existing localization
+  Given a translated root, a missing parent and a translated child
+  When I plan to fill missing labels
+  Then only the parent is scheduled
+  And filling it would complete two paths
+  And supplied labels remain unchanged
+
 Scenario: Full dataset translation
   Given a dataset with 6110 valid rubrics
   When I run translation with sufficient budget

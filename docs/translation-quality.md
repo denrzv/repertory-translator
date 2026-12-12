@@ -32,3 +32,11 @@ Plan actual source characters, context size, cache hit count, estimated tokens, 
 - https://platform.openai.com/docs/guides/structured-outputs
 - https://platform.openai.com/docs/pricing
 - https://themqm.org/
+
+## Source-specific rules
+
+The leaf contract applies to explicit trees. For FLAT_PATH assess a complete display path or a remaining phrase plus its separately translated chapter. See [strategies](translation-strategies.md). Check each condition against its own polarity, including rows with both improvement and worsening.
+
+Treat supplied labels as IMPORTED with independent UNVERIFIED status unless further evidence exists. Audit missing ancestors, corrupted strings, unexpected mixed scripts and source disagreements separately. Preserve all originals and findings. Keep a denominator for labels, complete paths and complete paths with remedy links. A filled field says nothing about semantic accuracy.
+
+For the first Synthesis benchmark follow [the discovery protocol](discovery/synthesis.md). Use synthetic data for CI. Keep withheld answers out of provider context, memory, glossary and caches. Repeat using the same sample and policy versions. Report natural gaps separately from held-out controls.
