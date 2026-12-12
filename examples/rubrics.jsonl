@@ -1,0 +1,5 @@
+{"datasetId":"synthetic-en","rubricId":"r1","parentId":null,"ordinal":0,"sourceLanguage":"en","sourceText":"Head","metadata":{}}
+{"datasetId":"synthetic-en","rubricId":"r2","parentId":"r1","ordinal":0,"sourceLanguage":"en","sourceText":"Pain","metadata":{}}
+{"datasetId":"synthetic-en","rubricId":"r3","parentId":"r2","ordinal":0,"sourceLanguage":"en","sourceText":"Stitching","metadata":{}}
+{"datasetId":"synthetic-de","rubricId":"r1","parentId":null,"ordinal":0,"sourceLanguage":"de","sourceText":"Kopf","metadata":{}}
+{"datasetId":"synthetic-de","rubricId":"r2","parentId":"r1","ordinal":0,"sourceLanguage":"de","sourceText":"Schmerz","metadata":{}}

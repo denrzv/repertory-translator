@@ -1,0 +1,27 @@
+# Illustrative configuration, not yet executable.
+workspace: ./workspace
+targetLanguage: ru
+providers:
+  primary: deepl
+  verifier: openai
+  fallback: openai
+  deepl:
+    apiKeyEnv: DEEPL_API_KEY
+    endpoint: null # configure account endpoint
+  openai:
+    apiKeyEnv: OPENAI_API_KEY
+    model: null # select and pin after benchmark
+execution:
+  maxConcurrentRequests: 4
+  maxAttempts: 3
+  maxEstimatedCost: 5.00
+  currency: USD
+  allowExternalCalls: false
+quality:
+  verifyHighRisk: true
+  sampleFraction: 0.02
+  sampleMin: 20
+  sampleMax: 200
+  sampleSeed: 42
+  maxRepairAttempts: 2
+  manualReviewLimit: 20
