@@ -64,4 +64,13 @@ public final class TestImports {
         }
         return rows;
     }
+
+    /** {@link #rows} for callers that cannot throw {@link SQLException}. */
+    public static List<String> rowsUnchecked(Path workspace, String sql) {
+        try {
+            return rows(workspace, sql);
+        } catch (SQLException e) {
+            throw new IllegalStateException(e);
+        }
+    }
 }

@@ -57,9 +57,10 @@ class SqliteMemoryQueries implements MemoryQueries {
     private static final String EVIDENCE = "SELECT " + EVIDENCE_COLUMNS + " FROM memory_evidence e"
             + PUBLISHED_AT.formatted("e");
     private static final String SOURCE_ROWS = "SELECT r.row_key, r.native_id, r.scope, p.kind, p.ancestors_json,"
-            + " p.eligibility, r.source_text, r.supplied_ru, r.supplied_ru_source FROM source_rubric r"
-            + " JOIN rubric_path p ON p.snapshot_id = r.snapshot_id AND p.row_key = r.row_key"
-            + " WHERE r.snapshot_id = ? ORDER BY r.source_position";
+            + " p.eligibility, r.source_text, r.supplied_ru, r.supplied_ru_source, r.source_position,"
+            + " p.quarantine_reasons_json"
+            + " FROM source_rubric r JOIN rubric_path p ON p.snapshot_id = r.snapshot_id AND p.row_key = r.row_key"
+            + " WHERE r.snapshot_id = ? AND r.source_position > ? ORDER BY r.source_position LIMIT " + 5_000;
     private static final int IN_CHUNK = 500;
     private static final int PAGE = 1_000;
     private static final String CANNOT_READ = "cannot read translation memory";
@@ -189,30 +190,47 @@ class SqliteMemoryQueries implements MemoryQueries {
 
     @Override
     public void forEachSourceRow(SnapshotRef ref, Consumer<SourceRow> consumer) {
-        read(() -> {
-            long snapshotId = SnapshotRows.byRef(connection, ref)
-                    .orElseThrow(() -> new IllegalStateException("snapshot " + ref + " is not published"))
-                    .snapshotId();
-            Map<String, String> texts = new HashMap<>();
+        long snapshotId = read(() -> SnapshotRows.byRef(connection, ref)
+                .orElseThrow(() -> new IllegalStateException("snapshot " + ref + " is not published")).snapshotId());
+        Map<String, String> texts = read(() -> {
+            Map<String, String> loaded = new HashMap<>();
             try (PreparedStatement s = connection.prepareStatement(
                     "SELECT row_key, source_text FROM source_rubric WHERE snapshot_id = ?")) {
                 s.setLong(1, snapshotId);
                 try (ResultSet r = s.executeQuery()) {
                     while (r.next()) {
-                        texts.put(r.getString(1), r.getString(2));
+                        loaded.put(r.getString(1), r.getString(2));
                     }
                 }
             }
-            try (PreparedStatement s = connection.prepareStatement(SOURCE_ROWS)) {
-                s.setLong(1, snapshotId);
-                try (ResultSet r = s.executeQuery()) {
-                    while (r.next()) {
-                        consumer.accept(sourceRow(r, texts));
-                    }
-                }
-            }
-            return null;
+            return loaded;
         });
+        long after = -1;
+        while (true) {
+            long from = after;
+            List<PositionedRow> page = read(() -> {
+                List<PositionedRow> rows = new ArrayList<>();
+                try (PreparedStatement s = connection.prepareStatement(SOURCE_ROWS)) {
+                    s.setLong(1, snapshotId);
+                    s.setLong(2, from);
+                    try (ResultSet r = s.executeQuery()) {
+                        while (r.next()) {
+                            rows.add(new PositionedRow(r.getLong(10), sourceRow(r, texts)));
+                        }
+                    }
+                }
+                return rows;
+            });
+            if (page.isEmpty()) {
+                return;
+            }
+            page.forEach(p -> consumer.accept(p.row()));
+            after = page.getLast().position();
+        }
+    }
+
+    /** A source row with its source position, for paging. */
+    private record PositionedRow(long position, SourceRow row) {
     }
 
     @Override
@@ -225,9 +243,10 @@ class SqliteMemoryQueries implements MemoryQueries {
         List<String> ancestors = kind == PathKind.RESOLVED
                 ? JsonCodec.parseStrings(r.getString(5)).stream().map(texts::get).toList()
                 : List.of();
-        return new SourceRow(r.getString(1), Values.read(r, 2), r.getString(3), kind, ancestors,
-                Eligibility.valueOf(r.getString(6)) == Eligibility.QUARANTINED, r.getString(7), r.getString(8),
-                r.getString(9));
+        List<String> reasons = Eligibility.valueOf(r.getString(6)) == Eligibility.QUARANTINED
+                ? JsonCodec.parseStrings(r.getString(11)) : List.of();
+        return new SourceRow(r.getString(1), Values.read(r, 2), r.getString(3), kind, ancestors, reasons,
+                r.getString(7), r.getString(8), r.getString(9));
     }
 
     /** Loads evidence with its keys, assessments and decisions at R, in the order of {@code ids}. */

@@ -1,0 +1,8 @@
+{"datasetId": "mem-b", "rowKey": "s", "rubricId": "1", "parentId": null, "ordinal": 0, "level": 1, "chapterId": 5, "structure": "EXPLICIT_PARENT", "sourceLanguage": "en", "sourceText": "Sleep"}
+{"datasetId": "mem-b", "rowKey": "sn", "rubricId": "2", "parentId": "1", "ordinal": 0, "level": 2, "chapterId": 5, "structure": "EXPLICIT_PARENT", "sourceLanguage": "en", "sourceText": "night"}
+{"datasetId": "mem-b", "rowKey": "snr", "rubricId": "3", "parentId": "2", "ordinal": 0, "level": 3, "chapterId": 5, "structure": "EXPLICIT_PARENT", "sourceLanguage": "en", "sourceText": "restless"}
+{"datasetId": "mem-b", "rowKey": "sp", "rubricId": "4", "parentId": "1", "ordinal": 0, "level": 2, "chapterId": 5, "structure": "EXPLICIT_PARENT", "sourceLanguage": "en", "sourceText": "position"}
+{"datasetId": "mem-b", "rowKey": "sps", "rubricId": "5", "parentId": "4", "ordinal": 0, "level": 3, "chapterId": 5, "structure": "EXPLICIT_PARENT", "sourceLanguage": "en", "sourceText": "side"}
+{"datasetId": "mem-b", "rowKey": "h", "rubricId": "6", "parentId": null, "ordinal": 0, "level": 1, "chapterId": 5, "structure": "EXPLICIT_PARENT", "sourceLanguage": "en", "sourceText": "Head"}
+{"datasetId": "mem-b", "rowKey": "hn", "rubricId": "7", "parentId": "6", "ordinal": 0, "level": 2, "chapterId": 5, "structure": "EXPLICIT_PARENT", "sourceLanguage": "en", "sourceText": "night"}
+{"datasetId": "mem-b", "rowKey": "hnr", "rubricId": "8", "parentId": "7", "ordinal": 0, "level": 3, "chapterId": 5, "structure": "EXPLICIT_PARENT", "sourceLanguage": "en", "sourceText": "restless"}

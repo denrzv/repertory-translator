@@ -118,7 +118,8 @@ public final class MatchResolver {
         units.forEach((k, v) -> byClass.put(k, v.size()));
         int support = (int) evidence.stream().map(MatchEvidence::supportUnit).distinct().count();
         return new MatchForm(normalized, evidence.getFirst().targetText(), support, byClass,
-                evidence.stream().map(MatchEvidence::evidenceId).toList());
+                evidence.stream().map(MatchEvidence::evidenceId).toList(),
+                evidence.stream().map(e -> e.dataset().value()).distinct().sorted().toList());
     }
 
     /** Compares strings by Unicode code point, not UTF-16 unit. */

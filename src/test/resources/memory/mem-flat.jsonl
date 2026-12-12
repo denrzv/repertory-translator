@@ -1,0 +1,4 @@
+{"datasetId": "mem-flat", "rowKey": "f1", "rubricId": "1", "structure": "FLAT_PATH", "sourceLanguage": "en", "sourceText": "SLEEP - restless", "textRu": "Сон - беспокойный", "textRuSource": "7.0 path"}
+{"datasetId": "mem-flat", "rowKey": "f2", "rubricId": "2", "structure": "FLAT_PATH", "sourceLanguage": "en", "sourceText": "SLEEP - restless"}
+{"datasetId": "mem-flat", "rowKey": "f3", "rubricId": "3", "structure": "FLAT_PATH", "sourceLanguage": "en", "sourceText": "Sleep", "textRu": "Сон", "textRuSource": "7.0 path"}
+{"datasetId": "mem-flat", "rowKey": "f4", "rubricId": "4", "structure": "FLAT_PATH", "sourceLanguage": "en", "sourceText": "Sleep"}
