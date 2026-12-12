@@ -34,9 +34,9 @@
 
 ## 5. Glossary
 
-- [ ] 5.1 Implement `TermTokenizer`, `StopWords` (`en`, `de`) and `CandidateExtractor` (`gloss-cand-v1`, design D6). Verify with unit tests for `Frequencies over rows`, `Stop words at the edges`, quarantined rows, digits and combining marks, and ordering.
-- [ ] 5.2 Implement `GlossaryCandidateService` with observed forms (support in total and per upstream class) and containing-evidence counts. Verify with tests for `Observed target forms`, `Candidate ordering and limit` and the read-only scenario.
-- [ ] 5.3 Implement `GlossaryService` and the SQLite `GlossaryStore` (approve, retire, list by version, duplicate active check). Verify with tests for `Approved glossary entries`, `Glossary versions are append-only` and `Glossary separate from memory and cache` (no evidence change on approval; approved term gives `NO_MATCH`; no cache table in the schema).
+- [x] 5.1 Implement `TermTokenizer`, `StopWords` (`en`, `de`) and `CandidateExtractor` (`gloss-cand-v1`, design D6). Verify with unit tests for `Frequencies over rows`, `Stop words at the edges`, quarantined rows, digits and combining marks, and ordering.
+- [x] 5.2 Implement `GlossaryCandidateService` with observed forms (support in total and per upstream class) and containing-evidence counts. Verify with tests for `Observed target forms`, `Candidate ordering and limit` and the read-only scenario.
+- [x] 5.3 Implement `GlossaryService` and the SQLite `GlossaryStore` (approve, retire, list by version, duplicate active check). Verify with tests for `Approved glossary entries`, `Glossary versions are append-only` and `Glossary separate from memory and cache` (no evidence change on approval; approved term gives `NO_MATCH`; no cache table in the schema).
 
 ## 6. Memory interchange
 
