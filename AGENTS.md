@@ -26,6 +26,18 @@ Machine-readable JSON/JSONL output when explicitly requested; diagnostics and pr
 - Secret scanning (Gitleaks, see README "Secret scanning") is mandatory defense in depth. Install the pre-commit hook or run `gitleaks git --redact .` before pushing; never bypass it with `--no-verify`. The `Secret scan` CI check must pass. Always use `--redact` and never paste unredacted findings into issues, pull requests or logs. Keep the default rules: do not disable rules or exclude directories such as `src/test` or `openspec`. Prefer synthetic test values that match no credential format; otherwise use a line-level `gitleaks:allow` or a file-and-value allowlist entry with a description, reviewed in the pull request. Update the Gitleaks version, checksum and pre-commit rev together, and run `scripts/verify-secret-scanning.sh` after changing the configuration. A detected real credential must be reported to the owner for rotation.
 - Preserve quality flags and provenance. Automated checking never means human or clinical validation.
 
+## Code Review Rules
+
+- Verify implementation against active OpenSpec requirements and acceptance scenarios.
+- Check compliance with accepted ADRs.
+- Flag violations of source data immutability.
+- Flag unsafe SQLite transactions and crash recovery.
+- Flag regressions in snapshot identity and provenance.
+- Check translation rights and quarantine enforcement.
+- Flag missing regression tests for consequential bugs.
+- Never approve destructive changes to source datasets.
+- Do not modify code, archive changes or merge PRs during review.
+
 ## Completion
 Deliver code, tests, docs, acceptance evidence and a concise summary of remaining limitations. Do not implement beyond the requested milestone unless necessary and documented.
 
