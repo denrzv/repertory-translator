@@ -106,7 +106,7 @@ A build under an evidence rule version not yet assessed for an existing entry SH
 - **AND** lookups at the earlier revision still treat E as `ACTIVE`
 
 ### Requirement: Evidence identity and idempotent builds
-Evidence identity SHALL follow the canonical evidence identity contract. Building the same snapshot again SHALL add no evidence and change no stored evidence, status or decision. A different snapshot of the same dataset SHALL add its own evidence and leave existing evidence unchanged.
+Evidence identity SHALL follow the canonical evidence identity contract. Building the same snapshot again under the same rule version SHALL add no evidence or assessment and change no stored evidence, status or decision. A different snapshot of the same dataset SHALL add its own evidence and leave existing evidence unchanged.
 
 #### Scenario: Repeated build
 - **GIVEN** memory built from a snapshot
@@ -209,7 +209,13 @@ Every evidence decision command SHALL accept `--preview`. With `--preview` it SH
 - **AND** the workspace database is byte-for-byte unchanged
 
 ### Requirement: Memory revisions
-Every successful memory build, bundle import, evidence decision and policy change SHALL append a memory revision with its kind (`BUILD`, `IMPORT`, `DECISION` or `POLICY`) and counts. Lookup reports, glossary candidate reports and exports SHALL state the revision they read. A command that changes nothing SHALL NOT append a revision.
+Every successful memory build, bundle import, evidence decision and policy change SHALL append a memory revision with its kind (`BUILD`, `IMPORT`, `DECISION` or `POLICY`) and counts. Reports and exports SHALL state the revision they read. A build or import that adds evidence or assessments SHALL publish a revision; one that adds neither SHALL NOT append one.
+
+#### Scenario: Reassessment alone publishes a revision
+- **GIVEN** memory at revision 1 built under `tm-evidence-v1`
+- **WHEN** the same snapshot is built under a test-only rule version, adding no evidence but new assessments
+- **THEN** the build publishes revision 2 of kind `BUILD`
+- **AND** a repeated build under that rule appends no revision
 
 #### Scenario: Revision advances on change only
 - **GIVEN** memory at revision 1 after a build
@@ -218,7 +224,7 @@ Every successful memory build, bundle import, evidence decision and policy chang
 - **AND** the rejection creates revision 2
 
 ### Requirement: Atomic memory writes
-Memory builds and bundle imports SHALL take the workspace lock, write evidence in bounded batches under a staging revision and make it visible in one final short transaction. A failed or interrupted write SHALL leave no visible evidence; its staged rows SHALL be removed under the workspace mutation lifecycle. A published revision and its rows SHALL never be removed. Reads SHALL see only published revisions.
+Memory builds and bundle imports SHALL write evidence, context keys, assessments and decisions in bounded batches under a staging revision and publish them in one final short transaction. Reads SHALL see only rows of published revisions. Recovery SHALL remove only rows owned by a staging revision, never published evidence, assessments or decisions.
 
 #### Scenario: Interrupted build
 - **GIVEN** a build killed after its first batch was committed
@@ -231,6 +237,12 @@ Memory builds and bundle imports SHALL take the workspace lock, write evidence i
 - **WHEN** the command ends and another mutating command runs
 - **THEN** the revision is still published with all its evidence
 - **AND** the process exited with code 1
+
+#### Scenario: Interrupted reassessment
+- **GIVEN** published evidence E with a `tm-evidence-v1` assessment and a rejection, and a reassessment build killed after staging a new assessment for E
+- **WHEN** the next mutating command recovers the workspace
+- **THEN** the staged assessment is removed
+- **AND** E, its `tm-evidence-v1` assessment and its rejection are unchanged and E is still `REJECTED`
 
 #### Scenario: Concurrent build refused
 - **GIVEN** a separate process holding the workspace lock

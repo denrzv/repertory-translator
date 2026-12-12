@@ -15,7 +15,7 @@ A memory bundle SHALL be UTF-8 JSONL: a header line with the format name `repert
 - **THEN** both files are byte-identical
 
 ### Requirement: Bundle record content
-Each record SHALL carry the evidence ID, origin, quality state, dataset ID, snapshot reference, row key and native ID, source and target language, verbatim source text, ancestor source texts and target text, literal upstream tag and its `upstream-v1` class, reuse scope and the three rights decisions of the source snapshot. The digest of a bundle an entry was imported from SHALL stay local and not be exported.
+Each record SHALL carry the evidence ID, origin, quality state, dataset ID, snapshot reference, row key and native ID, source and target language, path kind, source scope, verbatim source text, ancestor source texts and target text, literal upstream tag and its `upstream-v1` class, reuse scope and the three rights decisions of the source snapshot. The digest of a bundle an entry was imported from SHALL stay local.
 
 #### Scenario: Provenance preserved
 - **GIVEN** evidence rejected with reason `wrong polarity`
@@ -23,7 +23,7 @@ Each record SHALL carry the evidence ID, origin, quality state, dataset ID, snap
 - **THEN** its record contains its snapshot reference, row key, upstream tag, rights and the rejection with its reason
 
 ### Requirement: Bundle record history
-Each record SHALL carry its automatic flag assessments with their rule versions, and its manual decision history with kinds, reasons and times, both in recorded order. Import SHALL add assessments and decisions only for entries it adds, and SHALL reject a bundled assessment that differs from a local one for the same entry and rule version.
+Each record SHALL carry its automatic flag assessments with their rule versions, and its manual decision history with kinds, reasons and times, each in its per-entry recorded sequence, which import preserves. Import SHALL add assessments and decisions only for entries it adds, and SHALL reject a bundled assessment that differs from a local one for the same entry and rule version.
 
 #### Scenario: Assessments travel
 - **GIVEN** evidence assessed under `tm-evidence-v1` with the flag `NO_CYRILLIC`
@@ -153,6 +153,19 @@ When a record's snapshot reference is published in the importing workspace, its 
 - **WHEN** it is imported
 - **THEN** the summary counts its records as unverified provenance
 
+### Requirement: Context and quarantine reconciliation
+When a record's snapshot is published locally, its path kind, source scope and ancestor texts SHALL equal the local row's, and every assessment SHALL carry `QUARANTINED_SOURCE` exactly when the local row is quarantined; otherwise the import SHALL be rejected with exit code 3.
+
+#### Scenario: Missing quarantine flag
+- **GIVEN** a local row that is quarantined, and a bundle record for it whose assessment lacks `QUARANTINED_SOURCE`
+- **WHEN** it is imported
+- **THEN** the import is rejected with exit code 3
+
+#### Scenario: Altered context
+- **GIVEN** a bundle record whose ancestor texts or path kind differ from the local row's
+- **WHEN** it is imported
+- **THEN** the import is rejected with exit code 3
+
 ### Requirement: Trusted local bundle assumption
 The application SHALL treat a bundle as a local file supplied by the workspace owner. The trailer digest SHALL be described as detecting corruption only, not as proof of authenticity or authorization. Every import summary and the documentation SHALL state this.
 
@@ -190,6 +203,12 @@ Importing the same bundle twice SHALL leave the workspace as after the first imp
 - **GIVEN** memory built from two synthetic datasets with flags, a rejection and narrowed scopes
 - **WHEN** it is exported, imported into an empty workspace and exported again
 - **THEN** the two bundles are byte-identical
+
+#### Scenario: Round trip preserves keys and lookup decisions
+- **GIVEN** workspaces W1 and W2 holding the same explicit-tree and flat-path snapshots and the same evidence policies, with memory built only in W1
+- **WHEN** W1's memory is exported and imported into W2
+- **THEN** every evidence entry has the same context keys in both workspaces
+- **AND** `memory lookup --jsonl` gives identical per-row results in both, apart from the revision number
 
 #### Scenario: Repeated import
 - **GIVEN** a bundle imported once
