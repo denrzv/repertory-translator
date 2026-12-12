@@ -90,11 +90,11 @@ Importing an input whose snapshot identity is already registered SHALL NOT creat
 - **AND** the process exits with code 2
 
 ### Requirement: Stability checked before reporting a registered snapshot
-Before reporting an already registered snapshot, the import SHALL apply the same source stability checks as a new import: the adapter's stability check before and after the input digest is computed, and unchanged size, file identity and modification time across that computation. A failed check SHALL exit with code 3, with empty stdout, no reported reference and no workspace change.
+Before reporting an already registered snapshot, the import SHALL apply the same source stability checks as a new import: the adapter's stability check before and after the first input fingerprint, then a second full fingerprint (SHA-256 digest, size, file identity and modification time) that SHALL equal the first, and the adapter's stability check again. A failed check SHALL exit with code 3, with empty stdout, no reported reference and no workspace change.
 
 #### Scenario: Input changes while an already registered snapshot is checked
 - **GIVEN** a snapshot imported from `fixture.jsonl`
-- **WHEN** the same file is imported again and its modification time changes while its digest is computed
+- **WHEN** the same file is imported again and its content changes between the first and the second fingerprint
 - **THEN** stderr states that the source changed during import
 - **AND** stdout is empty
 - **AND** the workspace still contains exactly one snapshot for that dataset, unchanged
