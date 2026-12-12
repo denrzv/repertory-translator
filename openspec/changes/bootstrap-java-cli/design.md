@@ -211,7 +211,7 @@ Alternatives considered:
 - Permissions: `contents: read`.
 - Concurrency: per-ref cancel-in-progress.
 - Matrix: `ubuntu-latest` (x64) and `macos-latest` (arm64). Temurin 25 through `setup-java` with the Maven cache enabled.
-- Command: `./mvnw -B -ntp verify`. The job runs with a 20-minute timeout.
+- Command: `./mvnw -B -ntp clean verify`. The job runs with a 20-minute timeout. `clean` is included so the online step also resolves `maven-clean-plugin`, which the offline `clean verify` in the isolated step needs. The first CI run failed offline without it.
 - The Linux job adds the isolated re-verification step from D6.
 - No secrets and no deploy steps.
 - Surefire and Failsafe reports are uploaded as artifacts only on failure. That uses `actions/upload-artifact`, pinned by SHA when implemented.

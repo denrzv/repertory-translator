@@ -36,8 +36,9 @@ jobs:
           java-version: '25'
           cache: maven
 
+      # 'clean' also resolves maven-clean-plugin, which the offline re-verification below needs.
       - name: Verify
-        run: ./mvnw -B -ntp verify
+        run: ./mvnw -B -ntp clean verify
 
       # Linux only: re-run the full build offline inside a network namespace that has only loopback.
       # The preflight must fail to reach an external host, so the check cannot pass vacuously (design D6).
