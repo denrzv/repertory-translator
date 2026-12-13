@@ -120,6 +120,16 @@
   Import the real snapshot with its actual recorded rights only, never with artificial `PERMITTED` rights. Print counts, amounts and timings only, never row content. Set no thresholds. Confirm that it is skipped without the property. If the owner runs it, record the output in the PR.
 - [x] 9.2 Run `openspec validate translation-planning --strict` and `./mvnw -B verify`, and record the commands and results. Run `gitleaks git --redact .` and confirm that no real data, plans, profiles with real prices or workspaces are tracked (`git status --short`; `git ls-files | grep -E '\.(sqlite|db)$'` lists none).
 
+## 10. Review revision (commit `5726614`)
+
+- [x] 10.1 Round a `TOKEN` cost line once after adding the exact input and output charges (Codex P2). Evidence: `EstimatorTest.tokenLineIsRoundedOnceAfterAddingInputAndOutputCharges` ("Token line rounded once"); `EstimatorTest.handComputedTokenAndCharacterCosts` unchanged.
+- [x] 10.2 Show `UNKNOWN` and its reasons on every unknown text total, including totals without any currency (Codex P2). Evidence: `PlanCliTest.textTotalsWithoutAProfileStayVisiblyUnknown` ("No profile").
+- [x] 10.3 Report 0 known translation requests when there is no provider work, before requiring batching limits (Codex P2). Evidence: `EstimatorTest.memoryOnlyWithoutProfileHasZeroKnownRequests` ("Memory-only preview", "Memory-only plan without a profile").
+- [x] 10.4 Make repair and repair verification `ZERO_NO_OPERATIONS` when `maxRepairAttempts` is 0, before rights are considered, keeping verification `BLOCKED_BY_RIGHTS` for a fully blocked population (MAJOR-01). Evidence: `EstimatorTest.disabledRepairIsZeroEvenWhenVerificationIsBlockedByRights` (fully and partially blocked populations, repair enabled and disabled, memory-only); `EstimatorTest.blockedOperationsAreNotZero` and `noRepairAttempts` unchanged.
+- [x] 10.5 Use checked arithmetic for token, request, code-point and attempt counts and reject an unrepresentable estimate with exit 3 (MAJOR-02). Evidence: `EstimatorTest.arithmeticAtTheLongBoundary` ("Largest representable token count" and overflow from each token overhead and a tiny `codePointsPerToken`); `PlanCliTest.overflowingEstimateIsRejectedWithADiagnostic` ("Token overhead overflows the input tokens").
+- [x] 10.6 Validate profile and budget currencies as ISO 4217 codes known to `java.util.Currency` (MINOR-01). Evidence: `EstimateProfileTest.currencyMustBeAnActualIso4217Code` ("Currency not in ISO 4217"); `EstimatorTest.budgets` and `PlanCliTest.invalidOptionsExitTwo` with `ABC:100` ("Budget currency not in ISO 4217").
+- [x] 10.7 Rerun the verification. Evidence: `./mvnw -B -ntp clean verify` BUILD SUCCESS (624 unit tests, 20 ITs, 1 opt-in skipped); `openspec validate --all --strict` 15/15; `gitleaks git --redact .` no leaks; the opt-in `SynthesisLocalSnapshotIT` passed in 263 s, with every count and fictitious total unchanged from `17a2200`.
+
 ## Workflow follow-up
 
 - Keep the change active for independent review on a draft pull request that references #9. Record the CI run and the per-job results.

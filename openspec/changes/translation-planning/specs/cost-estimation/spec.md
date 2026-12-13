@@ -88,6 +88,15 @@ A price without a date or a currency SHALL be rejected with exit code 3. The app
 - **THEN** the plan records the profile's SHA-256 and its parsed content
 - **AND** `plan show` reports the same estimates after the profile file is deleted
 
+### Requirement: ISO 4217 currencies
+A profile price currency SHALL be an assigned ISO 4217 alphabetic code, matched case-sensitively. A currency that is well formed but not assigned, or not in upper case, SHALL be rejected with exit code 3.
+
+#### Scenario: Currency not in ISO 4217
+- **GIVEN** a profile whose translation price has the currency `ABC`, or the lower-case `eur`
+- **WHEN** a plan is previewed with it
+- **THEN** stderr states that the currency must be an ISO 4217 code
+- **AND** the process exits with code 3
+
 ### Requirement: Request estimate
 With a profile that states `maxItemsPerRequest` and `maxCodePointsPerRequest`, the distinct `PROVIDER` effective inputs SHALL be grouped by identical ancestor context in plan order. Each group is split into requests within both limits, where a request's code points are its context once plus the `SOURCE`, `GLOSSARY` and `HINTS` of each item. Without a limit, requests and every line that needs them SHALL be `UNKNOWN` with reason `MISSING_BATCHING:<name>`.
 
@@ -148,6 +157,14 @@ A missing assumption SHALL make the role's tokens and cost `UNKNOWN` with the as
 - **WHEN** a plan is previewed
 - **THEN** the translation tokens and cost are `UNKNOWN`, with reason `MISSING_ASSUMPTION:codePointsPerToken`
 - **AND** the code-point components are still reported
+
+### Requirement: Token cost rounded once per line
+A `TOKEN` line's cost SHALL be the exact input tokens × input price plus the exact output tokens × output price, per million, rounded up to scale 6 once for the line, never once per charge.
+
+#### Scenario: Token line rounded once
+- **GIVEN** a `TOKEN` line with 1 input token and 1 output token, each priced at `0.1` per million
+- **WHEN** it is estimated
+- **THEN** its cost is `0.000001`, not `0.000002`
 
 ### Requirement: Verification population
 The verification population `N` SHALL be the number of distinct verification subjects: one per distinct `PROVIDER` effective input and one per distinct unit and reused form of `MEMORY` items, counting only subjects whose remote verification is not blocked under the estimation hypothesis. Blocked subjects SHALL be counted by reason, and every verification and repair line SHALL state the count it excludes. `N` SHALL never exceed the number of scheduled `PROVIDER` and `MEMORY` items.
@@ -210,7 +227,7 @@ The conservative scenario SHALL use `V = N`.
 
 #### Scenario: Population emptied by rights
 - **GIVEN** a plan whose every verification subject is blocked by rights
-- **WHEN** it is previewed with a fully priced profile
+- **WHEN** it is previewed with a fully priced profile with `maxRepairAttempts` greater than 0
 - **THEN** `N`, `V`, `R` and `A` are 0 in both scenarios
 - **AND** every verification and repair line is `BLOCKED_BY_RIGHTS`, never `ZERO_NO_OPERATIONS`
 
@@ -234,6 +251,12 @@ The expected scenario SHALL use repaired `R = ceil(repairShare × V)` and attemp
 - **WHEN** a plan with `PROVIDER` items is previewed
 - **THEN** every repair line is `ZERO_NO_OPERATIONS`, not `UNKNOWN`
 
+#### Scenario: No repair attempts with a population blocked by rights
+- **GIVEN** a fully priced profile with `maxRepairAttempts` 0 and a plan whose every verification subject is blocked by rights
+- **WHEN** it is previewed
+- **THEN** the verification lines are `BLOCKED_BY_RIGHTS`
+- **AND** every repair and repair verification line is `ZERO_NO_OPERATIONS`, without currency and without excluded subjects
+
 ### Requirement: Sampled volumes
 For a count `C` of verification or repair operations over `N` subjects, each component's volume SHALL be `ceil(C × Σcomponent / N)` over the population, which is the exact sum when `C = N`. Their requests SHALL be `max(ceil(C / maxItemsPerRequest), ceil(input code points / maxCodePointsPerRequest))`.
 
@@ -244,7 +267,7 @@ For a count `C` of verification or repair operations over `N` subjects, each com
 
 ### Requirement: Zero, known and unknown cost lines
 Each cost line SHALL be evaluated in this order:
-1. `ZERO_NO_OPERATIONS`, without currency, when no operation exists at all, neither eligible nor blocked by rights
+1. `ZERO_NO_OPERATIONS`, without currency, when no operation exists at all, neither eligible nor blocked by rights, including repair and repair verification disabled by `maxRepairAttempts` 0
 2. `BLOCKED_BY_RIGHTS`, without currency and with the blocked count and reasons, when every operation is blocked by rights
 3. `UNKNOWN`, listing every missing role, price, assumption or batching limit it needs
 4. otherwise a known amount in the role's currency
@@ -264,6 +287,22 @@ Each cost line SHALL be evaluated in this order:
 - **WHEN** a memory-only plan is previewed without `--profile`
 - **THEN** every translation, verification and repair line is `ZERO_NO_OPERATIONS`
 - **AND** no total is `UNKNOWN`
+
+### Requirement: Representable estimates
+Every token, request, code-point and repair-attempt count of an estimate SHALL fit a signed 64-bit integer. When the profile values and the plan's volumes produce a count that does not, `plan preview` and `plan create` SHALL exit with code 3 with a diagnostic on stderr, print nothing on stdout and store no plan. An estimate SHALL never report a wrapped or negative count or cost.
+
+#### Scenario: Token overhead overflows the input tokens
+- **GIVEN** a plan with at least one `PROVIDER` item whose source text is not empty
+- **AND** a profile whose `TOKEN`-priced verification role has `codePointsPerToken` `3.0` and `requestOverheadTokens` 9,223,372,036,854,775,807 (the largest signed 64-bit value)
+- **WHEN** the plan is previewed with `--json`
+- **THEN** the conservative verification has at least 1 request and at least 1 input token from code points, so its input tokens would exceed the largest signed 64-bit value
+- **AND** stderr states that the estimate is not representable
+- **AND** stdout is empty and the process exits with code 3
+
+#### Scenario: Largest representable token count
+- **GIVEN** a `TOKEN`-priced translation role with `codePointsPerToken` `1`, `requestOverheadTokens` 9,223,372,036,854,775,806 and no item overhead
+- **WHEN** one `PROVIDER` item with 1 source code point is estimated in 1 request
+- **THEN** its input tokens are exactly 9,223,372,036,854,775,807 and its cost is a known positive amount
 
 ### Requirement: Cost totals with unknown, zero and blocked lines
 A total SHALL be `UNKNOWN` when any of its lines is `UNKNOWN`, and the report SHALL also give the known partial sum. `ZERO_NO_OPERATIONS` and `BLOCKED_BY_RIGHTS` lines SHALL add nothing to any currency total.
@@ -306,7 +345,7 @@ Costs SHALL be totaled per currency and scenario, in code-point order of the cur
 - **THEN** each scenario has one `EUR` total and one `USD` total, with no combined amount
 
 ### Requirement: Budget comparison
-`--budget <CURRENCY>:<amount>` SHALL compare the expected and the conservative totals in that currency with the amount, giving `WITHIN`, `EXCEEDS` or `UNKNOWN` for each. The result is `UNKNOWN` when any line of that scenario is unknown or priced in another currency. The comparison SHALL be reported only and never enforced. A malformed budget SHALL exit with code 2.
+`--budget <CURRENCY>:<amount>` SHALL compare the expected and the conservative totals in that currency with the amount, giving `WITHIN`, `EXCEEDS` or `UNKNOWN` for each. The result is `UNKNOWN` when any line of that scenario is unknown or priced in another currency. The comparison SHALL be reported only and never enforced. A malformed budget, or one whose currency is not an ISO 4217 code, SHALL exit with code 2.
 
 #### Scenario: Budget in another currency
 - **GIVEN** costs in `USD` only
@@ -316,6 +355,11 @@ Costs SHALL be totaled per currency and scenario, in code-point order of the cur
 #### Scenario: Malformed budget
 - **WHEN** the user passes `--budget 100`
 - **THEN** stderr names the expected `<CURRENCY>:<amount>` form
+- **AND** the process exits with code 2
+
+#### Scenario: Budget currency not in ISO 4217
+- **WHEN** the user passes `--budget ABC:100`
+- **THEN** stderr states that `ABC` is not an ISO 4217 currency code
 - **AND** the process exits with code 2
 
 ### Requirement: Budget over partial totals
