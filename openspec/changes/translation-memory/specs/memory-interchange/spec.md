@@ -30,6 +30,29 @@ Each record SHALL carry its automatic flag assessments with their rule versions,
 - **WHEN** it is exported and imported into an empty workspace
 - **THEN** the imported entry has the same assessment and status
 
+### Requirement: Mandatory deterministic assessment
+Every record SHALL carry exactly one assessment under `tm-evidence-v1`. Import SHALL reject, with exit code 3 and no visible change, a record without it, whether or not its snapshot is published locally.
+
+#### Scenario: Empty assessment array for a quarantined row
+- **GIVEN** a local snapshot whose row is quarantined, and a bundle record for that row whose assessment array was emptied and whose digest was recomputed
+- **WHEN** it is imported
+- **THEN** stderr names the missing `tm-evidence-v1` assessment
+- **AND** no evidence or revision is added
+- **AND** the process exits with code 3
+
+#### Scenario: Empty assessment array for an absent snapshot
+- **GIVEN** a bundle record whose snapshot is not in the importing workspace, whose assessment array was emptied and whose digest was recomputed
+- **WHEN** it is imported
+- **THEN** the import is rejected with exit code 3
+
+### Requirement: Deterministic flags are recomputed
+The flags of a record's `tm-evidence-v1` assessment other than `QUARANTINED_SOURCE` SHALL equal those `tm-evidence-v1` computes from the record's own source and target text; otherwise import SHALL be rejected with exit code 3. `QUARANTINED_SOURCE` SHALL be checked against the local row when the snapshot is published locally, and is otherwise taken as supplied.
+
+#### Scenario: Removed deterministic flag
+- **GIVEN** a bundle record whose target text has no Cyrillic letter, whose `NO_CYRILLIC` flag was removed and whose digest was recomputed
+- **WHEN** it is imported
+- **THEN** the import is rejected with exit code 3
+
 ### Requirement: Export command
 `repertory memory export` SHALL require `--output <file>` and accept a repeatable `--source-dataset`, `--narrow-scope dataset:<id>`, `--workspace` and `--json`. It SHALL refuse an existing output path and any path inside the workspace with exit code 2.
 
@@ -64,6 +87,15 @@ Export SHALL write a temporary file in the output directory and publish it only 
 - **WHEN** memory is exported with `--narrow-scope dataset:b`
 - **THEN** the first record has scope `DATASET:b`
 - **AND** the second is omitted and counted as excluded by scope
+
+### Requirement: Export omits invalidated evidence
+Export SHALL omit every entry whose status is `INVALIDATED` at the revision read, and its summary SHALL count them as invalidated, so evidence that disagrees with a local snapshot never travels with its disputed rights.
+
+#### Scenario: Invalidated entry not exported
+- **GIVEN** an entry invalidated when its snapshot was registered
+- **WHEN** memory is exported
+- **THEN** the bundle contains no record for it
+- **AND** the summary counts one invalidated entry
 
 ### Requirement: Export rights notice
 The export summary SHALL report the number of exported entries whose source redistribution right is not `PERMITTED`, and state that the bundle is a local transfer file that must not be redistributed for those entries.
@@ -154,7 +186,7 @@ When a record's snapshot reference is published in the importing workspace, its 
 - **THEN** the summary counts its records as unverified provenance
 
 ### Requirement: Context and quarantine reconciliation
-When a record's snapshot is published locally, its path kind, source scope and ancestor texts SHALL equal the local row's, and every assessment SHALL carry `QUARANTINED_SOURCE` exactly when the local row is quarantined; otherwise the import SHALL be rejected with exit code 3.
+When a record's snapshot is published locally, its path kind, source scope and ancestor texts SHALL equal the local row's, and its `tm-evidence-v1` assessment SHALL equal the flags `tm-evidence-v1` computes for the local row, so it carries `QUARANTINED_SOURCE` exactly when the local row is quarantined; otherwise the import SHALL be rejected with exit code 3.
 
 #### Scenario: Missing quarantine flag
 - **GIVEN** a local row that is quarantined, and a bundle record for it whose assessment lacks `QUARANTINED_SOURCE`
@@ -164,6 +196,39 @@ When a record's snapshot is published locally, its path kind, source scope and a
 #### Scenario: Altered context
 - **GIVEN** a bundle record whose ancestor texts or path kind differ from the local row's
 - **WHEN** it is imported
+- **THEN** the import is rejected with exit code 3
+
+### Requirement: Snapshot registered after a bundle import
+When `repertory import` publishes a snapshot that stored evidence names, it SHALL compare each such entry with the snapshot as bundle import reconciles a record, and invalidate each entry that disagrees in a memory revision of kind `IMPORT` published in the same transaction as the snapshot. When none disagrees, no revision SHALL be appended. Either import order SHALL leave no evidence with permissions broader than the local snapshot allows.
+
+#### Scenario: Bundle imported before its snapshot claims broader rights
+- **GIVEN** a workspace that imported a bundle record for snapshot S claiming cross-dataset reuse `PERMITTED` and scope `ANY_DATASET`, while S is not yet registered
+- **WHEN** S is imported with cross-dataset reuse `UNKNOWN`
+- **THEN** the entry's status is `INVALIDATED` at the new memory revision
+- **AND** it is not used when rows of another dataset are looked up
+- **AND** a lookup with `--revision` set to the bundle's revision gives byte-identical output to before
+
+### Requirement: Invalidation is append-only
+An invalidation SHALL leave the entry, its assessments and decisions unchanged, and reads at revisions before the invalidating revision SHALL be unaffected.
+
+#### Scenario: Historical reads after an invalidation
+- **GIVEN** an entry invalidated at revision 4
+- **WHEN** a lookup runs with `--revision 3`
+- **THEN** its output is byte-identical to a lookup at revision 3 captured before the snapshot was registered
+
+#### Scenario: Bundle imported before a snapshot that quarantines the row
+- **GIVEN** a bundle record imported while its snapshot was absent, whose assessment lacks `QUARANTINED_SOURCE`
+- **WHEN** the snapshot is imported and its row is quarantined
+- **THEN** the entry's status is `INVALIDATED`
+
+#### Scenario: Agreeing bundle evidence is kept
+- **GIVEN** a bundle exported from a workspace holding snapshot S and imported into a workspace without S
+- **WHEN** S is imported with the same rights
+- **THEN** no memory revision is appended and every entry keeps its status
+
+#### Scenario: Snapshot registered first
+- **GIVEN** snapshot S registered with cross-dataset reuse `UNKNOWN`
+- **WHEN** a bundle record for S claiming `PERMITTED` and `ANY_DATASET` is imported
 - **THEN** the import is rejected with exit code 3
 
 ### Requirement: Trusted local bundle assumption

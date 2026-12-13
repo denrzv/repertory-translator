@@ -41,7 +41,7 @@ Each row SHALL have up to four context keys, from most to least specific: `EXACT
 - **AND** the result is `NO_MATCH`
 
 ### Requirement: Usable evidence
-A lookup SHALL consider only evidence that is published, permitted by its reuse scope for the target row's dataset, in the same source and target language, and not sourced from the target row itself (same snapshot and row key). Evidence that is `FLAGGED` or `REJECTED` SHALL be counted as excluded, not as support.
+A lookup SHALL consider only evidence that is published, permitted by its reuse scope for the target row's dataset, in the same source and target language, and not sourced from the target row itself (same snapshot and row key). Evidence that is `FLAGGED`, `REJECTED` or `INVALIDATED` SHALL be counted as excluded, not as support.
 
 #### Scenario: Cross-dataset evidence without permission
 - **GIVEN** exact-path evidence from dataset `a` with reuse scope `DATASET:a`
@@ -215,6 +215,7 @@ Rule `agree-v1` SHALL pass when the `CHAPTER_PARENT` tier has exactly one form, 
 #### Scenario: Per-row results
 - **WHEN** the user runs the same lookup with `--jsonl`
 - **THEN** stdout contains one JSON object per selected row in source order, each with the row key, native ID, source text, tier, decision, forms and excluded count
+- **AND** each object states the snapshot reference, the memory revision read, `tm-key-v1`, `agree-v1`, `upstream-v1` and the evidence policy version applied to each source dataset of its forms
 
 #### Scenario: Unknown row key
 - **WHEN** the user passes `--row r999999` that is not in the snapshot
@@ -271,6 +272,15 @@ Each per-row result SHALL list the evidence IDs it depends on, and the report SH
 - **WHEN** E is rejected and both rows are looked up again
 - **THEN** the first row's result changes and no longer lists E as support
 - **AND** the second row's result is unchanged
+
+### Requirement: Per-row lookup provenance
+Each `--jsonl` lookup row SHALL carry the snapshot reference, the memory revision read, the rule versions and the policy version of every source dataset of its forms, whether or not a cap applied, so a captured row identifies how to reproduce it.
+
+#### Scenario: Per-row provenance at the default revision
+- **GIVEN** memory at revision 3 and a policy version 2 for source dataset `mem-a`
+- **WHEN** the user runs `repertory memory lookup --dataset mem-b --jsonl` without `--revision`
+- **THEN** every row states snapshot reference, revision 3 and the rule versions
+- **AND** a row with forms from `mem-a` states policy version 2 for `mem-a` even when no cap lowered its decision
 
 ### Requirement: Lookup states no accuracy
 Every lookup report SHALL state that a reuse decision describes evidence and context agreement only, and that it is not a human review or an accuracy judgment.

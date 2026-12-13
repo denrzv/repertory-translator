@@ -68,6 +68,12 @@ Imports, memory builds and memory bundle imports SHALL write in bounded batches,
 - **THEN** the rows are committed in several transactions
 - **AND** the snapshot becomes visible only in the final publishing transaction
 
+#### Scenario: Snapshot import invalidating bundled evidence
+- **GIVEN** bundled evidence for a snapshot that disagrees with it, imported before the snapshot
+- **WHEN** the snapshot is imported
+- **THEN** the invalidations are written in batches under a staging memory revision
+- **AND** that revision and the snapshot become visible together in the snapshot's publishing transaction, or neither does
+
 #### Scenario: Large memory build is written in batches
 - **GIVEN** a snapshot with more supplied labels than one write batch holds
 - **WHEN** memory is built from it

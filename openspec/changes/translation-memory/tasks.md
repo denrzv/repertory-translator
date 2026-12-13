@@ -54,6 +54,14 @@
 
 - [x] 8.1 Run `openspec status --change translation-memory`, `openspec validate translation-memory --strict` and `./mvnw -B verify`; record the commands and results. Run `gitleaks git --redact .` and confirm no real data, bundles or workspaces are tracked (`git status --short`, `git ls-files | grep -E '\.(sqlite|db)$'` lists only synthetic fixtures if any).
 
+## 9. Review revisions (independent review of 6b14851 and Codex review)
+
+- [x] 9.1 MAJOR-01: require exactly one `tm-evidence-v1` assessment in `RecordCodec` and `BundleValidation`; recompute deterministic flags; compare the whole assessment with the local row when the snapshot is local; make evidence without an assessment `INVALIDATED`. Verify with regression tests for an empty assessment array with a recomputed digest and a quarantined local row, an empty array for an absent snapshot, a removed deterministic flag, and fail-closed status.
+- [x] 9.2 MAJOR-02: add `V003__memory_invalidation.sql`, `EvidenceReconciliation`, the `EvidenceReconciler` port and the atomic snapshot-plus-revision publish (design D12); build verification of existing IDs; `INVALIDATED` status in lookup, preview, status and export. Verify with regression tests for both import orders (bundle first invalidates broader rights and missing quarantine; snapshot first rejects), agreeing evidence unchanged without a new revision, historical lookup byte-identical, recovery of staged invalidations, export omission, and build invalidating a disagreeing existing entry.
+- [x] 9.3 MAJOR-03: page source rows with an unbounded first page and keyset continuation. Verify with a valid synthetic Synthesis fixture patch whose labeled rows have rowids `-2^63`, -2 and -1.
+- [x] 9.4 Codex P1: per-row provenance in `memory lookup --jsonl` (design D8). Verify that every row carries snapshot, revision, rule versions and policy versions, including uncapped rows.
+- [x] 9.5 Update `docs/translation-memory.md` and `docs/database-schema.md`; run the regression tests, `./mvnw -B verify`, `openspec validate translation-memory --strict` and `gitleaks git --redact .`; record results.
+
 ## Workflow follow-up
 
 - Push the branch, open a draft pull request referencing #8, and record the CI run results.

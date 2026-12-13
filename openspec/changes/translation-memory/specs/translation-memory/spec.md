@@ -47,6 +47,11 @@ A build SHALL record one evidence entry for each row in the selected scope whose
 - **THEN** no evidence is recorded for that row
 - **AND** it is counted as skipped
 
+#### Scenario: Negative source rowids
+- **GIVEN** a valid Synthesis fixture whose labeled rubric rows in chapter 5 have the rowids -9223372036854775808, -2 and -1
+- **WHEN** memory is built and the snapshot is looked up with `--rows all`
+- **THEN** each of those rows becomes evidence and appears in the lookup in source order
+
 ### Requirement: Evidence content and provenance
 Each evidence entry SHALL record: its ID, its origin (`SUPPLIED_LABEL`), the dataset ID, snapshot reference, row key and native ID of its source row, the source and target language, the verbatim source text and supplied label, the literal upstream source tag, the ancestor source texts that define its context, its quality state, its reuse scope and the identity version (`tm-evidence-id-v1`). Stored text SHALL be byte-for-byte the imported value.
 
@@ -90,6 +95,11 @@ Automatic flags SHALL be recorded as an assessment of an evidence entry under on
 - **WHEN** memory is built
 - **THEN** the entry has one assessment under `tm-evidence-v1` with reasons `IDENTICAL_TO_SOURCE` and `NO_CYRILLIC`
 
+#### Scenario: Missing assessment fails closed
+- **GIVEN** an evidence entry that has no assessment at the revision read
+- **WHEN** its status is computed
+- **THEN** its status is `INVALIDATED` and it is never used, whatever its decisions
+
 ### Requirement: Decisions survive evidence rule changes
 A build under an evidence rule version not yet assessed for an existing entry SHALL append an assessment of its automatic flags for that version in a new revision, and SHALL NOT create a new entry or change earlier assessments, decisions or the entry. Manual decisions SHALL apply whatever the rule version. A read at revision R SHALL use each entry's most recently recorded assessment at or before R.
 
@@ -113,6 +123,12 @@ Evidence identity SHALL follow the canonical evidence identity contract. Buildin
 - **WHEN** the same build runs again
 - **THEN** the summary reports zero evidence added and every entry as already present
 - **AND** the stored evidence, decisions and their count are unchanged
+
+#### Scenario: Existing entry disagrees with the built snapshot
+- **GIVEN** an entry for snapshot S whose stored rights, scope, provenance, context or `tm-evidence-v1` assessment disagree with S, and that is not yet invalidated
+- **WHEN** memory is built from S
+- **THEN** the build invalidates the entry in its revision and counts it as invalidated
+- **AND** the entry, its assessments and decisions are unchanged
 
 #### Scenario: Second snapshot of the same dataset
 - **GIVEN** memory built from snapshot A of dataset `demo`
@@ -183,7 +199,12 @@ A build SHALL flag evidence, recording every applicable reason, when: its source
 - **AND** the process exits with code 2
 
 ### Requirement: Deterministic status replay
-Status SHALL be replayed in decision order: `reject` sets the manual status to `REJECTED`; `flag` raises it to `FLAGGED` but never lowers `REJECTED`; `clear` removes it. The effective status is the more severe of the manual and automatic status (`REJECTED` > `FLAGGED` > `ACTIVE`).
+Status SHALL be replayed in decision order: `reject` sets the manual status to `REJECTED`; `flag` raises it to `FLAGGED` but never lowers `REJECTED`; `clear` removes it. The effective status is the more severe of the manual and automatic status (`REJECTED` > `FLAGGED` > `ACTIVE`). An entry invalidated at or before the revision read, or without any assessment at that revision, SHALL have the effective status `INVALIDATED` instead, which no decision changes.
+
+#### Scenario: Decisions do not lift an invalidation
+- **GIVEN** an invalidated entry
+- **WHEN** it receives `clear`
+- **THEN** the decision is recorded and its status stays `INVALIDATED`
 
 #### Scenario: Replay sequence
 - **GIVEN** an active entry without automatic flags
@@ -191,7 +212,7 @@ Status SHALL be replayed in decision order: `reject` sets the manual status to `
 - **THEN** its status after each decision is `REJECTED`, `REJECTED`, `ACTIVE` and `FLAGGED`
 
 ### Requirement: Excluded evidence is never reused automatically
-Evidence whose status is `FLAGGED` or `REJECTED` SHALL NOT contribute to a `REUSABLE` or `SUGGESTION` decision or to support counts. It SHALL be counted as excluded in lookup results and MAY appear only in hint listings marked with its status.
+Evidence whose status is `FLAGGED`, `REJECTED` or `INVALIDATED` SHALL NOT contribute to a `REUSABLE` or `SUGGESTION` decision or to support counts. It SHALL be counted as excluded in lookup results and MAY appear only in hint listings marked with its status.
 
 #### Scenario: Rejected exact-path evidence
 - **GIVEN** the only exact-path evidence for a gap row is rejected
@@ -209,7 +230,7 @@ Every evidence decision command SHALL accept `--preview`. With `--preview` it SH
 - **AND** the workspace database is byte-for-byte unchanged
 
 ### Requirement: Memory revisions
-Every successful memory build, bundle import, evidence decision and policy change SHALL append a memory revision with its kind (`BUILD`, `IMPORT`, `DECISION` or `POLICY`) and counts. Reports and exports SHALL state the revision they read. A build or import that adds evidence or assessments SHALL publish a revision; one that adds neither SHALL NOT append one.
+Every successful memory build, bundle import, evidence decision and policy change SHALL append a memory revision with its kind (`BUILD`, `IMPORT`, `DECISION` or `POLICY`) and counts, and a snapshot import that invalidates evidence SHALL append one of kind `IMPORT`. Reports and exports SHALL state the revision they read. A build or import that adds evidence, assessments or invalidations SHALL publish a revision; one that adds none SHALL NOT append one.
 
 #### Scenario: Reassessment alone publishes a revision
 - **GIVEN** memory at revision 1 built under `tm-evidence-v1`
@@ -224,7 +245,7 @@ Every successful memory build, bundle import, evidence decision and policy chang
 - **AND** the rejection creates revision 2
 
 ### Requirement: Atomic memory writes
-Memory builds and bundle imports SHALL write evidence, context keys, assessments and decisions in bounded batches under a staging revision and publish them in one final short transaction. Reads SHALL see only rows of published revisions. Recovery SHALL remove only rows owned by a staging revision, never published evidence, assessments or decisions.
+Memory builds and bundle imports SHALL write evidence, context keys, assessments, decisions and invalidations in bounded batches under a staging revision and publish them in one final short transaction. Reads SHALL see only rows of published revisions. Recovery SHALL remove only rows owned by a staging revision, never published evidence, assessments, decisions or invalidations.
 
 #### Scenario: Interrupted build
 - **GIVEN** a build killed after its first batch was committed
