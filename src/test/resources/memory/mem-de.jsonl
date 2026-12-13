@@ -1,0 +1,4 @@
+{"datasetId": "mem-de", "rowKey": "s", "rubricId": "1", "parentId": null, "ordinal": 0, "level": 1, "chapterId": 5, "structure": "EXPLICIT_PARENT", "sourceLanguage": "de", "sourceText": "Sleep"}
+{"datasetId": "mem-de", "rowKey": "sn", "rubricId": "2", "parentId": "1", "ordinal": 0, "level": 2, "chapterId": 5, "structure": "EXPLICIT_PARENT", "sourceLanguage": "de", "sourceText": "night"}
+{"datasetId": "mem-de", "rowKey": "snr", "rubricId": "3", "parentId": "2", "ordinal": 0, "level": 3, "chapterId": 5, "structure": "EXPLICIT_PARENT", "sourceLanguage": "de", "sourceText": "restless"}
+{"datasetId": "mem-de", "rowKey": "k", "rubricId": "4", "parentId": null, "ordinal": 0, "level": 1, "chapterId": 5, "structure": "EXPLICIT_PARENT", "sourceLanguage": "de", "sourceText": "Schlaf", "textRu": "Сон", "textRuSource": "7.0 path"}

@@ -1,12 +1,15 @@
 package com.github.denrzv.repertorytranslator.adapter.out.sqlite;
 
 import com.github.denrzv.repertorytranslator.application.importing.ContentHeader;
+import com.github.denrzv.repertorytranslator.application.importing.MemoryReconciliation;
 import com.github.denrzv.repertorytranslator.application.importing.Registration;
 import com.github.denrzv.repertorytranslator.application.importing.SnapshotCounts;
 import com.github.denrzv.repertorytranslator.application.importing.SnapshotInfo;
 import com.github.denrzv.repertorytranslator.application.importing.SnapshotStore;
 import com.github.denrzv.repertorytranslator.application.importing.SourceDescription;
 import com.github.denrzv.repertorytranslator.application.importing.StagingWriter;
+import com.github.denrzv.repertorytranslator.application.memory.EvidenceReconciliation;
+import com.github.denrzv.repertorytranslator.domain.source.Rights;
 import com.github.denrzv.repertorytranslator.domain.source.SnapshotRef;
 import com.github.denrzv.repertorytranslator.domain.source.graph.CanonicalEncoder;
 import java.sql.Connection;
@@ -18,14 +21,20 @@ import java.time.Clock;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
-/** The SQLite snapshot store: staging, batched cleanup and single-transaction publication (design D3, D5). */
+/**
+ * The SQLite snapshot store: staging, batched cleanup and single-transaction publication (design D3, D5), with
+ * the reconciliation of stored memory evidence published in the same transaction (translation-memory D12).
+ */
 public final class SqliteSnapshotStore implements SnapshotStore {
 
     private static final List<String> STAGED_TABLES = List.of("import_anomaly", "source_remedy_link", "rubric_path",
             "source_reference_record", "source_rubric", "source_chapter");
     private static final String STAGING = "STAGING";
+    /** The summary count of an {@code IMPORT} memory revision appended by a snapshot import. */
+    static final String INVALIDATED_BY_SNAPSHOT_IMPORT = "invalidatedBySnapshotImport";
 
     private final Connection connection;
     private final Clock clock;
@@ -55,6 +64,12 @@ public final class SqliteSnapshotStore implements SnapshotStore {
             throw failure("cannot list abandoned staging snapshots", e);
         }
         abandoned.forEach(this::discard);
+        try {
+            SqliteRecovery.removeStagingRevisions(connection);
+        } catch (SQLException e) {
+            rollbackQuietly();
+            throw failure("cannot remove staging memory revisions", e);
+        }
         return abandoned.size();
     }
 
@@ -128,7 +143,28 @@ public final class SqliteSnapshotStore implements SnapshotStore {
     }
 
     @Override
-    public void publish(long snapshotId, SourceDescription description, String contentDigest, SnapshotCounts counts) {
+    public Optional<MemoryReconciliation> stageEvidenceReconciliation(long snapshotId, SnapshotRef ref,
+            String sourceLanguage, Rights rights) {
+        // The memory store shares this locked connection and is not closed: closing it would close the connection.
+        SqliteMemoryStore memory = new SqliteMemoryStore(connection, clock);
+        return EvidenceReconciliation.stageForSnapshot(memory, snapshotId,
+                new EvidenceReconciliation.LocalSnapshot(ref, sourceLanguage, rights));
+    }
+
+    @Override
+    public void discardMemoryRevision(long revision) {
+        try {
+            connection.rollback();
+            SqliteRecovery.removeStagingRevision(connection, revision);
+        } catch (SQLException e) {
+            rollbackQuietly();
+            throw failure("cannot remove a staging memory revision", e);
+        }
+    }
+
+    @Override
+    public void publish(long snapshotId, SourceDescription description, String contentDigest, SnapshotCounts counts,
+            Optional<MemoryReconciliation> reconciliation) {
         try (PreparedStatement update = connection.prepareStatement("UPDATE dataset_snapshot SET status = 'PUBLISHED',"
                 + " structure_kind = ?, source_language = ?, schema_fingerprint = ?, content_digest = ?,"
                 + " content_digest_version = ?, rubric_count = ?, chapter_count = ?, remedy_link_count = ?,"
@@ -149,6 +185,9 @@ public final class SqliteSnapshotStore implements SnapshotStore {
             update.setLong(13, snapshotId);
             if (update.executeUpdate() != 1) {
                 throw new IllegalStateException("the staging snapshot no longer exists");
+            }
+            if (reconciliation.isPresent()) {
+                publishReconciliation(reconciliation.get());
             }
             connection.commit();
         } catch (SQLException e) {
@@ -192,6 +231,20 @@ public final class SqliteSnapshotStore implements SnapshotStore {
         } catch (SQLException e) {
             rollbackQuietly();
             throw failure("cannot remove a staging snapshot", e);
+        }
+    }
+
+    /** Publishes the staged reconciliation revision inside the snapshot's publishing transaction. */
+    private void publishReconciliation(MemoryReconciliation reconciliation) throws SQLException {
+        try (PreparedStatement update = connection.prepareStatement("UPDATE memory_revision SET status = 'PUBLISHED',"
+                + " summary_json = ? WHERE revision_id = ? AND status = 'STAGING'")) {
+            update.setString(1, JsonCodec.counts(Map.of(INVALIDATED_BY_SNAPSHOT_IMPORT,
+                    reconciliation.invalidated())));
+            update.setLong(2, reconciliation.revision());
+            if (update.executeUpdate() != 1) {
+                throw new IllegalStateException("the staging memory revision " + reconciliation.revision()
+                        + " no longer exists");
+            }
         }
     }
 

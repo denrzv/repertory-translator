@@ -101,7 +101,7 @@ class SqliteSnapshotStoreTest {
             }
             writer.flush();
             assertThat(writer.commits()).isGreaterThan(2);
-            store.publish(id, DESCRIPTION, store.contentDigest(id, ContentHeader.of(ref('1'), DESCRIPTION)), counts(12_000));
+            store.publish(id, DESCRIPTION, store.contentDigest(id, ContentHeader.of(ref('1'), DESCRIPTION)), counts(12_000), java.util.Optional.empty());
 
             try (SnapshotQueries queries = storage.openForRead(workspace)) {
                 assertThat(queries.publishedSnapshots(DEMO)).extracting(SnapshotInfo::ref).containsExactly(ref('1'));
@@ -118,7 +118,7 @@ class SqliteSnapshotStoreTest {
         try (SnapshotStore store = storage.openForImport(workspace)) {
             long published = stage(store, '1', 3);
             store.publish(published, DESCRIPTION, store.contentDigest(published, ContentHeader.of(ref('1'), DESCRIPTION)),
-                    counts(3));
+                    counts(3), java.util.Optional.empty());
             stage(store, '2', 7_000);
         }
         try (SnapshotStore store = storage.openForImport(workspace)) {
@@ -149,7 +149,7 @@ class SqliteSnapshotStoreTest {
         try (SnapshotStore store = storage.openForImport(workspace)) {
             long id = stage(store, '1', 7_000);
             store.publish(id, DESCRIPTION, store.contentDigest(id, ContentHeader.of(ref('1'), DESCRIPTION)),
-                    counts(7_000));
+                    counts(7_000), java.util.Optional.empty());
             List<String> before = snapshotState();
 
             assertThatThrownBy(() -> store.discard(id)).isInstanceOf(IllegalStateException.class)
@@ -165,7 +165,7 @@ class SqliteSnapshotStoreTest {
         try (SnapshotStore store = storage.openForImport(workspace)) {
             long published = stage(store, '1', 2);
             store.publish(published, DESCRIPTION,
-                    store.contentDigest(published, ContentHeader.of(ref('1'), DESCRIPTION)), counts(2));
+                    store.contentDigest(published, ContentHeader.of(ref('1'), DESCRIPTION)), counts(2), java.util.Optional.empty());
 
             store.discard(published + 100);
 
@@ -178,7 +178,7 @@ class SqliteSnapshotStoreTest {
         try (SnapshotStore store = storage.openForImport(workspace)) {
             long published = stage(store, '1', 3);
             store.publish(published, DESCRIPTION,
-                    store.contentDigest(published, ContentHeader.of(ref('1'), DESCRIPTION)), counts(3));
+                    store.contentDigest(published, ContentHeader.of(ref('1'), DESCRIPTION)), counts(3), java.util.Optional.empty());
             List<String> before = snapshotState();
             long staging = stage(store, '2', 7_000);
 

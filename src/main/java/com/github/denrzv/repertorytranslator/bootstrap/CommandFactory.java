@@ -1,5 +1,18 @@
 package com.github.denrzv.repertorytranslator.bootstrap;
 
+import com.github.denrzv.repertorytranslator.adapter.in.cli.CliServices;
+import com.github.denrzv.repertorytranslator.adapter.out.bundle.JsonlMemoryBundles;
+import com.github.denrzv.repertorytranslator.application.WorkspaceMutation;
+import com.github.denrzv.repertorytranslator.application.glossary.GlossaryCandidateService;
+import com.github.denrzv.repertorytranslator.application.glossary.GlossaryService;
+import com.github.denrzv.repertorytranslator.application.interchange.ExportMemoryService;
+import com.github.denrzv.repertorytranslator.application.interchange.ImportMemoryService;
+import com.github.denrzv.repertorytranslator.application.memory.BuildMemoryService;
+import com.github.denrzv.repertorytranslator.application.memory.EvidenceDecisionService;
+import com.github.denrzv.repertorytranslator.application.memory.EvidencePolicyService;
+import com.github.denrzv.repertorytranslator.application.memory.LookupService;
+import com.github.denrzv.repertorytranslator.application.memory.MemoryStatusService;
+import com.github.denrzv.repertorytranslator.domain.memory.EvidenceFlagger;
 import com.github.denrzv.repertorytranslator.adapter.in.cli.CoverageCommand;
 import com.github.denrzv.repertorytranslator.adapter.in.cli.ImportCommand;
 import com.github.denrzv.repertorytranslator.adapter.in.source.jsonl.JsonlSourceReader;
@@ -23,6 +36,7 @@ final class CommandFactory implements IFactory {
 
     private final Clock clock;
     private final IFactory fallback = CommandLine.defaultFactory();
+    private final CliServices services = new Services();
 
     CommandFactory(Clock clock) {
         this.clock = clock;
@@ -36,12 +50,75 @@ final class CommandFactory implements IFactory {
         if (type == CoverageCommand.class) {
             return type.cast(new CoverageCommand(() -> new CoverageService(new SqliteWorkspaceStorage(clock))));
         }
-        return fallback.create(type);
+        try {
+            return type.getConstructor(CliServices.class).newInstance(services);
+        } catch (NoSuchMethodException e) {
+            return fallback.create(type);
+        }
     }
 
     private ImportSnapshotService importService() {
         return new ImportSnapshotService(
                 new SourceReaders(List.of(new SynthesisSourceReader(), new JsonlSourceReader())),
                 new LocalWorkspaceGuard(), new SqliteWorkspaceStorage(clock), InputFingerprinter.standard());
+    }
+
+    /** Builds each memory or glossary service when its command runs. */
+    private final class Services implements CliServices {
+
+        private SqliteWorkspaceStorage storage() {
+            return new SqliteWorkspaceStorage(clock);
+        }
+
+        private WorkspaceMutation mutation() {
+            return new WorkspaceMutation(new LocalWorkspaceGuard());
+        }
+
+        @Override
+        public BuildMemoryService build() {
+            return new BuildMemoryService(mutation(), storage(), new EvidenceFlagger());
+        }
+
+        @Override
+        public LookupService lookup() {
+            return new LookupService(storage());
+        }
+
+        @Override
+        public MemoryStatusService status() {
+            return new MemoryStatusService(storage());
+        }
+
+        @Override
+        public EvidenceDecisionService decisions() {
+            return new EvidenceDecisionService(mutation(), storage());
+        }
+
+        @Override
+        public EvidencePolicyService policies() {
+            return new EvidencePolicyService(mutation(), storage());
+        }
+
+        @Override
+        public ExportMemoryService export() {
+            return new ExportMemoryService(storage(), new JsonlMemoryBundles());
+        }
+
+        @Override
+        public ImportMemoryService importer() {
+            return new ImportMemoryService(mutation(), new LocalWorkspaceGuard(), storage(),
+                    new JsonlMemoryBundles(), InputFingerprinter.standard());
+        }
+
+        @Override
+        public GlossaryCandidateService candidates() {
+            SqliteWorkspaceStorage storage = storage();
+            return new GlossaryCandidateService(storage, storage);
+        }
+
+        @Override
+        public GlossaryService glossary() {
+            return new GlossaryService(mutation(), storage());
+        }
     }
 }

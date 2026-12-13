@@ -5,7 +5,7 @@ The following groups guide migrations at their owning milestones. Introduce only
 | Stage | Tables | Identity and invariants |
 |---|---|---|
 | M1 | dataset, dataset_snapshot, source_rubric, rubric_path | Unique source + digest + adapter version. Primary key (snapshot_id, row_key). Index native_id separately. Parent keys stay inside a snapshot. |
-| M2 | translation_memory, memory_evidence, glossary, glossary_entry | Scoped language and context keys. Deduplicate evidence by origin, snapshot, source row and version. Keep conflicts. |
+| M2 | memory_revision, memory_evidence, memory_evidence_assessment, memory_evidence_key, memory_evidence_decision, memory_evidence_invalidation, memory_evidence_policy, glossary_version, glossary_entry, glossary_retirement | See [M2 tables as delivered](#m2-tables-as-delivered). No materialized match table and no request cache. |
 | M3 | translation_unit, translation_plan, plan_item | Bind ordered plan items to immutable input, context and policy hashes. |
 | M4–5 | translation_candidate, active_translation, request_cache | Immutable revisions. One active candidate per source key and target. Enforce candidate ownership. |
 | M5 | translation_run, work_item, translation_attempt, usage_event, budget_reservation | Unique run/item and attempt sequence. Record unknown dispatch outcomes. Use exact monetary units and currency. |
@@ -29,6 +29,25 @@ Migration `V001__source_import.sql` (applied by `MigrationRunner`, recorded in `
 | `import_anomaly` | `(snapshot_id, seq)` | `type`, `row_keys_json`, `native_id`, `source_position`, `detail`. Never label text. |
 
 Imports write in batches of at most 5,000 rows, each in its own transaction, under a `STAGING` snapshot, and publish with one final short transaction. A failed import deletes its staged rows; one killed mid-import is cleaned up by the next import that holds the workspace lock.
+
+## M2 tables as delivered
+
+Migrations `V002__translation_memory.sql` and `V003__memory_invalidation.sql` add the following tables (see [translation-memory.md](translation-memory.md) for the rules). Nothing is updated in place except a revision's `STAGING` → `PUBLISHED` transition; evidence, assessments, decisions, invalidations, policy versions and glossary rows are append-only. Evidence has no foreign key to `dataset_snapshot`, because imported evidence may come from a snapshot that is not in the workspace; it keeps the snapshot reference and rights as values. Revision foreign keys are enforced. Status, upstream class and caps are computed at read time, never stored.
+
+| Table | Key | Contents and invariants |
+|---|---|---|
+| `memory_revision` | `revision_id` (`AUTOINCREMENT`, never reused) | `kind` (`BUILD`, `IMPORT`, `DECISION`, `POLICY`), `status` (`STAGING`, `PUBLISHED`), `created_at`, `summary_json`. Reads see only published revisions at or before the revision read. |
+| `memory_evidence` | `evidence_id` (`tm-evidence-id-v1`) | `revision_id`, `origin` (`SUPPLIED_LABEL`), `quality` (`IMPORTED_UNVERIFIED`), dataset, snapshot reference, row key, untyped `native_id`, source scope, language pair, path kind, verbatim source text, `context_json` (verbatim ancestor texts), verbatim target text, literal `upstream_tag`, `reuse_scope` (`ANY_DATASET` or `DATASET:<id>`), three rights columns, `identity_version`, `bundle_sha256` (local only, never exported). |
+| `memory_evidence_assessment` | `(evidence_id, evidence_rule)` | Unique per-entry `seq` in append order, `revision_id`, `auto_flags_json` (sorted flag names). |
+| `memory_evidence_key` | `(evidence_id, key_kind)` | `key_hash` (`tm-key-v1`, kind included); index on `key_hash`. |
+| `memory_evidence_decision` | `(evidence_id, seq)` | `kind` (`REJECT`, `FLAG`, `CLEAR`), `reason`, `decided_at`, `revision_id`, `source` (`LOCAL`, `BUNDLE`). |
+| `memory_evidence_invalidation` (V003) | `evidence_id` | `revision_id`, `snapshot_ref`, `reason` (`SOURCE_MISMATCH`, `RIGHTS_MISMATCH`, `ASSESSMENT_MISMATCH`). At most one per entry; appended when the entry disagrees with the local snapshot it names, by snapshot `import` or `memory build`. The entry is `INVALIDATED` from that revision on. |
+| `memory_evidence_policy` | `(dataset_id, policy_version)` | `revision_id`, `caps_json` (all five upstream classes), `reason`, `created_at`. |
+| `glossary_version` | `version` | `kind` (`APPROVE`, `RETIRE`), `created_at`. |
+| `glossary_entry` | `entry_id` (`g<version>`) | Language pair, `source_term` and its case-folded key, `target_term`, optional `dataset_id` and `chapter_context` with its key, `note`, unique `approved_in_version`. |
+| `glossary_retirement` | `entry_id` | Unique `retired_in_version`, `reason`. |
+
+Builds and imports write in batches of at most 5,000 rows under a staging revision and publish in one short transaction. Every mutating command first deletes the rows of abandoned staging snapshots and staging revisions, checking the staging status in each deleting transaction.
 
 ## M8 export
 

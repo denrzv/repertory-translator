@@ -19,7 +19,8 @@ public final class Text {
         return value == null ? 0 : value.codePointCount(0, value.length());
     }
 
-    static boolean isWhiteSpace(int codePoint) {
+    /** Returns true for a code point with the Unicode {@code White_Space} property. */
+    public static boolean isWhiteSpace(int codePoint) {
         return Character.isSpaceChar(codePoint) || (codePoint >= 0x09 && codePoint <= 0x0D) || codePoint == 0x85;
     }
 }

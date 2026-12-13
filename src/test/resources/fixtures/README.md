@@ -41,7 +41,11 @@ the test itself.
 `base.sql` mirrors the verified declared schema of design D4, including its three views and indexes, plus one
 table outside the allowlist. `SynthesisFixture` builds it into a `@TempDir` (page size 4096, `user_version` 0,
 UTF-8); the database file itself is never committed. Each script in `patches/` applies one drift or data error
-on top of the base script and is asserted by `SynthesisImportTest`.
+on top of the base script and is asserted by `SynthesisImportTest`. The exception is `patches/memory.sql`, the
+translation-memory variant (M2): it adds chapter 5 and labeled rows in chapters 1, 5 and 43, a quarantined
+labeled row (missing parent), a label of only a no-break space, upstream tags and flag cases (identical label,
+Latin letter inside a Cyrillic word), and is used by the memory tests (see `src/test/resources/memory/README.md`).
+The golden values below are those of the unpatched base fixture.
 
 | Value | Golden |
 |---|---:|

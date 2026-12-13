@@ -57,6 +57,28 @@ final class JsonCodec {
         return values;
     }
 
+    /** Encodes string pairs as a JSON object in the map's iteration order. */
+    static String stringMap(Map<String, String> values) {
+        ObjectNode object = MAPPER.createObjectNode();
+        values.forEach(object::put);
+        return MAPPER.writeValueAsString(object);
+    }
+
+    static Map<String, String> parseStringMap(String json) {
+        Map<String, String> values = new java.util.LinkedHashMap<>();
+        for (Map.Entry<String, JsonNode> entry : MAPPER.readTree(json).properties()) {
+            values.put(entry.getKey(), entry.getValue().stringValue());
+        }
+        return values;
+    }
+
+    /** Encodes counts as a JSON object in the map's iteration order. */
+    static String counts(Map<String, Long> values) {
+        ObjectNode object = MAPPER.createObjectNode();
+        values.forEach(object::put);
+        return MAPPER.writeValueAsString(object);
+    }
+
     private static TypedValue typed(JsonNode node) {
         if (node.isNull()) {
             return TypedValue.NULL;

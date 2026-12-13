@@ -1,5 +1,6 @@
 package com.github.denrzv.repertorytranslator.application.importing;
 
+import com.github.denrzv.repertorytranslator.application.WorkspaceMutation;
 import com.github.denrzv.repertorytranslator.domain.source.DatasetId;
 import com.github.denrzv.repertorytranslator.domain.source.Rights;
 import com.github.denrzv.repertorytranslator.domain.source.SnapshotRef;
@@ -17,9 +18,11 @@ import java.util.Optional;
 
 /**
  * Imports one source file as an immutable snapshot (design D3): check paths, lock, recover, check stability
- * and fingerprint, stage in batches, validate and derive, compute the content digest, re-check the source and
- * publish. Any hard error before publication removes the staged rows before it is reported; after publication
- * nothing is removed. The input is resolved once to its real path, which every later step uses.
+ * and fingerprint, stage in batches, validate and derive, compute the content digest, stage the invalidation of
+ * stored memory evidence that disagrees with the snapshot (translation-memory design D12), re-check the source and
+ * publish the snapshot with that reconciliation in one transaction. Any hard error before publication removes the
+ * staged rows before it is reported; after publication nothing is removed. The input is resolved once to its real
+ * path, which every later step uses.
  */
 public final class ImportSnapshotService {
 
@@ -29,6 +32,7 @@ public final class ImportSnapshotService {
     private final WorkspaceGuard guard;
     private final SnapshotStoreFactory stores;
     private final InputFingerprinter fingerprinter;
+    private final WorkspaceMutation mutation;
 
     public ImportSnapshotService(SourceReaders readers, WorkspaceGuard guard, SnapshotStoreFactory stores,
             InputFingerprinter fingerprinter) {
@@ -36,6 +40,7 @@ public final class ImportSnapshotService {
         this.guard = guard;
         this.stores = stores;
         this.fingerprinter = fingerprinter;
+        this.mutation = new WorkspaceMutation(guard);
     }
 
     public ImportResult importSnapshot(ImportRequest request) {
@@ -43,16 +48,15 @@ public final class ImportSnapshotService {
         Registration registration = new Registration(request.edition(), request.licenseEvidence(),
                 rights(request.rights()));
         SourceReader reader = readers.get(request.adapterId());
-        guard.checkPaths(request.input(), request.workspace());
-        try (WorkspaceLock lock = guard.lock(request.workspace())) {
-            Path source = realSource(request.input());
-            guard.checkPaths(source, request.workspace());
-            try (SnapshotStore store = stores.openForImport(request.workspace())) {
-                store.removeAbandonedStaging();
-                lock.removeAbandonedTemporaryFiles();
-                return new Run(request, source, dataset, registration, reader, store, lock).execute();
-            }
-        }
+        Path[] source = new Path[1];
+        Runnable underLock = () -> {
+            source[0] = realSource(request.input());
+            guard.checkPaths(source[0], request.workspace());
+        };
+        return mutation.run(new WorkspaceMutation.Target(request.workspace(), request.input(),
+                        WorkspaceMutation.Creation.CREATE, underLock),
+                stores::openForImport, SnapshotStore::removeAbandonedStaging,
+                (store, lock) -> new Run(request, source[0], dataset, registration, reader, store, lock).execute());
     }
 
     /** One import run while the lock is held. */
@@ -65,6 +69,7 @@ public final class ImportSnapshotService {
         private final SourceReader reader;
         private final SnapshotStore store;
         private final TrackingTemporaryFiles temporaryFiles;
+        private Optional<MemoryReconciliation> reconciliation = Optional.empty();
 
         Run(ImportRequest request, Path source, DatasetId dataset, Registration registration, SourceReader reader,
                 SnapshotStore store, WorkspaceLock lock) {
@@ -97,7 +102,8 @@ public final class ImportSnapshotService {
             stageAndPublishOrDiscard(snapshotId, ref, input, fingerprint);
             // Past this point the snapshot is published: a failure is reported but never cleans anything up.
             return new ImportResult(ImportResult.Status.IMPORTED, store.findPublished(ref).orElseThrow(
-                    () -> new IllegalStateException("the published snapshot " + ref + " cannot be read back")));
+                    () -> new IllegalStateException("the published snapshot " + ref + " cannot be read back")),
+                    reconciliation.orElse(null));
         }
 
         /**
@@ -137,12 +143,14 @@ public final class ImportSnapshotService {
             }
             writer.flush();
             String contentDigest = store.contentDigest(snapshotId, ContentHeader.of(ref, description));
+            reconciliation = store.stageEvidenceReconciliation(snapshotId, ref, description.sourceLanguage(),
+                    registration.rights());
             recheckSource(input, fingerprint);
             SnapshotCounts counts = new SnapshotCounts(validation.size(), sink.chapters(), sink.links(),
                     sink.references(), description.otherDatasetRecords(),
                     new SnapshotCounts.Quarantined(validation.quarantinedRows(), sink.quarantinedLinks()),
                     countByType(anomalies));
-            store.publish(snapshotId, description, contentDigest, counts);
+            store.publish(snapshotId, description, contentDigest, counts, reconciliation);
         }
 
         /** D3 step 4: stability check, fingerprint, stability check. */
@@ -180,6 +188,13 @@ public final class ImportSnapshotService {
             } catch (RuntimeException cleanupFailure) {
                 failure.addSuppressed(cleanupFailure);
             }
+            reconciliation.ifPresent(r -> {
+                try {
+                    store.discardMemoryRevision(r.revision());
+                } catch (RuntimeException cleanupFailure) {
+                    failure.addSuppressed(cleanupFailure);
+                }
+            });
         }
     }
 

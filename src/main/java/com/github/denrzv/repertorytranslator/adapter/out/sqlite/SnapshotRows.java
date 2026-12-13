@@ -45,10 +45,17 @@ final class SnapshotRows {
         return query(connection, "dataset_id = ? ORDER BY snapshot_ref", datasetId);
     }
 
+    /** Every published snapshot, ordered by reference. */
+    static List<Row> all(Connection connection) throws SQLException {
+        return query(connection, "1 = 1 ORDER BY snapshot_ref", null);
+    }
+
     private static List<Row> query(Connection connection, String condition, String argument) throws SQLException {
         List<Row> rows = new ArrayList<>();
         try (PreparedStatement statement = connection.prepareStatement(SELECT + condition)) {
-            statement.setString(1, argument);
+            if (argument != null) {
+                statement.setString(1, argument);
+            }
             try (ResultSet r = statement.executeQuery()) {
                 while (r.next()) {
                     long id = r.getLong(1);
