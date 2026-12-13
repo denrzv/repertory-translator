@@ -52,7 +52,7 @@
 
 ## 8. Final verification
 
-- [ ] 8.1 Run `openspec status --change translation-memory`, `openspec validate translation-memory --strict` and `./mvnw -B verify`; record the commands and results. Run `gitleaks git --redact .` and confirm no real data, bundles or workspaces are tracked (`git status --short`, `git ls-files | grep -E '\.(sqlite|db)$'` lists only synthetic fixtures if any).
+- [x] 8.1 Run `openspec status --change translation-memory`, `openspec validate translation-memory --strict` and `./mvnw -B verify`; record the commands and results. Run `gitleaks git --redact .` and confirm no real data, bundles or workspaces are tracked (`git status --short`, `git ls-files | grep -E '\.(sqlite|db)$'` lists only synthetic fixtures if any).
 
 ## Workflow follow-up
 
