@@ -35,7 +35,7 @@
   - mean-scaled sampled volumes and their requests
   - expected and conservative scenarios, with `NOT_A_BILLING_BOUND`
   - `ZERO_NO_OPERATIONS` for memory-only plans, empty populations and zero repair attempts
-  - the estimation hypothesis basis for snapshots without external-processing permission
+  - the estimation hypothesis for snapshots without external-processing permission, with the not-dispatchable flag in the same estimate section (scenarios "Estimate for a snapshot with unknown rights", "Hypothesis shown in text output" and "No hypothesis for a permitted snapshot")
   - the budget comparison for both scenarios
 
   Verify with unit tests for every remaining `cost-estimation` scenario, with the arithmetic checked by hand in comments. Keep every method's cognitive complexity at 15 or below.

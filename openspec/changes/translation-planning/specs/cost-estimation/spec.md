@@ -291,14 +291,28 @@ Costs SHALL be totaled per currency and scenario, in code-point order of the cur
 - **AND** the process exits with code 2
 
 ### Requirement: Estimates state their basis
-Every estimate SHALL name rule `estimate-v1` and the profile digest. It SHALL state that code points approximate provider-billed characters, that estimates are not bills and not billing bounds, and that provider billing rules are not verified until the provider adapters exist. When the target snapshot does not permit external processing, it SHALL state that it assumes the target snapshot's authorization. Estimates SHALL be computed without network access and without provider-specific rules.
+Every estimate SHALL name rule `estimate-v1` and the profile digest. It SHALL state that code points approximate provider-billed characters, that estimates are not bills and not billing bounds, and that provider billing rules are not verified until the provider adapters exist. Estimates SHALL be computed without network access and without provider-specific rules.
 
 #### Scenario: Basis in JSON
 - **WHEN** a plan is previewed with `--json` and a profile
 - **THEN** the estimate object names `estimate-v1`, the profile SHA-256, `basis` `ESTIMATE_NOT_BILL` and `NOT_A_BILLING_BOUND`
 
+### Requirement: Hypothetical estimates are not permission
+When the target snapshot does not permit external processing, estimates SHALL be computed as if it did, and the estimate SHALL state `dispatchHypothesis` `TARGET_SNAPSHOT_AUTHORIZATION_ASSUMED`. Every output that shows such an estimate SHALL show, in the same section, that the plan is not dispatchable with its reason and that the estimate grants no permission to send data. Evidence from other snapshots SHALL keep its recorded rights.
+
 #### Scenario: Estimate for a snapshot with unknown rights
 - **GIVEN** a snapshot imported without `--rights` and a fully priced profile
 - **WHEN** a plan with `PROVIDER` items is previewed with `--json`
 - **THEN** the translation cost is a known amount
-- **AND** the estimate states `dispatchHypothesis` `TARGET_SNAPSHOT_AUTHORIZATION_ASSUMED`
+- **AND** the estimate object states `dispatchHypothesis` `TARGET_SNAPSHOT_AUTHORIZATION_ASSUMED`
+- **AND** the same estimate object states `dispatchable` false with reason `EXTERNAL_PROCESSING_NOT_PERMITTED`
+
+#### Scenario: Hypothesis shown in text output
+- **GIVEN** the same snapshot and profile
+- **WHEN** the plan is previewed without `--json` or `--jsonl`
+- **THEN** the estimate section states that the costs assume external processing would be permitted, that the snapshot does not permit it, and that the plan is not dispatchable
+
+#### Scenario: No hypothesis for a permitted snapshot
+- **GIVEN** a snapshot imported with `--rights external-processing=permitted`
+- **WHEN** a plan with `PROVIDER` items is previewed with `--json`
+- **THEN** the estimate object states no `dispatchHypothesis`
