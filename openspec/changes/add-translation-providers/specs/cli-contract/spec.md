@@ -47,7 +47,9 @@ The root help SHALL list the `import`, `coverage`, `memory`, `glossary`, `plan` 
 #### Scenario: Preview of an unpermitted plan
 - **GIVEN** a stored plan for a snapshot whose external-processing right is `UNKNOWN`
 - **WHEN** the user runs `repertory provider preview --plan 1 --provider deepl --json`
-- **THEN** the report shows 0 requests and every provider item with reason `EXTERNAL_PROCESSING_NOT_PERMITTED`
+- **THEN** the report shows 0 eligible requests and every provider item with reason `EXTERNAL_PROCESSING_NOT_PERMITTED`
+- **AND** the report states the recorded right `UNKNOWN` unchanged
+- **AND** it does not present the plan's hypothetical M3 request estimate as a dispatchable request count
 - **AND** the process exits with code 0
 
 #### Scenario: Payload hidden by default
@@ -61,13 +63,22 @@ The root help SHALL list the `import`, `coverage`, `memory`, `glossary`, `plan` 
 - **AND** the process exits with code 2
 
 ### Requirement: Provider preview contents
-A provider preview SHALL report the settings fingerprint, the request count, the items, texts and bytes of each request, the items not sent with their reasons, the capability gaps `HINTS_NOT_SUPPORTED` and `GLOSSARY_NOT_APPLIED`, the DeepL glossaries a run would need, and each request's conservative cost when the plan has a priced profile.
+A provider preview SHALL report the snapshot's recorded external-processing right, the settings fingerprint, the eligible request count, the items, texts and bytes of each request, the items not sent with their reasons, and the capability gaps `HINTS_NOT_SUPPORTED` and `GLOSSARY_NOT_APPLIED` with the hints omitted and entries not applied.
 
 #### Scenario: DeepL preview of siblings with hints
 - **GIVEN** a stored plan for a synthetic permitted snapshot with 3 sibling provider items, one of them with 1 transmitted hint
 - **WHEN** the user runs `repertory provider preview --plan 1 --provider deepl --json`
 - **THEN** the report shows 1 request with 3 texts
 - **AND** one item with `HINTS_NOT_SUPPORTED` and 1 hint not sent
+
+### Requirement: Provider preview costs
+A provider preview SHALL report each request's conservative reservation estimate with its assumptions when the plan's price role matches the provider, and `PRICE_PROFILE_MISMATCH` with the mismatching field otherwise. It SHALL list the DeepL glossaries a run would need with status `UNRESOLVED` and no glossary ID, and SHALL NOT perform any glossary lookup or creation.
+
+#### Scenario: Price role for another provider
+- **GIVEN** a stored permitted synthetic plan priced with the example profile, whose translation role names provider `example-mt`
+- **WHEN** the user runs `repertory provider preview --plan 1 --provider deepl --json`
+- **THEN** each request reports `PRICE_PROFILE_MISMATCH` naming the provider instead of a cost
+- **AND** the process exits with code 0
 
 ### Requirement: Provider output
 Each `provider` subcommand SHALL print a human-readable result to stdout by default, and exactly one JSON document with `--json`. `provider preview` SHALL also offer `--jsonl`, which prints one JSON object per request. Passing both `--json` and `--jsonl` SHALL exit with code 2. Diagnostics SHALL go to stderr, and amounts SHALL be decimal strings.
