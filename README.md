@@ -2,15 +2,16 @@
 
 Local-first CLI for Russian localization of English and German historical repertories. The project will preserve original records, reuse permitted translations and export separate JSONL and SQLite localizations.
 
-**Planning baseline approved. Dataset discovery complete. M0 bootstrap complete. M1 offline import complete. M2 translation memory and glossary complete: supplied Russian labels seed contextual, rights-scoped memory evidence with lookup, glossary candidates and approved terms, and versioned bundle export and import. No translation or provider code yet.**
+**Planning baseline approved. Dataset discovery complete. M0 bootstrap complete. M1 offline import complete. M2 translation memory and glossary complete: supplied Russian labels seed contextual, rights-scoped memory evidence with lookup, glossary candidates and approved terms, and versioned bundle export and import. M3 offline translation planning and cost estimation complete: reproducible, path-prioritized plans with memory routes and offline cost estimates from a strict local profile. No translation or provider code yet.**
 
 ## Status and next steps
 
 1. **M0 — Bootstrap Java 25 CLI and CI ([issue #1](https://github.com/denrzv/repertory-translator/issues/1)): complete.** The delivered behavior is specified in [`openspec/specs/`](openspec/specs) (`cli-contract`, `diagnostic-logging`, `architecture-boundaries`, `build-verification`). The change is archived at [`openspec/changes/archive/2026-12-12-bootstrap-java-cli`](openspec/changes/archive/2026-12-12-bootstrap-java-cli).
 2. **M1 — Import Synthesis and synthetic JSONL offline ([issue #2](https://github.com/denrzv/repertory-translator/issues/2)): complete.** The delivered behavior is specified in [`openspec/specs/`](openspec/specs) (`dataset-registry`, `workspace-storage`, `source-graph-validation`, `synthesis-source-adapter`, `jsonl-source-adapter`, `coverage-reporting`, and the updated `cli-contract`). The change is archived at [`openspec/changes/archive/2026-12-12-import-synthesis`](openspec/changes/archive/2026-12-12-import-synthesis).
 3. **M2 — Build contextual translation memory and glossary ([issue #8](https://github.com/denrzv/repertory-translator/issues/8)): complete.** The delivered behavior is specified in [`openspec/specs/`](openspec/specs) (`translation-memory`, `memory-matching`, `memory-interchange`, `glossary`, and the updated `cli-contract` and `workspace-storage`); the rules are in [docs/translation-memory.md](docs/translation-memory.md). The change is archived at [`openspec/changes/archive/2026-12-13-translation-memory`](openspec/changes/archive/2026-12-13-translation-memory).
-4. **Next: M3 — Plan translation and estimate costs offline ([issue #9](https://github.com/denrzv/repertory-translator/issues/9)).**
-5. Follow the [roadmap](docs/roadmap.md) in milestone order. GitHub issue numbers reflect creation order.
+4. **M3 — Plan translation and estimate costs offline ([issue #9](https://github.com/denrzv/repertory-translator/issues/9)): complete.** The delivered behavior is specified in [`openspec/specs/`](openspec/specs) (`translation-planning`, `path-priority`, `cost-estimation`, and the updated `cli-contract`, `glossary` and `workspace-storage`); the rules are in [docs/translation-planning.md](docs/translation-planning.md). The change is archived at [`openspec/changes/archive/2026-12-13-translation-planning`](openspec/changes/archive/2026-12-13-translation-planning).
+5. **Next: M4 — Implement mock, DeepL and OpenAI provider adapters ([issue #3](https://github.com/denrzv/repertory-translator/issues/3)).**
+6. Follow the [roadmap](docs/roadmap.md) in milestone order. GitHub issue numbers reflect creation order.
 
 ## Build and run
 
@@ -90,6 +91,28 @@ java -jar $JAR glossary candidates --dataset synthetic-tree --jsonl
 - **Glossary.** Candidates are reported, never stored. Approved entries (`glossary approve`, `retire`, `list --version <n>`) are versioned owner decisions and never count as memory evidence.
 
 Details: [docs/translation-memory.md](docs/translation-memory.md).
+
+## Translation planning
+
+Plan which rubric and symptom labels to translate, in which order and at what estimated cost, without contacting any provider:
+
+```sh
+java -jar $JAR plan preview --dataset synthetic-tree                                   # nothing is stored
+java -jar $JAR plan preview --dataset synthetic-tree --memory-only --json
+java -jar $JAR plan preview --dataset synthetic-tree --profile examples/estimate-profile.example.json --budget EUR:100.00
+java -jar $JAR plan create --dataset synthetic-tree --profile examples/estimate-profile.example.json
+java -jar $JAR plan show --plan 1 --jsonl                                              # one object per item
+java -jar $JAR glossary approve --source-language en --target-language ru --source-term "stitching pain" \
+    --target-term "колющая боль" --preview
+```
+
+- **Scope.** Only rubric and symptom labels are planned. Remedy names, abbreviations, identifiers, grades and rubric-remedy relationships are never items. Supplied labels are never changed; `--mode translate-all` schedules them without overwriting them.
+- **Routes and order.** Each item is `MEMORY` (a `REUSABLE` lookup at the pinned revision), `PROVIDER`, or `UNMATCHED` (memory-only). Items are ranked in rounds by how many paths they would complete, and the report projects complete paths at `CURRENT`, `AFTER_MEMORY` and `AFTER_PLAN`.
+- **Estimates.** Costs come only from a local profile with dated prices and explicit assumptions; missing inputs give `UNKNOWN`, never zero. Every amount is an estimate, not a bill or a billing bound. The example profile's prices are fictitious.
+- **Rights.** Eligibility is recorded per item and operation. A snapshot without external-processing permission is never dispatchable; its estimate is labeled `TARGET_SNAPSHOT_AUTHORIZATION_ASSUMED` and grants no permission to send.
+- **Reproducibility.** A plan pins the snapshot, its rights, the memory revision, the glossary version and the profile digest. `plan create` stores it once (`ALREADY_PLANNED` on repeats), and `plan show` prints exactly what the preview printed.
+
+Details: [docs/translation-planning.md](docs/translation-planning.md). Plans and profiles with real prices are local working files; never commit them.
 
 ## CLI contract
 

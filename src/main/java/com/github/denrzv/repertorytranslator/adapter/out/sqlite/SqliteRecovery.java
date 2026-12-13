@@ -6,7 +6,7 @@ import java.sql.SQLException;
 import java.util.List;
 
 /**
- * Removes the rows of {@code STAGING} memory revisions (design D10). Every delete joins on the owning revision's
+ * Removes the rows of {@code STAGING} memory revisions (design D10) and of {@code STAGING} plans. Every delete joins on the owning revision's
  * staging status inside the deleting statement, so a row of a published revision can never match: a staged
  * assessment or decision for published evidence removes only that row. Deletes run in batches, each committed.
  */
@@ -26,6 +26,25 @@ final class SqliteRecovery {
             batch("memory_evidence", "SELECT e.rowid FROM memory_evidence e" + STAGING_REVISION.formatted("e")));
 
     private SqliteRecovery() {
+    }
+
+    private static final String STAGING_PLAN_ITEMS = "DELETE FROM plan_item WHERE rowid IN (SELECT i.rowid"
+            + " FROM plan_item i JOIN translation_plan p ON p.plan_id = i.plan_id WHERE p.status = 'STAGING' LIMIT "
+            + com.github.denrzv.repertorytranslator.application.planning.PlanStore.BATCH_SIZE + ")";
+
+    /**
+     * Removes the items of every {@code STAGING} plan in batches, then the plan rows (design D8). Each delete checks
+     * the staging status in the same statement. Translation units and effective inputs are never deleted.
+     *
+     * @return how many staging plans were removed
+     */
+    static int removeStagingPlans(Connection connection) throws SQLException {
+        while (execute(connection, STAGING_PLAN_ITEMS) > 0) {
+            connection.commit();
+        }
+        int removed = execute(connection, "DELETE FROM translation_plan WHERE status = 'STAGING'");
+        connection.commit();
+        return removed;
     }
 
     /** Removes every staging revision and its rows; returns how many revisions were removed. */
@@ -53,6 +72,12 @@ final class SqliteRecovery {
     private static String batch(String table, String select) {
         return "DELETE FROM " + table + " WHERE rowid IN (" + select + " LIMIT "
                 + com.github.denrzv.repertorytranslator.application.memory.MemoryWriter.BATCH_SIZE + ")";
+    }
+
+    private static int execute(Connection connection, String sql) throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement(sql)) {
+            return statement.executeUpdate();
+        }
     }
 
     private static int update(Connection connection, String sql, Long revision) throws SQLException {

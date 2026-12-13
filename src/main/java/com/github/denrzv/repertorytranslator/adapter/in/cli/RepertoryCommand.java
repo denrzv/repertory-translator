@@ -14,7 +14,8 @@ import picocli.CommandLine.Spec;
         mixinStandardHelpOptions = true,
         versionProvider = VersionProvider.class,
         description = "Local-first CLI for Russian localization of historical repertory rubric labels.",
-        subcommands = {ImportCommand.class, CoverageCommand.class, MemoryCommand.class, GlossaryCommand.class},
+        subcommands = {ImportCommand.class, CoverageCommand.class, MemoryCommand.class, GlossaryCommand.class,
+            PlanCommand.class},
         footer = {"", "Exit codes: 0 success, 1 internal error, 2 invalid usage, 3 rejected input or workspace."})
 public final class RepertoryCommand implements Callable<Integer> {
 

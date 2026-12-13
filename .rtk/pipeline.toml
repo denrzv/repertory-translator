@@ -1,0 +1,24 @@
+
+schema_version = 1
+
+[pipeline]
+name = "sdd-optimization"
+extends = "rtk:posthook"
+
+# Conservative terminal output compression.
+# Preserve long output and base64 content.
+[override.term-default]
+use = ["ansi", "progress", "dedup"]
+
+# Preserve JSON structure.
+[override.json-reads]
+enabled = false
+
+# Preserve source code line references.
+[override.strip-line-numbers]
+enabled = false
+
+# Keep web research output unchanged.
+[override.web-default]
+enabled = false
+

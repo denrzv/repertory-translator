@@ -114,6 +114,11 @@ class ArchitectureTest {
     }
 
     @Test
+    void planningIsDownstream() {
+        RULES.planningIsDownstream().check(production);
+    }
+
+    @Test
     void noSpring() {
         RULES.noSpring().check(production);
     }

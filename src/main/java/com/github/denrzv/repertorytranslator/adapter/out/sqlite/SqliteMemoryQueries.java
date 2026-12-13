@@ -72,6 +72,8 @@ class SqliteMemoryQueries implements MemoryQueries {
     private static final String CANNOT_READ = "cannot read translation memory";
 
     final Connection connection;
+    /** While true, reads do not end their transaction, so a sequence of reads sees one state. */
+    private boolean holding;
 
     SqliteMemoryQueries(Connection connection) {
         this.connection = connection;
@@ -437,8 +439,33 @@ class SqliteMemoryQueries implements MemoryQueries {
     }
 
     private void endRead() throws SQLException {
-        if (!connection.getAutoCommit()) {
+        if (!holding && !connection.getAutoCommit()) {
             connection.commit();
+        }
+    }
+
+    /** Runs {@code reads} in one read transaction and ends it afterwards. */
+    <T> T consistently(java.util.function.Supplier<T> reads) {
+        if (holding) {
+            return reads.get();
+        }
+        try {
+            boolean autoCommit = connection.getAutoCommit();
+            connection.setAutoCommit(false);
+            holding = true;
+            try {
+                T result = reads.get();
+                connection.commit();
+                return result;
+            } catch (RuntimeException e) {
+                rollbackQuietly();
+                throw e;
+            } finally {
+                holding = false;
+                connection.setAutoCommit(autoCommit);
+            }
+        } catch (SQLException e) {
+            throw new IllegalStateException(CANNOT_READ, e);
         }
     }
 

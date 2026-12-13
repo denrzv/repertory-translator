@@ -1,5 +1,8 @@
 package com.github.denrzv.repertorytranslator.adapter.in.cli;
 
+import com.github.denrzv.repertorytranslator.application.planning.GlossaryPreviewService;
+import com.github.denrzv.repertorytranslator.application.planning.PlanQueryService;
+import com.github.denrzv.repertorytranslator.application.planning.PlanService;
 import com.github.denrzv.repertorytranslator.application.glossary.GlossaryCandidateService;
 import com.github.denrzv.repertorytranslator.application.glossary.GlossaryService;
 import com.github.denrzv.repertorytranslator.application.interchange.ExportMemoryService;
@@ -33,4 +36,10 @@ public interface CliServices {
     GlossaryCandidateService candidates();
 
     GlossaryService glossary();
+
+    PlanService plans();
+
+    PlanQueryService planQueries();
+
+    GlossaryPreviewService glossaryPreview();
 }

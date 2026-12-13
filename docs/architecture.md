@@ -65,11 +65,12 @@ DeepL positional responses map through verified request order; group only items 
 repertory inspect --input /path/to/data
 repertory import --dataset synthesis --input /path/to/synthesis.sqlite --adapter synthesis
 repertory memory build --dataset synthesis --source existing
-repertory plan --dataset synthesis --target ru --chapter SLEEP --mode fill-missing --provider deepl
+repertory plan preview --dataset synthesis --chapter <sleep chapter id> --profile estimate-profile.json
+repertory plan create --dataset synthesis --mode fill-missing --profile estimate-profile.json --budget EUR:100.00
 repertory translate --dataset synthesis --chapter SLEEP --mode fill-missing --memory-only
 repertory resume --run-id RUN_ID
-repertory plan --dataset synthesis --term "stitching" --mode retranslate
-repertory plan --dataset synthesis --subtree RUBRIC_ID --priority path-coverage
+repertory plan preview --dataset synthesis --term "stitching" --mode translate-all
+repertory plan preview --dataset synthesis --subtree ROW_KEY --priority path-coverage --memory-only
 repertory quality --dataset synthesis --review-limit 20
 repertory export --dataset synthesis --format jsonl --output ./output
 repertory export --dataset synthesis --format sqlite --output ./output

@@ -1,0 +1,21 @@
+{"datasetId": "plan", "rowKey": "a", "rubricId": "1", "chapterId": 2, "structure": "EXPLICIT_PARENT", "sourceLanguage": "en", "sourceText": "Mind", "textRu": "Психика"}
+{"datasetId": "plan", "rowKey": "a1", "rubricId": "2", "parentId": "1", "chapterId": 2, "structure": "EXPLICIT_PARENT", "sourceLanguage": "en", "sourceText": "anxiety"}
+{"datasetId": "plan", "rowKey": "a11", "rubricId": "3", "parentId": "2", "chapterId": 2, "structure": "EXPLICIT_PARENT", "sourceLanguage": "en", "sourceText": "night", "textRu": "ночью"}
+{"datasetId": "plan", "rowKey": "b", "rubricId": "10", "chapterId": 2, "structure": "EXPLICIT_PARENT", "sourceLanguage": "en", "sourceText": "Head", "textRu": "Голова"}
+{"datasetId": "plan", "rowKey": "b1", "rubricId": "11", "parentId": "10", "chapterId": 2, "structure": "EXPLICIT_PARENT", "sourceLanguage": "en", "sourceText": "stitching pain"}
+{"datasetId": "plan", "rowKey": "b11", "rubricId": "12", "parentId": "11", "chapterId": 2, "structure": "EXPLICIT_PARENT", "sourceLanguage": "en", "sourceText": "stitching pain, night"}
+{"datasetId": "plan", "rowKey": "b12", "rubricId": "13", "parentId": "11", "chapterId": 2, "structure": "EXPLICIT_PARENT", "sourceLanguage": "en", "sourceText": "stitching pain, morning", "textRu": "колющая боль утром"}
+{"datasetId": "plan", "rowKey": "c", "rubricId": "20", "chapterId": 5, "structure": "EXPLICIT_PARENT", "sourceLanguage": "en", "sourceText": "Sleep", "textRu": "Сон"}
+{"datasetId": "plan", "rowKey": "c1", "rubricId": "21", "parentId": "20", "chapterId": 5, "structure": "EXPLICIT_PARENT", "sourceLanguage": "en", "sourceText": "restless"}
+{"datasetId": "plan", "rowKey": "c2", "rubricId": "22", "parentId": "21", "chapterId": 5, "structure": "EXPLICIT_PARENT", "sourceLanguage": "en", "sourceText": "waking"}
+{"datasetId": "plan", "rowKey": "c3", "rubricId": "23", "parentId": "22", "chapterId": 5, "structure": "EXPLICIT_PARENT", "sourceLanguage": "en", "sourceText": "frequent"}
+{"datasetId": "plan", "rowKey": "c4", "rubricId": "24", "parentId": "23", "chapterId": 5, "structure": "EXPLICIT_PARENT", "sourceLanguage": "en", "sourceText": "early", "textRu": "рано"}
+{"datasetId": "plan", "rowKey": "d", "rubricId": "30", "chapterId": 2, "structure": "EXPLICIT_PARENT", "sourceLanguage": "en", "sourceText": "Back"}
+{"datasetId": "plan", "rowKey": "d1", "rubricId": "31", "parentId": "30", "chapterId": 2, "structure": "EXPLICIT_PARENT", "sourceLanguage": "en", "sourceText": "pain"}
+{"datasetId": "plan", "rowKey": "d2", "rubricId": "32", "parentId": "30", "chapterId": 2, "structure": "EXPLICIT_PARENT", "sourceLanguage": "en", "sourceText": "stiffness"}
+{"datasetId": "plan", "rowKey": "e1", "rubricId": 40, "chapterId": 2, "structure": "EXPLICIT_PARENT", "sourceLanguage": "en", "sourceText": "Extremities"}
+{"datasetId": "plan", "rowKey": "e2", "rubricId": "40", "chapterId": 2, "structure": "EXPLICIT_PARENT", "sourceLanguage": "en", "sourceText": "Fever"}
+{"datasetId": "plan", "rowKey": "f1", "rubricId": "60", "chapterId": 2, "structure": "EXPLICIT_PARENT", "sourceLanguage": "en", "sourceText": "Vertigo"}
+{"datasetId": "plan", "rowKey": "f2", "rubricId": "60", "chapterId": 2, "structure": "EXPLICIT_PARENT", "sourceLanguage": "en", "sourceText": "Nausea"}
+{"datasetId": "plan", "rowKey": "f3", "rubricId": "61", "parentId": "60", "chapterId": 2, "structure": "EXPLICIT_PARENT", "sourceLanguage": "en", "sourceText": "morning"}
+{"datasetId": "plan", "rowKey": "f4", "rubricId": "62", "parentId": "61", "chapterId": 2, "structure": "EXPLICIT_PARENT", "sourceLanguage": "en", "sourceText": "rising"}

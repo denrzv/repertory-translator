@@ -49,6 +49,21 @@ Migrations `V002__translation_memory.sql` and `V003__memory_invalidation.sql` ad
 
 Builds and imports write in batches of at most 5,000 rows under a staging revision and publish in one short transaction. Every mutating command first deletes the rows of abandoned staging snapshots and staging revisions, checking the staging status in each deleting transaction.
 
+## M3 tables as delivered
+
+Migration `V004__translation_planning.sql` adds the following tables (see [translation-planning.md](translation-planning.md) for the rules). It adds tables only; source and memory tables are unchanged. A plan's rows are written once and never updated, except the plan's `STAGING` → `PUBLISHED` transition. Readers see `PUBLISHED` plans only.
+
+| Table | Key | Contents and invariants |
+|---|---|---|
+| `translation_plan` | `plan_id` (`AUTOINCREMENT`, never reused) | Unique `plan_digest` (`tp-id-v1`); `status` (`STAGING`, `PUBLISHED`); `snapshot_id` (FK), `dataset_id`, `snapshot_ref`; the snapshot's three rights decisions as pinned; `mode` (`FILL_MISSING`, `TRANSLATE_ALL`); `memory_only`; `priority` (`PATH_COVERAGE`, `SOURCE`); `rank_batch_size` (1–10,000); language pair; pinned `memory_revision` and `glossary_version`; `definition_json` (the canonical definition); `profile_sha256` and `profile_json` (both null or both set); `report_format` (`tp-report-v1`); `report_json` (the stored report, never rewritten); `item_count` (at least 1); `dispatchable` and `dispatch_block_reason` (null exactly when dispatchable); `created_at`. |
+| `translation_unit` | `unit_id` (`tu-id-v1`) | Language pair, `strategy` (`TREE_LABEL`, `FLAT_PATH`; flat units have no context), verbatim `source_text`, `context_json` (verbatim ancestor texts), code-point counts. Inserted if absent; never updated or deleted. |
+| `effective_input` | `effective_input_id` (`tp-input-v1`) | `unit_id` (FK); `glossary_json` (the transmitted entries as a flat list of `entryId, sourceTerm, targetTerm` triples, by entry ID); `hints_json` (the transmitted hint texts, in order); code-point counts. Inserted if absent; never updated or deleted. |
+| `plan_item` | `(plan_id, position)` | Unique `(plan_id, row_key)`; `(snapshot_id, row_key)` FK to `source_rubric`; `unit_id` and `effective_input_id` (FKs); `route` (`MEMORY`, `PROVIDER`, `UNMATCHED`); `label_state` (`MISSING`, `SUPPLIED`); `memory_decision`, `memory_tier`, `memory_result_sha256` (`tp-lookup-v1`); `reuse_text` and `reuse_evidence_json` (set exactly for `MEMORY`); `glossary_entries_json`; `hints_excluded`; `local_apply`, `remote_translation`, `remote_verification` (`tp-elig-v1` values); `context_hash` (`tp-ctx-v1`); `round`, `credit`; `item_json` (the per-item object exactly as `plan show --jsonl` prints it). |
+
+Plan creation stages the plan row, writes items, units and effective inputs in batches of at most 5,000 in their own transactions, and publishes in one short transaction. Every mutating command first deletes the items of `STAGING` plans in batches and then the plan rows, checking the status in each deleting transaction. Units and effective inputs are content-addressed and never deleted: an orphan left by a killed creation is harmless and is reused by a later plan with the same value.
+
+`report_json`, `item_count`, `local_apply` and `item_json` go beyond the minimal column list of the design: storing the rendered report and item objects is what makes `plan show` byte-identical to the preview under the same release, independently of later workspace changes.
+
 ## M8 export
 
 Write a versioned manifest, ordered UTF-8 JSONL and a separate SQLite localization table with equivalent records keyed by snapshot, row key and target language. Include native ID, path and source hashes, candidate provenance, quality flags and explicit missing or failure status. Check counts, key sets and logical field parity before atomic publication to new paths. Refuse aliases of input files. Mark partial exports explicitly. Exclude API credentials, raw provider payloads and private notes.

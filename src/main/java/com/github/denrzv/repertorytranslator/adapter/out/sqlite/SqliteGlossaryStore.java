@@ -48,9 +48,8 @@ final class SqliteGlossaryStore implements GlossaryStore {
 
     @Override
     public int currentVersion() {
-        try (PreparedStatement s = connection.prepareStatement("SELECT COALESCE(MAX(version), 0) FROM glossary_version");
-                ResultSet r = s.executeQuery()) {
-            int version = r.next() ? r.getInt(1) : 0;
+        try {
+            int version = currentVersion(connection);
             endRead();
             return version;
         } catch (SQLException e) {
@@ -60,6 +59,25 @@ final class SqliteGlossaryStore implements GlossaryStore {
 
     @Override
     public List<GlossaryEntry> entries(int version) {
+        try {
+            List<GlossaryEntry> entries = entries(connection, version);
+            endRead();
+            return entries;
+        } catch (SQLException e) {
+            throw new IllegalStateException("cannot read glossary entries", e);
+        }
+    }
+
+    /** The current version on {@code connection}, without ending its transaction. */
+    static int currentVersion(Connection connection) throws SQLException {
+        try (PreparedStatement s = connection.prepareStatement("SELECT COALESCE(MAX(version), 0) FROM glossary_version");
+                ResultSet r = s.executeQuery()) {
+            return r.next() ? r.getInt(1) : 0;
+        }
+    }
+
+    /** The entries at {@code version} on {@code connection}, without ending its transaction. */
+    static List<GlossaryEntry> entries(Connection connection, int version) throws SQLException {
         List<GlossaryEntry> entries = new ArrayList<>();
         try (PreparedStatement s = connection.prepareStatement(ENTRIES)) {
             s.setInt(1, version);
@@ -72,11 +90,8 @@ final class SqliteGlossaryStore implements GlossaryStore {
                             retired, r.getString(11)));
                 }
             }
-            endRead();
-            return entries;
-        } catch (SQLException e) {
-            throw new IllegalStateException("cannot read glossary entries", e);
         }
+        return entries;
     }
 
     @Override

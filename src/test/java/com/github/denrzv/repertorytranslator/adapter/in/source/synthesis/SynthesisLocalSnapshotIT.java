@@ -153,6 +153,16 @@ class SynthesisLocalSnapshotIT {
         assertThat(InputFingerprinter.standard().fingerprint(input).sha256()).isEqualTo(inputSha)
                 .isEqualTo(imported.snapshot().input().sha256());
         assertThat(digests).containsExactly(imported.snapshot().source().contentDigest());
+
+        try {
+            SynthesisPlanningEvidence.run(workspace, imported, lookup);
+        } catch (java.sql.SQLException e) {
+            throw new IllegalStateException(e);
+        }
+        assertThat(InputFingerprinter.standard().fingerprint(input).sha256()).as("input unchanged after planning")
+                .isEqualTo(inputSha);
+        assertThat(rows(workspace, "SELECT content_digest FROM dataset_snapshot"))
+                .containsExactly(imported.snapshot().source().contentDigest());
     }
 
     private static List<String> rows(Path workspace, String sql) {
