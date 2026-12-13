@@ -47,12 +47,12 @@ final class VolumeModel {
         long hints = 0;
         Quantity output = Quantity.of(0);
         for (EstimateItem item : inputs.values()) {
-            source += item.sourceCodePoints();
-            glossary += item.glossaryCodePoints();
-            hints += item.hintCodePoints();
+            source = Math.addExact(source, item.sourceCodePoints());
+            glossary = Math.addExact(glossary, item.glossaryCodePoints());
+            hints = Math.addExact(hints, item.hintCodePoints());
             output = output.plus(output(item, ratio));
         }
-        long context = groups.values().stream().mapToLong(Long::longValue).sum();
+        long context = groups.values().stream().reduce(0L, Math::addExact);
         return new Estimate.Volumes(count, units.size(), inputs.size(), source, context, glossary, hints, excluded,
                 output.value());
     }

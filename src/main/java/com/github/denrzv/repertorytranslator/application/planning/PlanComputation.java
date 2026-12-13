@@ -1,7 +1,10 @@
 package com.github.denrzv.repertorytranslator.application.planning;
 
+import com.github.denrzv.repertorytranslator.domain.estimate.Estimate;
 import com.github.denrzv.repertorytranslator.domain.estimate.EstimateItem;
+import com.github.denrzv.repertorytranslator.domain.estimate.EstimateProfile;
 import com.github.denrzv.repertorytranslator.domain.estimate.Estimator;
+import com.github.denrzv.repertorytranslator.domain.estimate.UnrepresentableEstimate;
 import com.github.denrzv.repertorytranslator.domain.memory.ReuseDecision;
 import com.github.denrzv.repertorytranslator.domain.planning.CodePointOrder;
 import com.github.denrzv.repertorytranslator.domain.planning.ContextHash;
@@ -21,6 +24,7 @@ import com.github.denrzv.repertorytranslator.domain.planning.TermMatch;
 import com.github.denrzv.repertorytranslator.domain.planning.TranslationUnit;
 import com.github.denrzv.repertorytranslator.domain.source.Rights;
 import com.github.denrzv.repertorytranslator.domain.source.graph.PathKind;
+import com.github.denrzv.repertorytranslator.application.importing.InputRejected;
 import com.github.denrzv.repertorytranslator.application.importing.InvalidRequest;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -65,12 +69,21 @@ final class PlanComputation {
         PathPlanner.Result paths = rank(inputs, model, bound);
         List<ComputedPlan.Ranked> items = order(bound, paths);
         DispatchEligibility.Plan dispatch = dispatch(items);
-        var estimate = Estimator.estimate(estimateItems(model, items),
+        var estimate = estimate(estimateItems(model, items),
                 inputs.profile() == null ? null : inputs.profile().profile(), inputs.memoryOnly());
         Map<String, List<String>> definition = definition(inputs);
         String digest = PlanDigest.of(definition, items.stream().map(r -> key(model, r)).toList());
         return new ComputedPlan(inputs, model, classified.counts(), items, paths, estimate, dispatch, definition,
                 digest);
+    }
+
+    /** An overflowing estimate is a hard input check failure (exit 3), never a wrapped or negative count. */
+    private static Estimate estimate(List<EstimateItem> items, EstimateProfile profile, boolean memoryOnly) {
+        try {
+            return Estimator.estimate(items, profile, memoryOnly);
+        } catch (UnrepresentableEstimate e) {
+            throw new InputRejected(e.getMessage(), e);
+        }
     }
 
     private static PlanSelection.Resolved resolve(PlanSelection selection, SnapshotModel model) {

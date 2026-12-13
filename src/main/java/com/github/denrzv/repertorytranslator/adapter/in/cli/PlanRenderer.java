@@ -106,6 +106,15 @@ final class PlanRenderer {
                     ? UNKNOWN + " (known part " + c.get("knownPartialSum").stringValue() + ")"
                     : c.get(AMOUNT).stringValue());
         }
+        if (total.get("unknown").booleanValue()) {
+            // Shown even without any currency, as with no profile: a missing input never reads as a completed cost.
+            out.append(' ').append(UNKNOWN).append(" (");
+            JsonNode reasons = total.get("unknownReasons");
+            for (int i = 0; i < reasons.size(); i++) {
+                out.append(i == 0 ? "" : ", ").append(reasons.get(i).stringValue());
+            }
+            out.append(')');
+        }
         if (total.has("label")) {
             out.append(" [").append(total.get("label").stringValue()).append(']');
         }

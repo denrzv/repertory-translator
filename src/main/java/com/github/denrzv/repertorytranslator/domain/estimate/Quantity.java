@@ -24,7 +24,7 @@ record Quantity(Long value, List<String> reasons) {
 
     Quantity plus(Quantity other) {
         if (known() && other.known()) {
-            return of(value + other.value);
+            return of(Math.addExact(value, other.value));
         }
         List<String> merged = new ArrayList<>(reasons);
         other.reasons.stream().filter(r -> !merged.contains(r)).forEach(merged::add);

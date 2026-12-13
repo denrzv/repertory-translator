@@ -35,8 +35,17 @@ public final class Estimator {
     /**
      * @param items the scheduled items in plan order
      * @param profile the parsed profile, or null
+     * @throws UnrepresentableEstimate when a count would overflow a signed 64-bit integer
      */
     public static Estimate estimate(List<EstimateItem> items, EstimateProfile profile, boolean memoryOnly) {
+        try {
+            return compute(items, profile, memoryOnly);
+        } catch (ArithmeticException e) {
+            throw new UnrepresentableEstimate(e);
+        }
+    }
+
+    private static Estimate compute(List<EstimateItem> items, EstimateProfile profile, boolean memoryOnly) {
         EstimateProfile.Assumptions assumptions = profile == null ? null : profile.assumptions();
         BigDecimal ratio = assumptions == null ? null : assumptions.outputCodePointRatio();
         List<Subject> translations = distinctTranslations(items, ratio);
@@ -156,6 +165,11 @@ public final class Estimator {
 
         private CostLine sampled(String scenario, String operation, RoleName role, Quantity count) {
             long population = subjects.size();
+            if (!VERIFICATION.equals(operation) && repairDisabled()) {
+                // Precedence 1: maxRepairAttempts 0 removes every repair operation by configuration, so no
+                // operation exists that rights could block.
+                return zero(scenario, operation, role);
+            }
             if (population == 0) {
                 return blocked.isEmpty() ? zero(scenario, operation, role)
                         : new CostLine(scenario, operation, role, CostLine.State.BLOCKED_BY_RIGHTS, null, null,
@@ -228,6 +242,11 @@ public final class Estimator {
                 reasons.add(MISSING_ASSUMPTION + "maxRepairAttempts");
             }
             return new Quantity(null, reasons);
+        }
+
+        private boolean repairDisabled() {
+            Integer attempts = profile == null ? null : profile.assumptions().maxRepairAttempts();
+            return attempts != null && attempts == 0;
         }
 
         private long blockedTotal() {

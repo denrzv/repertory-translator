@@ -155,6 +155,7 @@ class PlanCliTest {
         "--rank-batch-size|0|--rank-batch-size",
         "--mode|everything|mode",
         "--budget|EUR-100|budget",
+        "--budget|ABC:100|not an ISO 4217 currency code",
         "--id|40|ambiguous",
         "--glossary-version|9|unknown glossary version",
         "--profile|missing.json|does not exist"})
@@ -164,6 +165,28 @@ class PlanCliTest {
         assertThat(run.exit()).isEqualTo(2);
         assertThat(run.out()).isEmpty();
         assertThat(run.err()).contains(message);
+    }
+
+    @Test
+    void textTotalsWithoutAProfileStayVisiblyUnknown() {
+        importTree();
+        Run preview = plan(PREVIEW);
+        assertThat(preview.exit()).as(preview.err()).isZero();
+        assertThat(preview.out()).contains("EXPECTED: COMPLETE UNKNOWN (NO_PROFILE",
+                "CONSERVATIVE: COMPLETE UNKNOWN (NO_PROFILE");
+    }
+
+    @Test
+    void overflowingEstimateIsRejectedWithADiagnostic() throws IOException {
+        importTree();
+        String example = Files.readString(EXAMPLE_PROFILE);
+        Path huge = dir.resolve("huge-overhead.json");
+        Files.writeString(huge, example.replace("\"requestOverheadTokens\": 400",
+                "\"requestOverheadTokens\": " + Long.MAX_VALUE));
+        Run run = plan(PREVIEW, PROFILE, huge, JSON);
+        assertThat(run.exit()).isEqualTo(3);
+        assertThat(run.out()).isEmpty();
+        assertThat(run.err()).contains("the estimate is not representable").doesNotContain("Exception");
     }
 
     @Test

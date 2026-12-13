@@ -57,7 +57,7 @@ public final class VerificationPopulation {
         if (repaired != null && repaired == 0) {
             return 0L;
         }
-        return repaired == null || maxRepairAttempts == null ? null : repaired * maxRepairAttempts;
+        return repaired == null || maxRepairAttempts == null ? null : Math.multiplyExact(repaired, (long) maxRepairAttempts);
     }
 
     static long ceil(BigDecimal value) {

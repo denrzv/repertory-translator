@@ -5,7 +5,6 @@ import java.time.LocalDate;
 import java.util.EnumMap;
 import java.util.Map;
 import java.util.Set;
-import java.util.regex.Pattern;
 
 /**
  * A parsed estimate profile ({@code repertory-estimate-profile}, format version 1). Every section and field is
@@ -17,7 +16,6 @@ public record EstimateProfile(String note, Batching batching, Assumptions assump
     public static final String FORMAT = "repertory-estimate-profile";
     public static final int FORMAT_VERSION = 1;
     public static final int MAX_REPAIR_ATTEMPTS = 2;
-    private static final Pattern CURRENCY = Pattern.compile("[A-Z]{3}");
 
     /** Request limits. */
     public record Batching(Long maxItemsPerRequest, Long maxCodePointsPerRequest) {
@@ -109,7 +107,7 @@ public record EstimateProfile(String note, Batching batching, Assumptions assump
         if (price.currency() == null) {
             throw new IllegalArgumentException(field + ".currency is missing");
         }
-        if (!CURRENCY.matcher(price.currency()).matches()) {
+        if (!Iso4217.isCode(price.currency())) {
             throw new IllegalArgumentException(field + ".currency must be an ISO 4217 code");
         }
         if (price.effectiveDate() == null) {

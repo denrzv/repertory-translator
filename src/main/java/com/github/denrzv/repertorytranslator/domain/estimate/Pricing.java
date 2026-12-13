@@ -73,12 +73,14 @@ final class Pricing {
             return result(line, price.currency(), null, reasons, volume(line, null, null, null));
         }
         BigDecimal perToken = tokens.codePointsPerToken();
-        long inputTokens = ceilDiv(input.value(), perToken) + tokens.requestOverheadTokens() * line.requests().value()
-                + tokens.itemOverheadTokens() * line.operations();
-        long outputTokens = tokens.outputTokensPerItem() * line.operations()
-                + (line.verificationOutput() ? 0 : ceilDiv(line.output().value(), perToken));
-        Money cost = Money.perMillion(inputTokens, price.inputPerMillion(), price.currency())
-                .plus(Money.perMillion(outputTokens, price.outputPerMillion(), price.currency()));
+        long inputTokens = Math.addExact(Math.addExact(ceilDiv(input.value(), perToken),
+                Math.multiplyExact(tokens.requestOverheadTokens(), line.requests().value())),
+                Math.multiplyExact(tokens.itemOverheadTokens(), line.operations()));
+        long outputTokens = Math.addExact(Math.multiplyExact(tokens.outputTokensPerItem(), line.operations()),
+                line.verificationOutput() ? 0 : ceilDiv(line.output().value(), perToken));
+        // Design D6: the input and output charges are added exactly and the cost line is rounded once.
+        Money cost = Money.perMillion(Money.priced(inputTokens, price.inputPerMillion())
+                .add(Money.priced(outputTokens, price.outputPerMillion())), price.currency());
         return result(line, price.currency(), cost, List.of(), volume(line, null, inputTokens, outputTokens));
     }
 

@@ -17,8 +17,20 @@ public record Money(BigDecimal amount, String currency) {
 
     /** {@code quantity × pricePerMillion / 1,000,000}, computed exactly and rounded up. */
     public static Money perMillion(long quantity, BigDecimal pricePerMillion, String currency) {
-        BigDecimal exact = BigDecimal.valueOf(quantity).multiply(pricePerMillion);
-        return new Money(exact.divide(MILLION, SCALE, RoundingMode.CEILING), currency);
+        return perMillion(priced(quantity, pricePerMillion), currency);
+    }
+
+    /**
+     * {@code Σ(quantity × pricePerMillion) / 1,000,000}, rounded up once. Callers add the exact charges of one cost
+     * line with {@link #priced(long, BigDecimal)} before rounding, so a line is never rounded per charge.
+     */
+    public static Money perMillion(BigDecimal pricedQuantity, String currency) {
+        return new Money(pricedQuantity.divide(MILLION, SCALE, RoundingMode.CEILING), currency);
+    }
+
+    /** The exact, unrounded {@code quantity × pricePerMillion}. */
+    public static BigDecimal priced(long quantity, BigDecimal pricePerMillion) {
+        return BigDecimal.valueOf(quantity).multiply(pricePerMillion);
     }
 
     public Money plus(Money other) {

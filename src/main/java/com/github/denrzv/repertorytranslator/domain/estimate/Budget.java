@@ -20,6 +20,7 @@ public record Budget(String currency, BigDecimal amount) {
     public static final String CURRENCY_MISMATCH = "CURRENCY_MISMATCH";
     public static final String UNKNOWN_COST = "UNKNOWN_COST";
     public static final String BLOCKED_WORK_EXCLUDED = "BLOCKED_WORK_EXCLUDED";
+    private static final String INVALID = "invalid --budget: ";
     private static final Pattern SYNTAX = Pattern.compile("([A-Z]{3}):([0-9]+(\\.[0-9]+)?)");
 
     /** One scenario's comparison. */
@@ -39,7 +40,11 @@ public record Budget(String currency, BigDecimal amount) {
     public static Budget parse(String text) {
         Matcher matcher = SYNTAX.matcher(text == null ? "" : text);
         if (!matcher.matches()) {
-            throw new IllegalArgumentException("invalid --budget: expected the form " + FORM + ", such as EUR:100.00");
+            throw new IllegalArgumentException(INVALID + "expected the form " + FORM + ", such as EUR:100.00");
+        }
+        if (!Iso4217.isCode(matcher.group(1))) {
+            throw new IllegalArgumentException(INVALID + matcher.group(1)
+                    + " is not an ISO 4217 currency code");
         }
         return new Budget(matcher.group(1), new BigDecimal(matcher.group(2)));
     }

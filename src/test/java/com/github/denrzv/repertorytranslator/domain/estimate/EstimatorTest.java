@@ -216,6 +216,87 @@ class EstimatorTest {
     }
 
     @Test
+    void disabledRepairIsZeroEvenWhenVerificationIsBlockedByRights() {
+        EstimateProfile noRepair = Profiles.profile(new EstimateProfile.Assumptions(d("1.3"), d("0.1"), d("0.05"), 0),
+                Profiles.character(EUR, "20.00", Component.SOURCE), Profiles.token(USD), Profiles.token(USD));
+        // Fully blocked: verification is blocked by rights, repair is disabled by configuration.
+        Estimate fully = Estimator.estimate(List.of(memory("u", "ночью", BLOCKED)), noRepair, false);
+        assertThat(states(fully, Estimator.VERIFICATION)).containsOnly(CostLine.State.BLOCKED_BY_RIGHTS);
+        assertThat(states(fully, Estimator.REPAIR, Estimator.REPAIR_VERIFICATION))
+                .containsOnly(CostLine.State.ZERO_NO_OPERATIONS);
+        CostLine repair = line(fully, Estimate.EXPECTED, Estimator.REPAIR);
+        assertThat(repair.currency()).isNull();
+        assertThat(repair.excludedBlocked()).isZero();
+        assertThat(total(fully, Estimate.EXPECTED).coverage()).isEqualTo(Estimate.PARTIAL);
+        // Partially blocked: verification is costed over the eligible subject; repair is still zero.
+        Estimate partly = Estimator.estimate(List.of(provider("e", 10), memory("u", "ночью", BLOCKED)), noRepair,
+                false);
+        assertThat(states(partly, Estimator.VERIFICATION)).containsOnly(CostLine.State.KNOWN);
+        assertThat(line(partly, Estimate.EXPECTED, Estimator.VERIFICATION).excludedBlocked()).isEqualTo(1);
+        assertThat(states(partly, Estimator.REPAIR, Estimator.REPAIR_VERIFICATION))
+                .containsOnly(CostLine.State.ZERO_NO_OPERATIONS);
+        // Repair enabled: a fully blocked population blocks repair as well, never zero.
+        Estimate enabled = Estimator.estimate(List.of(memory("u", "ночью", BLOCKED)), Profiles.full(), false);
+        assertThat(states(enabled, Estimator.REPAIR, Estimator.REPAIR_VERIFICATION))
+                .containsOnly(CostLine.State.BLOCKED_BY_RIGHTS);
+        // Memory-only with blocked evidence and disabled repair: every line is zero.
+        Estimate memoryOnly = Estimator.estimate(List.of(memory("u", "ночью", BLOCKED)), noRepair, true);
+        assertThat(states(memoryOnly, Estimator.TRANSLATION, Estimator.VERIFICATION, Estimator.REPAIR,
+                Estimator.REPAIR_VERIFICATION)).containsOnly(CostLine.State.ZERO_NO_OPERATIONS);
+    }
+
+    @Test
+    void memoryOnlyWithoutProfileHasZeroKnownRequests() {
+        EstimateItem unmatched = new EstimateItem(Route.UNMATCHED, "u", "e", List.of(), 3, 0, 0, 0, null, null, 0);
+        Estimate.Requests requests = Estimator.estimate(List.of(unmatched, memory("m", "x", null)), null, true)
+                .requests();
+        assertThat(requests.requests()).isZero();
+        assertThat(requests.oversized()).isZero();
+        assertThat(requests.reasons()).isEmpty();
+    }
+
+    @Test
+    void tokenLineIsRoundedOnceAfterAddingInputAndOutputCharges() {
+        // One input and one output token at 0.1 per million: 0.0000002 exact, rounded up once to 0.000001.
+        EstimateProfile.Role role = new EstimateProfile.Role("p", "m", new EstimateProfile.Price(PriceUnit.TOKEN,
+                USD, Profiles.DATE, null, d("0.1"), d("0.1")), null, new EstimateProfile.Tokens(d("1"), 0L, 0L, 0L));
+        EstimateProfile profile = new EstimateProfile(null, new EstimateProfile.Batching(50L, 20_000L),
+                new EstimateProfile.Assumptions(d("1"), d("1"), d("0"), 0), Map.of(RoleName.TRANSLATION, role));
+        CostLine translation = line(Estimator.estimate(List.of(provider("e", 1)), profile, false), Estimate.EXPECTED,
+                Estimator.TRANSLATION);
+        assertThat(translation.volume().inputTokens()).isEqualTo(1);
+        assertThat(translation.volume().outputTokens()).isEqualTo(1);
+        assertThat(translation.cost()).isEqualTo(new Money(d("0.000001"), USD));
+    }
+
+    @Test
+    void arithmeticAtTheLongBoundary() {
+        EstimateProfile.Price price = Profiles.token(USD).price();
+        // Exactly Long.MAX_VALUE input tokens is representable: 1 request × (MAX - 1) + 1 item × 1.
+        EstimateProfile edge = Profiles.profile(Profiles.assumptions(), new EstimateProfile.Role("p", "m", price,
+                null, new EstimateProfile.Tokens(d("1"), Long.MAX_VALUE - 1, 0L, 0L)), null, null);
+        CostLine line = line(Estimator.estimate(List.of(provider("e", 1)), edge, false), Estimate.EXPECTED,
+                Estimator.TRANSLATION);
+        assertThat(line.volume().inputTokens()).isEqualTo(Long.MAX_VALUE);
+        assertThat(line.cost().amount()).isPositive();
+        // One more token overflows: rejected, never wrapped to a negative count or cost.
+        for (EstimateProfile.Tokens tokens : List.of(new EstimateProfile.Tokens(d("1"), Long.MAX_VALUE, 0L, 0L),
+                new EstimateProfile.Tokens(d("1"), 0L, Long.MAX_VALUE, 0L),
+                new EstimateProfile.Tokens(d("1"), 0L, 0L, Long.MAX_VALUE),
+                new EstimateProfile.Tokens(d("0.000000000001"), 0L, 0L, 0L))) {
+            EstimateProfile overflow = Profiles.profile(Profiles.assumptions(),
+                    new EstimateProfile.Role("p", "m", price, null, tokens), null, null);
+            List<EstimateItem> items = List.of(provider("e", 10_000_000), provider("f", 10_000_000));
+            assertThatThrownBy(() -> Estimator.estimate(items, overflow, false))
+                    .isInstanceOf(UnrepresentableEstimate.class)
+                    .hasCauseInstanceOf(ArithmeticException.class)
+                    .hasMessageContaining("not representable");
+        }
+        assertThatThrownBy(() -> Quantity.of(Long.MAX_VALUE).plus(Quantity.of(1)))
+                .isInstanceOf(ArithmeticException.class);
+    }
+
+    @Test
     void sharesMissingAndScenarioOrder() {
         EstimateProfile profile = Profiles.profile(new EstimateProfile.Assumptions(d("1.3"), null, d("0.05"), 2),
                 Profiles.character(EUR, "20.00", Component.SOURCE), Profiles.token(USD), Profiles.token(USD));
@@ -283,6 +364,8 @@ class EstimatorTest {
         assertThat(Budget.parse("USD:0.000001").compare(total(usdOnly, Estimate.EXPECTED), usdOnly.lines())
                 .result()).isEqualTo(Budget.EXCEEDS);
         assertThatThrownBy(() -> Budget.parse("100")).hasMessageContaining("<CURRENCY>:<amount>");
+        assertThatThrownBy(() -> Budget.parse("ABC:100")).hasMessageContaining("not an ISO 4217 currency code");
+        assertThat(Budget.parse("JPY:100").currency()).isEqualTo("JPY");
     }
 
     @Test

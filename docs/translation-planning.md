@@ -22,7 +22,7 @@ java -jar $JAR glossary approve --source-language en --target-language ru --sour
 - `plan preview` computes a plan and prints it. It takes no lock and writes nothing.
 - `plan create` computes the same plan under the workspace lock and stores it, unless a published plan has the same digest (`ALREADY_PLANNED`, nothing written). A plan without scheduled items is not stored (exit 3).
 - `plan show` and `plan list` are read-only. `show` prints the stored plan unchanged, plus a live "current versions" section.
-- `--json` prints one document, `--jsonl` one object per item. Diagnostics go to stderr. Exit codes: 2 for invalid usage (unknown or ambiguous selector, bad option value, missing profile file), 3 for rejected input or workspace (malformed profile, empty plan, held lock, pending migration).
+- `--json` prints one document, `--jsonl` one object per item. Diagnostics go to stderr. Exit codes: 2 for invalid usage (unknown or ambiguous selector, bad option value such as a budget currency that is not an ISO 4217 code, missing profile file), 3 for rejected input or workspace (malformed profile, a profile whose values make a token, request or code-point count exceed a signed 64-bit integer, empty plan, held lock, pending migration). An unrepresentable estimate is rejected, never reported with wrapped or negative counts.
 
 ## Translation scope
 
@@ -107,7 +107,7 @@ Estimates (`estimate-v1`) are computed offline from a local profile and are neve
 |---|---|
 | `batching` | `maxItemsPerRequest`, `maxCodePointsPerRequest` |
 | `assumptions` | `outputCodePointRatio` (positive), `highRiskShare` and `repairShare` (0–1), `maxRepairAttempts` (0–2) |
-| `roles.translation\|verification\|repair` | `provider`, `model`, `price` (`unit` `CHARACTER` with `perMillion` and `billedComponents`, or `TOKEN` with `inputPerMillion`, `outputPerMillion` and `tokens`), each price with `currency` and `effectiveDate` |
+| `roles.translation\|verification\|repair` | `provider`, `model`, `price` (`unit` `CHARACTER` with `perMillion` and `billedComponents`, or `TOKEN` with `inputPerMillion`, `outputPerMillion` and `tokens`), each price with `currency` (an ISO 4217 code known to the Java standard library, such as `EUR`; case-sensitive) and `effectiveDate` |
 | `tokens` | `codePointsPerToken`, `requestOverheadTokens`, `itemOverheadTokens`, `outputTokensPerItem` |
 
 ### Volumes and requests
@@ -130,10 +130,12 @@ Subjects are the distinct `PROVIDER` effective inputs and distinct `(unit, reuse
 ### Lines, totals and budget
 
 Each line is evaluated in order:
-1. `ZERO_NO_OPERATIONS` when no operation exists at all (for example every provider line of a memory-only plan, or repair with `maxRepairAttempts` 0).
+1. `ZERO_NO_OPERATIONS` when no operation exists at all (for example every provider line of a memory-only plan, or repair with `maxRepairAttempts` 0, even when every verification subject is blocked by rights: the configuration, not a right, removes the repair operations).
 2. `BLOCKED_BY_RIGHTS` when every operation is blocked by rights. A permission block is never shown as zero. Partly blocked lines are costed over the eligible subjects and state what they exclude.
 3. `UNKNOWN` with every missing input as a reason (`NO_PROFILE`, `NO_ROLE:<role>`, `MISSING_ASSUMPTION:<name>`, `MISSING_BATCHING:<name>`).
-4. Otherwise a known amount, rounded up to 6 decimals, in the role's currency.
+4. Otherwise a known amount in the role's currency. A line is rounded up to 6 decimals once: a `TOKEN` line adds its exact input and output charges before rounding.
+
+A plan without provider work has 0 translation requests, with or without a profile. The text output shows `UNKNOWN` and its reasons on every total that has an unknown line, including totals without any currency (no profile).
 
 Totals are per scenario and currency, with the known partial sum when a line is unknown, and are `PARTIAL` (labeled `ELIGIBLE_WORK_ONLY`) when blocked work is excluded. `--budget <CURRENCY>:<amount>` compares both scenarios and reports `WITHIN`, `EXCEEDS` or `UNKNOWN` (`CURRENCY_MISMATCH`, `UNKNOWN_COST`, `BLOCKED_WORK_EXCLUDED`). It is reported, never enforced.
 

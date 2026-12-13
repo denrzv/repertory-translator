@@ -66,6 +66,20 @@ class EstimateProfileTest {
     }
 
     @Test
+    void currencyMustBeAnActualIso4217Code() {
+        // Well-formed three-letter codes that ISO 4217 does not assign, and a lower-case form of a real code.
+        for (String code : new String[] {"ABC", "EUX", "QQQ", "eur", "Eur", "EURO", ""}) {
+            rejected(withTranslation(new EstimateProfile.Role("p", "m", price(code, "2026-12-01"),
+                    Set.of(Component.SOURCE), null)), "currency must be an ISO 4217 code");
+        }
+        for (String code : new String[] {"EUR", "USD", "JPY", "CHF", "GBP"}) {
+            assertThat(withTranslation(new EstimateProfile.Role("p", "m", price(code, "2026-12-01"),
+                    Set.of(Component.SOURCE), null)).validate()).as(code).isNotNull();
+        }
+        assertThat(Iso4217.isCode(null)).isFalse();
+    }
+
+    @Test
     void billedComponentNotValidForTheRole() {
         rejected(withTranslation(Profiles.character("EUR", "1", Component.SOURCE, Component.CANDIDATE)),
                 "CANDIDATE is not an input of the translation role");
