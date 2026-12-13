@@ -1,0 +1,36 @@
+package com.github.denrzv.repertorytranslator.adapter.in.cli;
+
+import com.github.denrzv.repertorytranslator.application.glossary.GlossaryCandidateService;
+import com.github.denrzv.repertorytranslator.application.glossary.GlossaryService;
+import com.github.denrzv.repertorytranslator.application.interchange.ExportMemoryService;
+import com.github.denrzv.repertorytranslator.application.interchange.ImportMemoryService;
+import com.github.denrzv.repertorytranslator.application.memory.BuildMemoryService;
+import com.github.denrzv.repertorytranslator.application.memory.EvidenceDecisionService;
+import com.github.denrzv.repertorytranslator.application.memory.EvidencePolicyService;
+import com.github.denrzv.repertorytranslator.application.memory.LookupService;
+import com.github.denrzv.repertorytranslator.application.memory.MemoryStatusService;
+
+/**
+ * Creates the memory and glossary services when a command runs, so help and usage errors never open a workspace.
+ * Implemented by the composition root.
+ */
+public interface CliServices {
+
+    BuildMemoryService build();
+
+    LookupService lookup();
+
+    MemoryStatusService status();
+
+    EvidenceDecisionService decisions();
+
+    EvidencePolicyService policies();
+
+    ExportMemoryService export();
+
+    ImportMemoryService importer();
+
+    GlossaryCandidateService candidates();
+
+    GlossaryService glossary();
+}

@@ -136,6 +136,18 @@ class CliJarIT {
     }
 
     @Test
+    void memoryAndGlossaryHelpCreateNothing() throws Exception {
+        for (String[] args : List.of(new String[] {"memory", HELP}, new String[] {"memory", "evidence", "reject", HELP},
+                new String[] {"glossary", "candidates", HELP})) {
+            Result result = run(args);
+            assertThat(result.exitCode()).isZero();
+            assertThat(result.out()).startsWith("Usage:");
+            assertThat(result.err()).isEmpty();
+        }
+        assertWorkDirEmpty();
+    }
+
+    @Test
     void subcommandHelpCreatesNothing() throws Exception {
         for (String subcommand : List.of(IMPORT, COVERAGE)) {
             Result result = run(subcommand, HELP);
@@ -191,6 +203,27 @@ class CliJarIT {
         try (Stream<Path> entries = Files.list(data)) {
             assertThat(entries).as("nothing is created beside the input").containsExactly(input);
         }
+    }
+
+    @Test
+    void buildsMemoryAndLooksUpTheSynthesisFixture(@TempDir Path data) throws Exception {
+        Path input = SynthesisFixture.base().patch("memory").buildIn(data);
+        String workspace = workDir.resolve("ws").toString();
+        assertThat(run(IMPORT, "--adapter", "synthesis", DATASET, "synthesis-fixture", "--input", input.toString(),
+                "--workspace", workspace).exitCode()).isZero();
+
+        Result build = run("memory", "build", DATASET, "synthesis-fixture", "--workspace", workspace, JSON);
+        Result lookup = run("memory", "lookup", DATASET, "synthesis-fixture", "--workspace", workspace, JSON);
+
+        assertThat(build.exitCode()).isZero();
+        assertThat(build.err()).isEmpty();
+        assertThat(MAPPER.readTree(build.out()).get("added").longValue()).isPositive();
+        assertThat(lookup.exitCode()).isZero();
+        assertThat(lookup.err()).isEmpty();
+        JsonNode report = MAPPER.readTree(lookup.out());
+        assertThat(report.get("revision").longValue()).isEqualTo(1);
+        assertThat(report.get("selected").longValue()).isPositive();
+        assertThat(report.get("notice").stringValue()).contains("not a human review");
     }
 
     @Test
