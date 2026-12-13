@@ -106,13 +106,7 @@ public final class BuildMemoryService {
                 skipped++;
                 return;
             }
-            Evidence evidence = Evidence.supplied(
-                    new Evidence.Location(snapshot.ref().dataset(), snapshot.ref().toString(), row.rowKey(),
-                            row.nativeId(), row.scope()),
-                    new Evidence.Content(snapshot.source().sourceLanguage(), TARGET_LANGUAGE, row.kind(),
-                            row.sourceText(), row.kind() == PathKind.RESOLVED ? row.ancestors() : List.of(),
-                            row.suppliedLabel()),
-                    row.suppliedTag(), snapshot.registration().rights());
+            Evidence evidence = evidenceOf(snapshot, row);
             Set<EvidenceFlag> flags = rule.assess(row.sourceText(), row.suppliedLabel(), row.quarantined());
             flags.forEach(f -> flagged.merge(f, 1L, Long::sum));
             byClass.merge(evidence.upstreamClass(), 1L, Long::sum);
@@ -171,6 +165,20 @@ public final class BuildMemoryService {
                 failure.addSuppressed(e);
             }
         }
+    }
+
+    /**
+     * The evidence a supplied label of {@code row} gives: the single mapping from a published row to evidence,
+     * also used by bundle import to reconcile records with a local snapshot.
+     */
+    public static Evidence evidenceOf(SnapshotInfo snapshot, SourceRow row) {
+        return Evidence.supplied(
+                new Evidence.Location(snapshot.ref().dataset(), snapshot.ref().toString(), row.rowKey(),
+                        row.nativeId(), row.scope()),
+                new Evidence.Content(snapshot.source().sourceLanguage(), TARGET_LANGUAGE, row.kind(),
+                        row.sourceText(), row.kind() == PathKind.RESOLVED ? row.ancestors() : List.of(),
+                        row.suppliedLabel()),
+                row.suppliedTag(), snapshot.registration().rights());
     }
 
     private record Candidate(Evidence evidence, Set<EvidenceFlag> flags) {

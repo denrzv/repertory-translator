@@ -1,5 +1,14 @@
 package com.github.denrzv.repertorytranslator.support;
 
+import com.github.denrzv.repertorytranslator.adapter.out.bundle.JsonlMemoryBundles;
+import com.github.denrzv.repertorytranslator.application.importing.InputFingerprinter;
+import com.github.denrzv.repertorytranslator.application.interchange.ExportMemoryService;
+import com.github.denrzv.repertorytranslator.application.interchange.ExportRequest;
+import com.github.denrzv.repertorytranslator.application.interchange.ExportResult;
+import com.github.denrzv.repertorytranslator.application.interchange.ImportMemoryRequest;
+import com.github.denrzv.repertorytranslator.application.interchange.ImportMemoryResult;
+import com.github.denrzv.repertorytranslator.application.interchange.ImportMemoryService;
+
 import com.github.denrzv.repertorytranslator.adapter.out.filesystem.LocalWorkspaceGuard;
 import com.github.denrzv.repertorytranslator.adapter.out.sqlite.SqliteWorkspaceStorage;
 import com.github.denrzv.repertorytranslator.application.WorkspaceMutation;
@@ -87,6 +96,30 @@ public final class TestMemory {
 
     public static StatusReport status(Path workspace) {
         return new MemoryStatusService(STORAGE).status(workspace);
+    }
+
+    /** The dataset ID of the memory variant of the Synthesis fixture. */
+    public static final String SYNTHESIS = "synthesis-fixture";
+
+    /** Imports the memory variant of the Synthesis fixture into {@code <directory>/ws} and returns it. */
+    public static Path synthesisWorkspace(Path directory) throws java.io.IOException {
+        Path input = SynthesisFixture.base().patch("memory")
+                .buildIn(java.nio.file.Files.createDirectories(directory.resolve("data")));
+        Path workspace = directory.resolve("ws");
+        TestImports.importFile("synthesis", SYNTHESIS, input, workspace);
+        return workspace;
+    }
+
+    public static final JsonlMemoryBundles BUNDLES = new JsonlMemoryBundles();
+
+    public static ExportResult export(Path workspace, Path output, String narrowScope, String... sources) {
+        return new ExportMemoryService(STORAGE, BUNDLES)
+                .export(new ExportRequest(output, List.of(sources), narrowScope, workspace));
+    }
+
+    public static ImportMemoryResult importBundle(Path input, Path workspace, String narrowScope) {
+        return new ImportMemoryService(mutation(), new LocalWorkspaceGuard(), STORAGE, BUNDLES,
+                InputFingerprinter.standard()).importBundle(new ImportMemoryRequest(input, narrowScope, workspace));
     }
 
     /** A lookup report with its rows. */

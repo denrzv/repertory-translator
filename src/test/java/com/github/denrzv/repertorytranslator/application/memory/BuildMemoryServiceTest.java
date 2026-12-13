@@ -29,10 +29,7 @@ class BuildMemoryServiceTest {
 
     /** Imports the memory variant of the Synthesis fixture and returns the workspace. */
     static Path synthesisWorkspace(Path directory) throws IOException {
-        Path input = SynthesisFixture.base().patch("memory").buildIn(Files.createDirectories(directory.resolve("data")));
-        Path workspace = directory.resolve("ws");
-        TestImports.importFile("synthesis", SYNTHESIS, input, workspace);
-        return workspace;
+        return TestMemory.synthesisWorkspace(directory);
     }
 
     @Test
