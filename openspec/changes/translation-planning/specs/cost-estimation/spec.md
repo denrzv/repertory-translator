@@ -2,30 +2,54 @@
 
 ## Purpose
 
-Estimates, offline and before any provider exists, the volume and cost a plan would incur: code points, context, requests, tokens, and bounded verification and repair. It uses only explicit, dated prices and stated assumptions, and reports every unknown component as unknown rather than zero.
+Estimates, offline and before any provider exists, the volume and cost a plan would incur: source, context, glossary and hint code points, requests, tokens, and verification and repair under the quality policy. It uses only explicit, dated prices and stated assumptions. It reports every unknown component as unknown rather than zero, and it never presents an estimate as a bill or a billing bound.
 
 ## ADDED Requirements
 
-### Requirement: Volume estimates without a profile
-Every plan report SHALL give, for the `PROVIDER` items and separately for all items:
-- the item count and the distinct-unit count
-- source code points, counted once per distinct unit
-- context code points
+### Requirement: Volume components
+Every plan report SHALL give these code-point components for the `PROVIDER` items and separately for all scheduled items, without needing an estimate profile:
+- `SOURCE`: the verbatim source text
+- `CONTEXT`: the verbatim ancestor texts
+- `GLOSSARY`: source and target terms of the transmitted glossary entries
+- `HINTS`: the transmitted memory hint forms
 
-Context code points are the code points of each request group's verbatim ancestor texts, counted once per group. These figures SHALL NOT need an estimate profile.
+#### Scenario: Glossary and hints counted
+- **GIVEN** a `PROVIDER` item with one transmitted glossary entry `drawing` → `тянущая` and one transmitted hint form `ночью`
+- **WHEN** a plan is previewed
+- **THEN** its `GLOSSARY` component is 14 code points and its `HINTS` component is 5 code points
 
-#### Scenario: Code points counted once per unit
-- **GIVEN** two `PROVIDER` items sharing a unit with source text `A𝔄` (two code points) and one item with source text `Rain`
+### Requirement: Volume counting
+The report SHALL give the item count, the distinct-unit count, the distinct effective-input count and the number of hint forms excluded by rights. Components SHALL be counted once per distinct effective input. `CONTEXT` SHALL be counted once per request group in the volume report.
+
+#### Scenario: Code points counted once per effective input
+- **GIVEN** two `PROVIDER` items sharing an effective input with source text `A𝔄` (two code points), and one item with source text `Rain`, none with glossary entries or hints
 - **WHEN** a plan is previewed without `--profile`
-- **THEN** it reports 3 items, 2 units and 6 source code points
+- **THEN** it reports 3 items, 2 units, 2 effective inputs and 6 `SOURCE` code points
 
 #### Scenario: Siblings share their context
 - **GIVEN** two sibling gaps under the ancestor chain `Day > Weather`
 - **WHEN** a plan is previewed
 - **THEN** the context of that group is counted once, as 10 code points
 
+### Requirement: Expected output volume
+The expected output of an item SHALL be `ceil(SOURCE × outputCodePointRatio)` code points, with `outputCodePointRatio` from the profile's assumptions. Without the ratio, the output volume and every line that needs it SHALL be `UNKNOWN` with reason `MISSING_ASSUMPTION:outputCodePointRatio`, while the other components are still reported.
+
+#### Scenario: Output ratio missing
+- **GIVEN** a profile without `outputCodePointRatio` and a `CHARACTER`-priced translation role billing `SOURCE`
+- **WHEN** a plan with `PROVIDER` items is previewed
+- **THEN** the translation cost is known
+- **AND** the verification and repair lines for `PROVIDER` subjects are `UNKNOWN` with reason `MISSING_ASSUMPTION:outputCodePointRatio`
+
 ### Requirement: Estimate profile file
-`--profile <file>` SHALL read a local UTF-8 JSON estimate profile with format `repertory-estimate-profile` and version 1. Parsing SHALL be strict: no unknown or duplicate fields, exact types, and monetary values and ratios as decimal strings. A malformed profile SHALL exit with code 3 and write nothing. A missing file SHALL exit with code 2. The file SHALL be opened read-only.
+`--profile <file>` SHALL read a local UTF-8 JSON estimate profile with format `repertory-estimate-profile` and version 1, opened read-only. A missing file SHALL exit with code 2. An optional top-level `note` string SHALL be accepted and reported.
+
+#### Scenario: Missing profile file
+- **WHEN** the user runs `repertory plan preview --dataset <id> --profile absent.json`
+- **THEN** stderr names `absent.json`
+- **AND** the process exits with code 2
+
+### Requirement: Strict profile parsing
+Profile parsing SHALL be strict: no unknown or duplicate fields, exact types, and monetary values and ratios as decimal strings. Every section and field SHALL be optional, but a present value SHALL be valid. A malformed profile SHALL exit with code 3 and write nothing.
 
 #### Scenario: Unknown field rejected
 - **GIVEN** a profile with an extra field `discount`
@@ -39,11 +63,17 @@ Context code points are the code points of each request group's verbatim ancesto
 - **THEN** stderr states that the price must be a decimal string
 - **AND** the process exits with code 3
 
+#### Scenario: Billed component not valid for the role
+- **GIVEN** a `CHARACTER`-priced translation role with `billedComponents` `["SOURCE", "CANDIDATE"]`
+- **WHEN** a plan is previewed with it
+- **THEN** stderr states that `CANDIDATE` is not an input of the translation role
+- **AND** the process exits with code 3
+
 ### Requirement: Dated prices in one currency per role
 Each priced role (`translation`, `verification`, `repair`) SHALL state:
 - the provider and model as given
 - an ISO 8601 effective date and an ISO 4217 currency
-- a unit: `CHARACTER` with a price per million, or `TOKEN` with input and output prices per million
+- a unit: `CHARACTER` with a price per million and `billedComponents`, or `TOKEN` with input and output prices per million and token assumptions
 
 A price without a date or a currency SHALL be rejected with exit code 3. The application SHALL contain no built-in prices.
 
@@ -59,47 +89,133 @@ A price without a date or a currency SHALL be rejected with exit code 3. The app
 - **AND** `plan show` reports the same estimates after the profile file is deleted
 
 ### Requirement: Request estimate
-With a profile that states `maxItemsPerRequest` and `maxCodePointsPerRequest`, `PROVIDER` units SHALL be grouped by identical ancestor context in plan order. Each group is split into requests within both limits, counting source and context code points. Without those limits, requests SHALL be `UNKNOWN`.
+With a profile that states `maxItemsPerRequest` and `maxCodePointsPerRequest`, the distinct `PROVIDER` effective inputs SHALL be grouped by identical ancestor context in plan order. Each group is split into requests within both limits, where a request's code points are its context once plus the `SOURCE`, `GLOSSARY` and `HINTS` of each item. Without a limit, requests and every line that needs them SHALL be `UNKNOWN` with reason `MISSING_BATCHING:<name>`.
 
 #### Scenario: Group split by item limit
-- **GIVEN** five sibling `PROVIDER` units and `maxItemsPerRequest` 2
+- **GIVEN** five sibling `PROVIDER` effective inputs and `maxItemsPerRequest` 2
 - **WHEN** a plan is previewed with that profile
 - **THEN** 3 requests are estimated for that group
 
-#### Scenario: Unit larger than the code point limit
-- **GIVEN** a unit whose source and context exceed `maxCodePointsPerRequest`
+#### Scenario: Item larger than the code point limit
+- **GIVEN** an item whose context, source, glossary and hints together exceed `maxCodePointsPerRequest`
 - **WHEN** a plan is previewed
-- **THEN** that unit forms its own request and the report counts it as oversized
+- **THEN** that item forms its own request and the report counts it as oversized
+
+### Requirement: Role inputs and outputs
+Each role SHALL be estimated from these components:
+
+| Role | Input | Output |
+|---|---|---|
+| translation | `SOURCE`, `CONTEXT` per request, `GLOSSARY`, `HINTS` | expected output |
+| verification | `SOURCE`, `CONTEXT`, `GLOSSARY`, `CANDIDATE` | `outputTokensPerItem` per item |
+| repair | `SOURCE`, `CONTEXT`, `GLOSSARY`, `HINTS`, `CANDIDATE` | expected output |
+
+#### Scenario: Verification excludes hints
+- **GIVEN** a `PROVIDER` item with one transmitted hint form
+- **WHEN** its verification volume is estimated
+- **THEN** the hint's code points are not part of the verification input
+
+### Requirement: Candidate and overhead
+`CANDIDATE` SHALL be the expected output for `PROVIDER` subjects and the reused form for `MEMORY` subjects. Verification and repair SHALL count the full context per item. Prompt and schema overhead SHALL be stated only as `requestOverheadTokens` and `itemOverheadTokens` on `TOKEN` roles.
+
+#### Scenario: Memory subject verified with its reused form
+- **GIVEN** a `MEMORY` item with source `night` and reused form `ночью`, and a fully priced profile
+- **WHEN** its verification volume is estimated
+- **THEN** its `CANDIDATE` component is 5 code points, independent of `outputCodePointRatio`
 
 ### Requirement: Character-priced cost
-For a `CHARACTER` role, billed characters SHALL be the source code points of its units. Context code points are added only when the role states `contextBilled` true. Cost SHALL be billed characters times the price per million, computed exactly and rounded up to six decimal places.
+For a `CHARACTER` role, billed characters SHALL be the sum of the role's input components listed in its `billedComponents`. Cost SHALL be billed characters times the price per million, computed exactly and rounded up to six decimal places. A `CHARACTER` role without `billedComponents` SHALL make its lines `UNKNOWN` with reason `MISSING_ASSUMPTION:billedComponents`.
 
 #### Scenario: Context not billed
-- **GIVEN** 1,000,000 source code points, 300,000 context code points, a price of `20.00` EUR per million and `contextBilled` false
+- **GIVEN** 1,000,000 `SOURCE` code points, 300,000 `CONTEXT` code points, a price of `20.00` EUR per million and `billedComponents` `["SOURCE"]`
 - **WHEN** the translation cost is estimated
 - **THEN** it is `20.000000` EUR
 
+#### Scenario: Glossary billed
+- **GIVEN** the same volumes plus 50,000 `GLOSSARY` code points and `billedComponents` `["SOURCE", "GLOSSARY"]`
+- **WHEN** the translation cost is estimated
+- **THEN** it is `21.000000` EUR
+
 ### Requirement: Token-priced cost
 For a `TOKEN` role, tokens SHALL come only from profile assumptions:
-- input: source and context code points / `codePointsPerToken`, plus `requestOverheadTokens` per request and `itemOverheadTokens` per unit
-- output: source code points × `outputCodePointRatio` / `codePointsPerToken`, plus `outputTokensPerItem` per unit
+- input: `ceil(input code points / codePointsPerToken)`, plus `requestOverheadTokens` per request and `itemOverheadTokens` per item
+- output: `ceil(expected output code points / codePointsPerToken)` plus `outputTokensPerItem` per item; for verification, `outputTokensPerItem` per item only
 
-Totals round up to whole tokens. A missing assumption makes the role's tokens and cost `UNKNOWN`.
+A missing assumption SHALL make the role's tokens and cost `UNKNOWN` with the assumption named as reason.
 
 #### Scenario: Missing token ratio
 - **GIVEN** a `TOKEN`-priced translation role without `codePointsPerToken`
 - **WHEN** a plan is previewed
 - **THEN** the translation tokens and cost are `UNKNOWN`, with reason `MISSING_ASSUMPTION:codePointsPerToken`
-- **AND** the source code points are still reported
+- **AND** the code-point components are still reported
 
-### Requirement: Bounded verification and repair
-Let the population be the `PROVIDER` and `MEMORY` items. The sampled count SHALL be 2 % of the population, rounded up, between 20 and 200, and capped by the population. The expected verification count adds `highRiskShare` of the population. Repairs SHALL be `repairShare` of the verified items, times `maxRepairAttempts` (at most 2). Each repair is costed as one translation and one verification of that item.
+### Requirement: Verification population
+The verification population `N` SHALL be the number of distinct verification subjects: one per distinct `PROVIDER` effective input and one per distinct unit and reused form of `MEMORY` items, counting only subjects whose remote verification is not blocked under the estimation hypothesis. Blocked subjects SHALL be counted by reason. `N` SHALL never exceed the number of scheduled `PROVIDER` and `MEMORY` items.
 
-#### Scenario: Sample bounds
-- **GIVEN** a population of 55,318 items and `highRiskShare` `0`
-- **WHEN** verification is estimated
-- **THEN** 200 items are verified
-- **AND** with a population of 300 items, 20 are verified
+#### Scenario: Memory item with non-transmittable evidence
+- **GIVEN** one `PROVIDER` item and one `MEMORY` item whose reused form is supported by evidence whose external processing is `DENIED`
+- **WHEN** a plan is previewed
+- **THEN** `N` is 1
+- **AND** one subject is reported as blocked with reason `EVIDENCE_EXTERNAL_PROCESSING_NOT_PERMITTED`
+
+#### Scenario: Shared effective input verified once
+- **GIVEN** three `PROVIDER` items, two of which share an effective input
+- **WHEN** a plan is previewed
+- **THEN** `N` is 2
+
+### Requirement: Verification counts
+Rule `estimate-v1` SHALL fix the policy baseline (2 %, 20–200, capped by the population) and verify high-risk items in addition, rounding up to integers. The expected scenario SHALL use:
+- high-risk `H = ceil(highRiskShare × N)`
+- baseline target `B = min(200, max(20, ceil(0.02 × N)))`
+- baseline sample `S = min(B, N − H)`, drawn from subjects that are not high-risk
+- verified `V = H + S`
+
+The conservative scenario SHALL use `V = N`.
+
+#### Scenario: Large population without high-risk items
+- **GIVEN** `N` 55,318 and `highRiskShare` `0`
+- **WHEN** the expected verification is estimated
+- **THEN** `H` is 0, `S` is 200 and `V` is 200
+
+#### Scenario: Minimum sample above the population
+- **GIVEN** `N` 1 and `highRiskShare` `0`
+- **WHEN** the expected verification is estimated
+- **THEN** `V` is 1
+
+#### Scenario: Small population with a high-risk item
+- **GIVEN** `N` 10 and `highRiskShare` `0.1`
+- **WHEN** the expected verification is estimated
+- **THEN** `H` is 1, `S` is 9 and `V` is 10
+
+#### Scenario: Medium population at the minimum
+- **GIVEN** `N` 300 and `highRiskShare` `0`
+- **WHEN** the expected verification is estimated
+- **THEN** `V` is 20
+
+#### Scenario: Everything high-risk
+- **GIVEN** `N` 50 and `highRiskShare` `1`
+- **WHEN** the expected verification is estimated
+- **THEN** `H` is 50, `S` is 0 and `V` is 50
+
+#### Scenario: Nearly everything high-risk
+- **GIVEN** `N` 1,000 and `highRiskShare` `0.99`
+- **WHEN** the expected verification is estimated
+- **THEN** `H` is 990, `S` is 10 and `V` is 1,000
+
+#### Scenario: Empty population
+- **GIVEN** a plan whose verification population is 0
+- **WHEN** it is previewed with or without a profile
+- **THEN** `V`, `R` and `A` are 0 in both scenarios
+- **AND** every verification and repair line is `ZERO_NO_OPERATIONS`
+
+### Requirement: Repair counts
+The expected scenario SHALL use repaired `R = ceil(repairShare × V)` and attempts `A = R × maxRepairAttempts`. The conservative scenario SHALL use `R = N` and `A = N × maxRepairAttempts`. Each attempt SHALL be estimated as one repair operation and one verification of the repaired output. `maxRepairAttempts` SHALL be 0, 1 or 2.
+
+#### Scenario: Large population with high-risk items
+- **GIVEN** `N` 55,318, `highRiskShare` `0.1`, `repairShare` `0.05` and `maxRepairAttempts` 2
+- **WHEN** the expected verification and repair are estimated
+- **THEN** `H` is 5,532, `S` is 200 and `V` is 5,732
+- **AND** `R` is 287 and `A` is 574
 
 #### Scenario: Repair attempts above the policy limit
 - **GIVEN** a profile with `maxRepairAttempts` 3
@@ -107,32 +223,62 @@ Let the population be the `PROVIDER` and `MEMORY` items. The sampled count SHALL
 - **THEN** stderr states that at most 2 repair attempts are allowed
 - **AND** the process exits with code 3
 
-### Requirement: Upper-bound cost
-Next to the expected cost, the report SHALL give an upper bound. The upper bound assumes every population item is verified and repaired `maxRepairAttempts` times, with each repair followed by a verification.
+#### Scenario: No repair attempts
+- **GIVEN** a profile with `maxRepairAttempts` 0 and no repair role
+- **WHEN** a plan with `PROVIDER` items is previewed
+- **THEN** every repair line is `ZERO_NO_OPERATIONS`, not `UNKNOWN`
 
-#### Scenario: Upper bound above the expected cost
-- **GIVEN** a fully priced profile with `highRiskShare` `0.1` and `repairShare` `0.05`
-- **WHEN** a plan is previewed
-- **THEN** for every currency the upper bound is at least the expected cost
+### Requirement: Sampled volumes
+For a count `C` of verification or repair operations over `N` subjects, each component's volume SHALL be `ceil(C × Σcomponent / N)` over the population, which is the exact sum when `C = N`. Their requests SHALL be `max(ceil(C / maxItemsPerRequest), ceil(input code points / maxCodePointsPerRequest))`.
 
-### Requirement: Unknown costs reported, never zero
-Every component whose price or assumption is missing SHALL be reported as `UNKNOWN` with a reason, for example when no profile is given. A total that includes an unknown component SHALL be `UNKNOWN`, and the report SHALL also give the known partial sum. Memory-only plans SHALL report provider, verification and repair costs as zero.
+#### Scenario: Mean-scaled sample
+- **GIVEN** `N` 4 subjects with 10, 10, 20 and 40 `SOURCE` code points, and `V` 2
+- **WHEN** the expected verification volume is estimated
+- **THEN** its `SOURCE` component is 40 code points
+
+### Requirement: Zero, known and unknown cost lines
+Each cost line SHALL be evaluated in this order:
+1. `ZERO_NO_OPERATIONS`, without currency, when its operation count is 0 from the known inputs alone
+2. `UNKNOWN`, listing every missing role, price, assumption or batching limit it needs
+3. otherwise a known amount in the role's currency
+
+A total SHALL be `UNKNOWN` when any of its lines is `UNKNOWN`, and the report SHALL also give the known partial sum. `ZERO_NO_OPERATIONS` lines SHALL add nothing to any currency total.
 
 #### Scenario: No profile
 - **WHEN** a plan with provider items is previewed without `--profile`
-- **THEN** requests, tokens and every cost are `UNKNOWN` with reason `NO_PROFILE`
+- **THEN** requests, tokens and every cost line with operations are `UNKNOWN` with reason `NO_PROFILE`
 - **AND** the process exits with code 0
 
+#### Scenario: Memory-only plan without a profile
+- **WHEN** a memory-only plan is previewed without `--profile`
+- **THEN** every translation, verification and repair line is `ZERO_NO_OPERATIONS`
+- **AND** no total is `UNKNOWN`
+
+### Requirement: Expected and conservative scenarios
+The report SHALL give an `EXPECTED` scenario from the shares and a `CONSERVATIVE` scenario in which every subject is verified and repaired `maxRepairAttempts` times. Translation lines SHALL be the same in both. The conservative scenario SHALL NOT need `highRiskShare` or `repairShare`. The report SHALL state that neither scenario is a guaranteed bound on billing.
+
+#### Scenario: Conservative scenario at least the expected one
+- **GIVEN** a fully priced profile with `highRiskShare` `0.1` and `repairShare` `0.05`
+- **WHEN** a plan is previewed
+- **THEN** for every currency the conservative total is at least the expected total
+- **AND** the estimate states `NOT_A_BILLING_BOUND`
+
+#### Scenario: Shares missing
+- **GIVEN** a fully priced profile without `highRiskShare`
+- **WHEN** a plan with `PROVIDER` items is previewed
+- **THEN** the expected verification lines are `UNKNOWN` with reason `MISSING_ASSUMPTION:highRiskShare`
+- **AND** the conservative verification lines are known
+
 ### Requirement: Totals per currency
-Costs SHALL be totaled per currency in code-point order of the currency code, and never converted. Amounts SHALL be printed as decimal strings.
+Costs SHALL be totaled per currency and scenario, in code-point order of the currency code, and never converted. Amounts SHALL be printed as decimal strings.
 
 #### Scenario: Two currencies
 - **GIVEN** translation priced in `EUR` and verification and repair in `USD`
 - **WHEN** a plan is previewed
-- **THEN** the report has one `EUR` total and one `USD` total, with no combined amount
+- **THEN** each scenario has one `EUR` total and one `USD` total, with no combined amount
 
 ### Requirement: Budget comparison
-`--budget <CURRENCY>:<amount>` SHALL compare the expected cost and the upper bound in that currency with the amount, giving `WITHIN`, `EXCEEDS` or `UNKNOWN` for each. The result is `UNKNOWN` when any cost component is unknown or in another currency. The comparison SHALL be reported only and never enforced. A malformed budget SHALL exit with code 2.
+`--budget <CURRENCY>:<amount>` SHALL compare the expected and the conservative totals in that currency with the amount, giving `WITHIN`, `EXCEEDS` or `UNKNOWN` for each. The result is `UNKNOWN` when any line of that scenario is unknown or priced in another currency. The comparison SHALL be reported only and never enforced. A malformed budget SHALL exit with code 2.
 
 #### Scenario: Budget in another currency
 - **GIVEN** costs in `USD` only
@@ -145,8 +291,14 @@ Costs SHALL be totaled per currency in code-point order of the currency code, an
 - **AND** the process exits with code 2
 
 ### Requirement: Estimates state their basis
-Every estimate SHALL name rule `estimate-v1` and the profile digest. It SHALL state that code points approximate provider-billed characters, that estimates are not bills, and that provider billing rules are not verified until the provider adapters exist.
+Every estimate SHALL name rule `estimate-v1` and the profile digest. It SHALL state that code points approximate provider-billed characters, that estimates are not bills and not billing bounds, and that provider billing rules are not verified until the provider adapters exist. When the target snapshot does not permit external processing, it SHALL state that it assumes the target snapshot's authorization. Estimates SHALL be computed without network access and without provider-specific rules.
 
 #### Scenario: Basis in JSON
 - **WHEN** a plan is previewed with `--json` and a profile
-- **THEN** the estimate object names `estimate-v1`, the profile SHA-256 and `basis` `ESTIMATE_NOT_BILL`
+- **THEN** the estimate object names `estimate-v1`, the profile SHA-256, `basis` `ESTIMATE_NOT_BILL` and `NOT_A_BILLING_BOUND`
+
+#### Scenario: Estimate for a snapshot with unknown rights
+- **GIVEN** a snapshot imported without `--rights` and a fully priced profile
+- **WHEN** a plan with `PROVIDER` items is previewed with `--json`
+- **THEN** the translation cost is a known amount
+- **AND** the estimate states `dispatchHypothesis` `TARGET_SNAPSHOT_AUTHORIZATION_ASSUMED`

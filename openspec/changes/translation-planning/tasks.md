@@ -6,41 +6,46 @@
 - [ ] 1.2 Add `NativeIdSelector`. It matches native IDs rendered as text, treats integer and text values alike, and reports ambiguous and unknown values with the matching row keys. Verify with unit tests for duplicate IDs, `7` versus `"7"`, and the row key of one duplicate.
 - [ ] 1.3 Add `TermMatch` (`term-match-v1`, a contiguous word sequence over `TermTokenizer`), with rejection of terms that have no word. Verify with unit tests for the "Case-insensitive word sequence" scenario and edge cases (punctuation, combining marks, supplementary letters).
 - [ ] 1.4 Add `GlossaryApplicability` (`gloss-apply-v1`): language pair, dataset, case-folded chapter context against the root text, no chapter match for `FLAT` rows, and term match, with entries indexed by first word. Verify with unit tests for the "Chapter-scoped entry" scenario and a flat row.
-- [ ] 1.5 Add `TranslationUnit` and `UnitId` (`tu-id-v1`) with the `TREE_LABEL` and `FLAT_PATH` strategies over verbatim texts, and the item context hash (`tp-ctx-v1`). Verify with a pinned golden unit-ID test and with tests showing that one changed code point or whitespace changes the ID.
+- [ ] 1.5 Add `TranslationUnit` and `UnitId` (`tu-id-v1`) with the `TREE_LABEL` and `FLAT_PATH` strategies over verbatim texts. Verify with a pinned golden unit-ID test and with tests showing that one changed code point or whitespace changes the ID, and that glossary entries and hints do not.
+- [ ] 1.6 Add `HintSelection` (`tm-hint-v1`): `SUGGESTION` and `HINT` forms in lookup order, at most 3, transmitted only when every supporting evidence entry permits external processing (target-snapshot evidence under the estimation hypothesis), with excluded forms counted. Verify with unit tests for the "Cross-dataset reuse is not external processing" and "Hint from permitted evidence transmitted" scenarios, the cap and the decisions that transmit nothing.
+- [ ] 1.7 Add `EffectiveInput` (`tp-input-v1`) over the unit ID, the transmitted glossary entries and the hint texts, and the item context hash (`tp-ctx-v1`) including the effective-input ID and eligibility values. Verify with a pinned golden test and with tests for "Same unit, different glossary version" and "Shared effective input estimated once".
+- [ ] 1.8 Add `DispatchEligibility` (`tp-elig-v1`): local apply, remote translation and remote verification per item, the plan-level `dispatchable` flag and reasons, and per-operation counts. Verify with unit tests for every row of design D5 and the "Unknown rights", "Memory item with non-transmittable evidence" and "Memory-only plan" scenarios.
 
 ## 2. Path priority domain
 
-- [ ] 2.1 Add `PathGraph` with the parent and child indices, the missing count capped at 2 with the single missing node, and fill operations that update credits incrementally. Verify with unit tests for the "Missing set" and "Sole-gap credit" scenarios, including a flat row and an `UNRESOLVED` row.
+- [ ] 2.1 Add `PathGraph` with the parent and child indices, the exact (uncapped) missing count with the single missing node, and fill operations that update credits incrementally on the `2 → 1` and `1 → 0` transitions (design D3). Verify with unit tests for the "Missing set", "Sole-gap credit" and "Exact missing counts" scenarios (three gaps on one path, after one and two fills, an unscheduled gap ancestor), including a flat row and an `UNRESOLVED` row.
 - [ ] 2.2 Add `PathRanker`:
   - round 0 for `MEMORY` items in source order
   - rounds of `rank-batch-size` with the credit, depth, native ID (integers first) and row key comparator
   - recomputation after each round
   - `source` priority
 
-  Verify with unit tests for every "Round-based ranking", "Memory items placed first" and "Source-order priority" scenario, and the batch-size bounds 1 and 10,000.
-- [ ] 2.3 Add `PathProjection`. It counts complete paths now, after memory and after the plan, plus remedy-linked counts, in the reporting scope, by counting rows. Verify with unit tests for "Two gaps filled in one round", "Projection equals coverage after filling" and "Remedy-linked gain". Add a property test showing that the projection after filling every gap equals coverage of a fully labeled copy of the fixture.
+  Verify with unit tests for every "Round-based ranking", "Memory items placed first" and "Source-order priority" scenario, and the batch-size bounds 1 and 10,000. Add a property test on generated trees (chains of up to 12 gaps, unscheduled gap ancestors, several gaps per path, batch sizes 1 and 100) asserting that after every round the incremental missing counts, single missing nodes and credits equal a full recomputation.
+- [ ] 2.3 Add `PathProjection`. It counts complete paths at the stages `CURRENT`, `AFTER_MEMORY` and `AFTER_PLAN` with their basis, never filling `UNMATCHED` items, plus the separately labeled `HYPOTHETICAL_UNMATCHED_FILLED` figure for memory-only plans, remedy-linked counts and the cumulative count after each round, in the reporting scope, by counting rows. Verify with unit tests for "Two gaps filled in one round", "Projection equals coverage after filling", "Unmatched items not projected as filled", "Prefix gain equals a recomputation" and "Remedy-linked gain". Add a property test showing that the projection after filling every gap equals coverage of a fully labeled copy of the fixture.
 
 ## 3. Estimation domain
 
-- [ ] 3.1 Add `Money` (exact `BigDecimal`, rounded up to scale 6, ISO 4217 code) and `CostLine` (known, or `UNKNOWN` with a reason). Add per-currency totals in code-point order, with the known partial sums. Verify with unit tests for rounding, unknown propagation and "Two currencies".
-- [ ] 3.2 Add the `EstimateProfile` records and a strict validation model: the format and version, the optional `note`, `batching`, `assumptions` (`maxRepairAttempts` ≤ 2, shares between 0 and 1), and the roles with dated `CHARACTER` or `TOKEN` prices. Verify with unit tests for every invalid case in the "Estimate profile file" and "Dated prices" scenarios.
-- [ ] 3.3 Add `RequestGrouper`: context groups in plan order, splitting by the item and code point limits, and oversized units. Verify with unit tests for "Group split by item limit", "Unit larger than the code point limit" and "Siblings share their context".
-- [ ] 3.4 Add `TokenModel`, `VerificationBound` and `Estimator` (`estimate-v1`), covering:
-  - character and token costs, and `contextBilled`
-  - the sample size (2 %, minimum 20, maximum 200, capped by the population)
-  - high-risk and repair shares
-  - expected and upper-bound costs
-  - memory-only zeros
-  - the budget comparison
+- [ ] 3.1 Add `Money` (exact `BigDecimal`, rounded up to scale 6, ISO 4217 code) and `CostLine` (known, `ZERO_NO_OPERATIONS` without currency, or `UNKNOWN` with every missing input as a reason), evaluated in the order of design D6. Add per-currency totals per scenario in code-point order, with the known partial sums. Verify with unit tests for rounding, unknown propagation, zero lines adding nothing, and "Two currencies".
+- [ ] 3.2 Add the `EstimateProfile` records and a strict validation model: the format and version, the optional `note`, `batching`, `assumptions` (`outputCodePointRatio` positive, shares between 0 and 1, `maxRepairAttempts` 0–2), and the roles with dated `CHARACTER` prices and `billedComponents` valid for the role, or `TOKEN` prices with token assumptions. Verify with unit tests for every invalid case in the "Estimate profile file" and "Dated prices" scenarios, including "Billed component not valid for the role".
+- [ ] 3.3 Add `VolumeModel` (`SOURCE`, `CONTEXT`, `GLOSSARY`, `HINTS`, `OUTPUT`, `CANDIDATE` per item, once per distinct effective input) and `RequestGrouper`: context groups in plan order, request code points of context plus source, glossary and hints, splitting by the item and code point limits, and oversized items. Verify with unit tests for "Code points counted once per effective input", "Glossary and hints counted", "Output ratio missing", "Group split by item limit", "Item larger than the code point limit" and "Siblings share their context".
+- [ ] 3.4 Add `VerificationPopulation`: subjects per distinct `PROVIDER` effective input and per distinct `MEMORY` unit and reused form, excluding subjects blocked under the estimation hypothesis, and the expected and conservative counts `H`, `B`, `S`, `V`, `R` and `A` with every rounding up. Verify with unit tests for every "Verification population" and "Verification and repair counts" scenario and every row of the design D6 table, including `N` 0, 1, 10, 50, 300, 1,000 and 55,318 and `highRiskShare` 0 and 1.
+- [ ] 3.5 Add `TokenModel` and `Estimator` (`estimate-v1`), covering:
+  - the role inputs and outputs of the "Role inputs and outputs" requirement
+  - character costs from `billedComponents` and token costs with request, item and output overheads
+  - mean-scaled sampled volumes and their requests
+  - expected and conservative scenarios, with `NOT_A_BILLING_BOUND`
+  - `ZERO_NO_OPERATIONS` for memory-only plans, empty populations and zero repair attempts
+  - the estimation hypothesis basis for snapshots without external-processing permission
+  - the budget comparison for both scenarios
 
-  Verify with unit tests for every `cost-estimation` scenario, with the arithmetic checked by hand in comments.
+  Verify with unit tests for every remaining `cost-estimation` scenario, with the arithmetic checked by hand in comments. Keep every method's cognitive complexity at 15 or below.
 
 ## 4. Storage
 
-- [ ] 4.1 Add migration `V004__translation_planning.sql` with `translation_plan`, `translation_unit` and `plan_item`, as in design D7: CHECK constraints, a unique `plan_digest`, a unique `(plan_id, row_key)`, composite foreign keys to `source_rubric` and `translation_unit`, and indices for listing and preview. Verify with migration tests on a fresh workspace and on an M2 workspace, and with checksum recording.
-- [ ] 4.2 Implement `SqlitePlanStore`. It stages the plan, writes items and units insert-if-absent in batches of at most 5,000 in their own transactions, and publishes in one transaction. Verify with SQLite tests for staging invisibility, batches over 5,000 items, and no row added on `ALREADY_PLANNED`.
-- [ ] 4.3 Extend the unified recovery in `WorkspaceMutation`. It deletes `plan_item` rows of `STAGING` plans in batches, then the plan rows, checking the status in each deleting transaction, and never deletes units. Verify with tests for "Plan staging recovered by another command" and with published plans and units staying byte-identical.
-- [ ] 4.4 Implement `SqlitePlanQueries` for listing, loading a plan's stored report and items in position order, live currency (the latest memory revision and glossary version), and the published items of plans by snapshot for the glossary preview. Verify with SQLite tests, including that a staging plan is invisible.
+- [ ] 4.1 Add migration `V004__translation_planning.sql` with `translation_plan` (including the pinned rights and `report_format`), `translation_unit`, `effective_input` and `plan_item` (including the effective-input ID and eligibility values), as in design D8: CHECK constraints, a unique `plan_digest`, a unique `(plan_id, row_key)`, composite foreign keys to `source_rubric`, `translation_unit` and `effective_input`, and indices for listing and preview. Verify with migration tests on a fresh workspace and on an M2 workspace, and with checksum recording.
+- [ ] 4.2 Implement `SqlitePlanStore`. It stages the plan, writes items, and units and effective inputs insert-if-absent, in batches of at most 5,000 in their own transactions, and publishes in one transaction. Verify with SQLite tests for staging invisibility, batches over 5,000 items, and no row added on `ALREADY_PLANNED`.
+- [ ] 4.3 Extend the unified recovery in `WorkspaceMutation`. It deletes `plan_item` rows of `STAGING` plans in batches, then the plan rows, checking the status in each deleting transaction, and never deletes units or effective inputs. Verify with tests for "Plan staging recovered by another command" and with published plans, units and effective inputs staying byte-identical.
+- [ ] 4.4 Implement `SqlitePlanQueries` for listing, loading a plan's stored report and items in position order, the live `currentVersions` (the latest memory revision and glossary version), and the published items of plans by snapshot and language pair for the glossary preview, all within one read transaction per command. Verify with SQLite tests, including that a staging plan is invisible.
 
 ## 5. Planning application service
 
@@ -51,22 +56,22 @@
   - selector resolution before filtering
   - memory matching at the pinned revision through `MemoryMatcher`
   - classification into excluded, preserved and scheduled
-  - routes, units, glossary entries and context hashes
+  - routes, units, glossary entries, transmitted hints, effective inputs, eligibility and context hashes
   - ranking, projection, estimates and digest
 
   Keep each method's cognitive complexity at 15 or below. Verify with service tests for every `translation-planning` scenario on the synthetic fixtures.
 - [ ] 5.3 Implement `preview` (no lock, no writes) and `create` (`WorkspaceMutation`, digest check under the lock, `ALREADY_PLANNED`, empty plan refused with exit 3, staged write and publish). Verify with tests for "Preview and create agree", "Idempotent creation", "Empty plans not stored" and a byte-unchanged workspace after preview.
-- [ ] 5.4 Implement `PlanQueryService` (`show` and `list`) and dispatch eligibility from the snapshot's external-processing right. Verify with tests for "Newer memory than the plan", "Unknown plan", "Unknown rights" and "Plan unchanged by a later rejection" (show output byte-identical).
+- [ ] 5.4 Implement `PlanQueryService` (`show` and `list`). It renders the stored report unchanged and appends the live `currentVersions` section, and states `PLANNING_TIME_ELIGIBILITY_ONLY`. Verify with tests for "Newer memory than the plan", "Unknown plan", "Historical plan states its limits", "Preview output equals stored output" and "Plan unchanged by a later rejection" (`--jsonl` output and the `plan` member byte-identical).
 - [ ] 5.5 Add an ArchUnit rule that `application.memory` and `application.glossary` do not depend on `application.planning`, and that `domain.planning` and `domain.estimate` are framework-free. Verify that the rule fails on a deliberate violation in the existing non-vacuity style.
 
 ## 6. Glossary preview
 
-- [ ] 6.1 Expose the side-effect-free approval and retirement validation in `GlossaryService`, and implement `GlossaryPreviewService` in `application.planning`: the next version number, affected rows per applicable snapshot and label state, and affected stored plans with their item counts. Verify with service tests for every `glossary` delta scenario.
+- [ ] 6.1 Expose the side-effect-free approval and retirement validation in `GlossaryService`, and implement `GlossaryPreviewService` in `application.planning` as in design D10: one read transaction, the version `L` read and the next version, affected rows per applicable snapshot and label state, and affected stored plans of the entry's language pair evaluated for the change from `L` to `L+1` only, with pinned version, `versionsBehind` and item counts. Verify with service tests for every `glossary` delta scenario, including "Retirement and plans pinned before the entry", "Older plan reported with its pinned version", "Other target language" and "Approval committed after a preview".
 - [ ] 6.2 Add `--preview`, `--all-scopes`, `--json` and `--jsonl` handling to `glossary approve` and `glossary retire`. They must take no lock, and the workspace must stay byte-unchanged. Verify with CLI tests, including "Preview of a duplicate approval" exiting 2 with the same diagnostic as approval.
 
 ## 7. CLI
 
-- [ ] 7.1 Add the `PlanCommand` group (`preview`, `create`, `show`, `list`) with the options from the specs, `--budget` parsing, exit-code mapping, and text, `--json` and `--jsonl` renderers with stable field names, amounts as decimal strings and the required notices. Register it in `CommandFactory`. Use constants for repeated literals. Verify with CLI tests for every `cli-contract` delta scenario and the plan report and per-item output scenarios.
+- [ ] 7.1 Add the `PlanCommand` group (`preview`, `create`, `show`, `list`) with the options from the specs, `--budget` parsing, exit-code mapping, and text, `--json` and `--jsonl` renderers with stable field names, amounts as decimal strings, projection stages with their basis, expected and conservative scenarios, eligibility counts and the required notices. The stored report renders with format `tp-report-v1`. Register it in `CommandFactory`. Use constants for repeated literals. Verify with CLI tests for every `cli-contract` delta scenario and the plan report and per-item output scenarios.
 - [ ] 7.2 Add CLI tests:
   - byte-identical repeated `plan preview --jsonl`
   - preview and `show` leave the workspace byte-unchanged
@@ -80,13 +85,15 @@
 
 ## 8. Fixtures, examples and documentation
 
-- [ ] 8.1 Add the synthetic `plan-tree.jsonl` fixture (design D10) with a README describing each case. Add `src/test/resources/planning/profile-*.json` and `examples/estimate-profile.example.json`, whose provider and model names are placeholders and whose prices are marked fictitious in `note`. Verify that `gitleaks git --redact .` reports no findings and that the example profile parses.
+- [ ] 8.1 Add the synthetic `plan-tree.jsonl` fixture and the rights-restricted memory fixture (design D11) with a README describing each case. Add `src/test/resources/planning/profile-*.json` and `examples/estimate-profile.example.json`, whose provider and model names are placeholders and whose prices are marked fictitious in `note`. Verify that `gitleaks git --redact .` reports no findings and that the example profile parses.
 - [ ] 8.2 Write `docs/translation-planning.md`:
   - commands, selection semantics, modes and routes
-  - ranking and projection, with the PRD example
-  - the estimate profile format, `estimate-v1` and its notices
-  - dispatch eligibility, reproducibility and the digest
-  - the glossary preview
+  - ranking with exact missing counts, and the projection stages, with the PRD example
+  - units, transmitted hints and effective inputs, and why neither is a cache key
+  - the estimate profile format, `estimate-v1` (components, verification and repair arithmetic, scenarios, zero and unknown lines) and its notices
+  - per-operation dispatch eligibility, the estimation hypothesis, and the M5 revalidation requirement
+  - reproducibility, the digest and the byte-identical output guarantee
+  - the glossary preview and its version semantics
   - the M2 planning baseline and its consequences
 
   Verify that every documented command runs as written against the synthetic fixture.
@@ -98,14 +105,19 @@
 
 ## 9. Real-snapshot evidence and verification
 
-- [ ] 9.1 Extend the opt-in `SynthesisLocalSnapshotIT` with the planning section from design D10. Assert these reconciliations:
+- [ ] 9.1 Extend the opt-in `SynthesisLocalSnapshotIT` with the planning section from design D11. Assert these reconciliations:
   - selected rows = scheduled + preserved + excluded
   - `MEMORY` items = `REUSABLE` count at the same revision
   - scheduled gaps = coverage gaps − quarantined gaps
+  - in the memory-only preview, `AFTER_PLAN` = `AFTER_MEMORY` and every provider cost line is `ZERO_NO_OPERATIONS`
   - `ALREADY_PLANNED` on repeated creation
   - unchanged input SHA-256 and content digest
 
-  Report the routes, units, code points, context code points, requests, first-round figures next to the discovery figures (851 code points, 6,864 paths), projected paths, the Sleep figures next to discovery (587 gaps, 9,206 code points), durations, peak heap and workspace growth. Print counts and timings only, never row content. Set no thresholds. Confirm that it is skipped without the property. If the owner runs it, record the output in the PR.
+  Report the routes, units, distinct effective inputs, hints excluded by rights, code points by component, requests, first-round figures next to the discovery figures (851 code points, 6,864 paths), the projection stages, the Sleep figures next to discovery (587 gaps, 9,206 code points), durations, peak heap and workspace growth.
+
+  For the first 100, 1,000 and 5,000 `PROVIDER` items in plan order, report the cumulative projected complete paths and the estimated translation volumes (items, effective inputs, code points by component, requests) and translation costs under the example profile, computed in the test with the domain API. Label every amount `FICTITIOUS PROFILE PRICE` and state that no actual provider price was used. Add no CLI option for this.
+
+  Print counts, amounts and timings only, never row content. Set no thresholds. Confirm that it is skipped without the property. If the owner runs it, record the output in the PR.
 - [ ] 9.2 Run `openspec validate translation-planning --strict` and `./mvnw -B verify`, and record the commands and results. Run `gitleaks git --redact .` and confirm that no real data, plans, profiles with real prices or workspaces are tracked (`git status --short`; `git ls-files | grep -E '\.(sqlite|db)$'` lists none).
 
 ## Workflow follow-up

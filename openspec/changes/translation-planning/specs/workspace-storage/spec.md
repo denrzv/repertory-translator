@@ -26,7 +26,7 @@ Imports, memory builds, memory bundle imports and plan creation SHALL write in b
 #### Scenario: Large plan is written in batches
 - **GIVEN** a selection with more scheduled items than one write batch holds
 - **WHEN** `repertory plan create` runs
-- **THEN** the items and units are committed in several transactions under a staging plan
+- **THEN** the items, units and effective inputs are committed in several transactions under a staging plan
 - **AND** the plan becomes visible to `plan show` and `plan list` only in the final publishing transaction
 
 ### Requirement: Shared mutation lifecycle
@@ -62,7 +62,7 @@ After acquiring the lock and before its own writes, every mutating command SHALL
 - **GIVEN** a `plan create` killed after committing a staged batch of items
 - **WHEN** the user runs `repertory glossary approve` on the workspace
 - **THEN** the staged plan and its items are removed
-- **AND** every published plan, its items and every translation unit are unchanged
+- **AND** every published plan, its items, every translation unit and every effective input are unchanged
 
 #### Scenario: Killed plan creation leaves no visible plan
 - **GIVEN** a `plan create` killed after committing a staged batch of items

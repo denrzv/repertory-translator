@@ -32,13 +32,41 @@ A preview SHALL evaluate each published snapshot whose source language and datas
 - **THEN** the report shows those three rows as affected
 
 ### Requirement: Stored plans affected by a glossary change
-A preview SHALL list each published plan with an item whose applicable entries would differ after the change, with the plan ID, its pinned glossary version and the number of affected items. Stored plans SHALL stay unchanged.
+A preview SHALL evaluate only the change itself, from the latest glossary version `L` it read to the version `L+1` the change would create, never the difference between a plan's pinned version and `L`. It SHALL consider only published plans with the entry's language pair. An item is affected when:
+- for approval, the entry would apply to the item's row under `gloss-apply-v1`
+- for retirement, the item's stored applicable entries list the entry
+
+#### Scenario: Retirement and plans pinned before the entry
+- **GIVEN** an entry approved at version 3, a plan pinned to version 2 and a plan pinned to version 3 that lists the entry on 2 items
+- **WHEN** the retirement of that entry is previewed at latest version 3
+- **THEN** only the plan pinned to version 3 is listed, with 2 affected items and `versionsBehind` 0
+
+#### Scenario: Other target language
+- **GIVEN** stored plans for target language `ru`
+- **WHEN** the approval of an `en` → `de` entry is previewed
+- **THEN** no plan is listed
+
+### Requirement: Affected plans reported
+The preview SHALL list each plan with an affected item, with the plan ID, its pinned glossary version, `versionsBehind` (`L` minus the pinned version) and the number of affected items. It SHALL state that stored plans never change and that a change reaches a plan only through a new plan.
 
 #### Scenario: Plan with an affected item
 - **GIVEN** a stored plan with a gap item `stitching pain` that has no applicable entry
 - **WHEN** the approval of `stitching pain` is previewed
 - **THEN** the report lists that plan with 1 affected item
 - **AND** `plan show` for that plan is unchanged
+
+#### Scenario: Older plan reported with its pinned version
+- **GIVEN** a plan pinned to glossary version 1 with a gap item `stitching pain`, and the latest version 4
+- **WHEN** the approval of `stitching pain` is previewed
+- **THEN** the plan is listed with pinned version 1, `versionsBehind` 3 and 1 affected item
+
+### Requirement: Consistent preview under concurrent changes
+A preview SHALL read the snapshots, the glossary and the stored plans in one read transaction and SHALL report the version `L` it read. It SHALL state that a change committed after the preview may produce a different version or be refused, and that the real change validates again under the lock. A preview SHALL never authorize the change.
+
+#### Scenario: Approval committed after a preview
+- **GIVEN** a preview of an approval that reported version 3 would be created
+- **WHEN** another approval commits version 3 before the previewed approval runs
+- **THEN** the previewed approval creates version 4, or is refused with the diagnostic of its own validation
 
 ### Requirement: Preview refuses what the change would refuse
 A preview of an approval or retirement that would be refused SHALL fail with the same diagnostic and exit code as the change itself, and write nothing. Examples are a duplicate active entry and an unknown or already retired entry.
