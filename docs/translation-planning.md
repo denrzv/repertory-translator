@@ -1,6 +1,6 @@
 # Translation planning (M3)
 
-M3 turns a published snapshot, the translation memory and the glossary into a reproducible, ordered work list with offline cost estimates. It contacts no provider, reads no credential and changes no source data. The behavior is specified in the OpenSpec change [`translation-planning`](../openspec/changes/translation-planning) (`translation-planning`, `path-priority`, `cost-estimation`, `glossary`, `cli-contract` and `workspace-storage` deltas).
+M3 turns a published snapshot, the translation memory and the glossary into a reproducible, ordered work list with offline cost estimates. It contacts no provider, reads no credential and changes no source data. The behavior is specified in [`openspec/specs/`](../openspec/specs) (`translation-planning`, `path-priority`, `cost-estimation`, and the updated `glossary`, `cli-contract` and `workspace-storage`); the change is archived at [`openspec/changes/archive/2026-12-13-translation-planning`](../openspec/changes/archive/2026-12-13-translation-planning).
 
 ## Commands
 
