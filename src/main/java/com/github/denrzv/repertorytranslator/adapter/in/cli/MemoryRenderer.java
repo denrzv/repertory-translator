@@ -93,6 +93,9 @@ final class MemoryRenderer {
 
     static String jsonLine(LookupRow row) {
         ObjectNode node = Json.object();
+        node.put(SNAPSHOT, row.snapshotRef());
+        node.put(REVISION, row.revision());
+        versions(node);
         node.put("rowKey", row.rowKey());
         switch (row.nativeId()) {
             case TypedValue.Null ignored -> node.putNull("nativeId");
@@ -102,6 +105,7 @@ final class MemoryRenderer {
         node.put("sourceText", row.sourceText());
         strings(node.putArray("quarantineReasons"), row.quarantineReasons());
         result(node, row.result());
+        node.set("policies", integers(row.policies()));
         node.set("cappingPolicies", integers(row.cappingPolicies()));
         return Json.MAPPER.writeValueAsString(node) + NL;
     }

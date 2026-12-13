@@ -137,6 +137,28 @@ class MemoryCliTest {
     }
 
     @Test
+    void jsonlRowsCarryTheirOwnProvenance() {
+        memA();
+        assertThat(run(MEMORY, "policy", "set", DATASET, MEM_A, "--cap", "text=suggestion", "--reason", "pin",
+                WORKSPACE, ws).exit()).isZero();
+        String reference = lookup(JSON).json().get("snapshot").get("reference").asString();
+
+        List<JsonNode> rows = lookup(JSONL, "--rows", "all").out().lines().map(MAPPER::readTree).toList();
+
+        assertThat(rows).isNotEmpty().allSatisfy(r -> {
+            assertThat(r.get("snapshot").asString()).isEqualTo(reference);
+            assertThat(r.get("revision").asLong()).as("default revision is the latest").isEqualTo(2);
+            assertThat(r.get("keyVersion").asString()).isEqualTo("tm-key-v1");
+            assertThat(r.get("agreementVersion").asString()).isEqualTo("agree-v1");
+            assertThat(r.get("upstreamVersion").asString()).isEqualTo("upstream-v1");
+            assertThat(r.has("policies")).isTrue();
+        });
+        assertThat(rows).filteredOn(r -> !r.get("forms").isEmpty() && !r.get("cappedByPolicy").asBoolean())
+                .as("uncapped rows with forms still state the policy version in force")
+                .isNotEmpty().allSatisfy(r -> assertThat(r.get("policies").get(MEM_A).asInt()).isEqualTo(1));
+    }
+
+    @Test
     void lookupUsageErrors() {
         memA();
         Run unknownRow = lookup("--row", "r999999");

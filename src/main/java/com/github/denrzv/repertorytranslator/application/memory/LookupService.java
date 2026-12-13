@@ -141,13 +141,12 @@ public final class LookupService {
             selected++;
             byDecision.merge(result.decision(), 1L, Long::sum);
             byTier.merge(result.tier() == null ? NO_TIER : result.tier().name(), 1L, Long::sum);
-            Map<String, Integer> capping = new TreeMap<>();
-            if (result.cappedByPolicy()) {
-                result.forms().stream().map(MatchForm::sourceDatasets).flatMap(List::stream)
-                        .forEach(d -> capping.put(d, matcher.policyVersion(new DatasetId(d))));
-            }
-            LookupRow lookupRow = new LookupRow(row.rowKey(), row.nativeId(), row.sourceText(),
-                    row.quarantineReasons(), result, capping);
+            Map<String, Integer> policies = new TreeMap<>();
+            result.forms().stream().map(MatchForm::sourceDatasets).flatMap(List::stream)
+                    .forEach(d -> policies.put(d, matcher.policyVersion(new DatasetId(d))));
+            Map<String, Integer> capping = result.cappedByPolicy() ? policies : Map.of();
+            LookupRow lookupRow = new LookupRow(snapshot.ref().toString(), revision, row.rowKey(), row.nativeId(),
+                    row.sourceText(), row.quarantineReasons(), result, policies, capping);
             if (wanted.isEmpty()) {
                 sink.accept(lookupRow);
             } else {

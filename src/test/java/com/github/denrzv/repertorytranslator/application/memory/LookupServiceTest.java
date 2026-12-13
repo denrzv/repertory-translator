@@ -150,7 +150,8 @@ class LookupServiceTest {
         TestMemory.Lookup after = TestMemory.lookup(MEM_A, workspace());
         assertResult(after.row("smr").result(), ReuseDecision.NO_MATCH, null);
         assertThat(after.row("smr").result().excluded()).isEqualTo(1);
-        assertThat(after.row("s3wd")).isEqualTo(before.row("s3wd"));
+        assertThat(after.row("s3wd").result()).isEqualTo(before.row("s3wd").result());
+        assertThat(after.row("s3wd").revision()).isEqualTo(before.row("s3wd").revision() + 1);
     }
 
     @Test

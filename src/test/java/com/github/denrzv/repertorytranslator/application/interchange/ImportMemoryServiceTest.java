@@ -141,8 +141,15 @@ class ImportMemoryServiceTest {
         String keys = "SELECT evidence_id || key_kind || key_hash FROM memory_evidence_key ORDER BY 1";
         assertThat(TestImports.rows(w2, keys)).isEqualTo(TestImports.rows(w1, keys));
         for (String dataset : List.of(MEM_A, "mem-flat")) {
-            assertThat(TestMemory.lookupAll(dataset, w2).rows()).isEqualTo(TestMemory.lookupAll(dataset, w1).rows());
+            assertThat(apartFromRevision(TestMemory.lookupAll(dataset, w2).rows()))
+                    .isEqualTo(apartFromRevision(TestMemory.lookupAll(dataset, w1).rows()));
         }
+    }
+
+    /** The rows with the revision read set to 0: two workspaces reach the same memory at different revisions. */
+    private static List<LookupRow> apartFromRevision(List<LookupRow> rows) {
+        return rows.stream().map(r -> new LookupRow(r.snapshotRef(), 0, r.rowKey(), r.nativeId(), r.sourceText(),
+                r.quarantineReasons(), r.result(), r.policies(), r.cappingPolicies())).toList();
     }
 
     @Test
