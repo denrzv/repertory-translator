@@ -5,13 +5,15 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * Effective evidence status, ordered by severity: {@code ACTIVE} < {@code FLAGGED} < {@code REJECTED}. It is
- * computed, never stored (design D3).
+ * Effective evidence status, ordered by severity: {@code ACTIVE} < {@code FLAGGED} < {@code REJECTED} <
+ * {@code INVALIDATED}. It is computed, never stored (design D3). {@code INVALIDATED} is never produced by replay:
+ * it marks evidence that disagrees with its local snapshot or has no assessment, and no decision lifts it.
  */
 public enum EvidenceStatus {
     ACTIVE,
     FLAGGED,
-    REJECTED;
+    REJECTED,
+    INVALIDATED;
 
     /** Returns the status implied by automatic flags alone. */
     public static EvidenceStatus automatic(Set<EvidenceFlag> flags) {

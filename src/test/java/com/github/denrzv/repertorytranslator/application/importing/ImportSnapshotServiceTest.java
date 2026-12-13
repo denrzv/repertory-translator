@@ -333,9 +333,21 @@ class ImportSnapshotServiceTest {
         }
 
         @Override
+        public java.util.Optional<MemoryReconciliation> stageEvidenceReconciliation(long snapshotId,
+                com.github.denrzv.repertorytranslator.domain.source.SnapshotRef ref, String sourceLanguage,
+                com.github.denrzv.repertorytranslator.domain.source.Rights rights) {
+            return delegate.stageEvidenceReconciliation(snapshotId, ref, sourceLanguage, rights);
+        }
+
+        @Override
+        public void discardMemoryRevision(long revision) {
+            delegate.discardMemoryRevision(revision);
+        }
+
+        @Override
         public void publish(long snapshotId, SourceDescription description, String contentDigest,
-                SnapshotCounts counts) {
-            delegate.publish(snapshotId, description, contentDigest, counts);
+                SnapshotCounts counts, java.util.Optional<MemoryReconciliation> reconciliation) {
+            delegate.publish(snapshotId, description, contentDigest, counts, reconciliation);
             published = true;
             if (failAfterPublishCommit) {
                 throw new IllegalStateException("simulated failure after the publish commit");

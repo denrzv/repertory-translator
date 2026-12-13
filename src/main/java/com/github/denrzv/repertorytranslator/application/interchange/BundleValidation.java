@@ -2,17 +2,19 @@ package com.github.denrzv.repertorytranslator.application.interchange;
 
 import com.github.denrzv.repertorytranslator.application.importing.InputRejected;
 import com.github.denrzv.repertorytranslator.application.importing.SnapshotInfo;
-import com.github.denrzv.repertorytranslator.application.memory.BuildMemoryService;
+import com.github.denrzv.repertorytranslator.application.memory.EvidenceReconciliation;
 import com.github.denrzv.repertorytranslator.application.memory.MemoryStore;
 import com.github.denrzv.repertorytranslator.application.memory.SourceRow;
 import com.github.denrzv.repertorytranslator.application.memory.StoredEvidence;
-import com.github.denrzv.repertorytranslator.domain.coverage.Text;
 import com.github.denrzv.repertorytranslator.domain.memory.Evidence;
 import com.github.denrzv.repertorytranslator.domain.memory.EvidenceFlag;
+import com.github.denrzv.repertorytranslator.domain.memory.EvidenceFlagger;
+import com.github.denrzv.repertorytranslator.domain.memory.InvalidationReason;
 import com.github.denrzv.repertorytranslator.domain.memory.ReuseScope;
 import com.github.denrzv.repertorytranslator.domain.source.SnapshotRef;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -22,14 +24,17 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * Validates every record of a private bundle copy before any write (design D7): rights–scope consistency,
- * reconciliation with locally published snapshots (provenance, rights, context and quarantine), and comparison
- * with existing entries. It decides which records are added and counts the others.
+ * Validates every record of a private bundle copy before any write (design D7): the mandatory {@code tm-evidence-v1}
+ * assessment and its deterministic flags, rights–scope consistency, reconciliation with locally published snapshots
+ * (provenance, rights, context and the whole assessment, design D12), and comparison with existing entries. It
+ * decides which records are added and counts the others.
  */
 final class BundleValidation {
 
     private static final int CHUNK = 500;
     private static final String DISAGREES = " disagrees with the local snapshot";
+    private static final String EVIDENCE = "evidence ";
+    private static final EvidenceFlagger RULE = new EvidenceFlagger();
 
     private final MemoryStore store;
     private final MemoryBundles bundles;
@@ -54,6 +59,7 @@ final class BundleValidation {
     void validate(Path copy) {
         Map<String, Set<String>> needed = new HashMap<>();
         records = bundles.read(copy, rec -> {
+            checkAssessment(rec);
             checkRightsAndScope(rec.evidence());
             needed.computeIfAbsent(rec.evidence().location().snapshotRef(), k -> new HashSet<>())
                     .add(rec.evidence().location().rowKey());
@@ -108,9 +114,36 @@ final class BundleValidation {
                 scope, e.rights()));
     }
 
+    /**
+     * The record must carry its {@code tm-evidence-v1} assessment, whose flags other than {@code QUARANTINED_SOURCE}
+     * are those the rule computes from the record's own texts. {@code QUARANTINED_SOURCE} is checked against the
+     * local row in {@link #reconcile}, or taken as supplied when the snapshot is absent.
+     */
+    private static void checkAssessment(BundleRecord rec) {
+        Evidence evidence = rec.evidence();
+        Set<EvidenceFlag> bundled = assessed(rec);
+        if (bundled == null) {
+            throw new InputRejected(EVIDENCE + evidence.evidenceId() + " has no " + EvidenceFlagger.VERSION
+                    + " assessment");
+        }
+        Set<EvidenceFlag> computed = RULE.assess(evidence.content().sourceText(), evidence.content().targetText(),
+                bundled.contains(EvidenceFlag.QUARANTINED_SOURCE));
+        if (!computed.equals(bundled)) {
+            throw new InputRejected(EVIDENCE + evidence.evidenceId() + " has " + EvidenceFlagger.VERSION
+                    + " flags that do not match its texts");
+        }
+    }
+
+    /** The flags of the record's {@code tm-evidence-v1} assessment, or null without one. */
+    private static Set<EvidenceFlag> assessed(BundleRecord rec) {
+        return rec.assessments().stream().filter(a -> EvidenceFlagger.VERSION.equals(a.rule())).findFirst()
+                .map(a -> a.flags().isEmpty() ? Set.<EvidenceFlag>of() : Set.copyOf(EnumSet.copyOf(a.flags())))
+                .orElse(null);
+    }
+
     private static void checkRightsAndScope(Evidence evidence) {
         if (!evidence.reuseScope().allowedBy(evidence.location().dataset(), evidence.rights().crossDatasetReuse())) {
-            throw new InputRejected("evidence " + evidence.evidenceId() + " has the reuse scope "
+            throw new InputRejected(EVIDENCE + evidence.evidenceId() + " has the reuse scope "
                     + evidence.reuseScope() + ", which its own rights do not allow");
         }
     }
@@ -139,25 +172,13 @@ final class BundleValidation {
             return false;
         }
         SourceRow row = localRows.get(bundled.location().snapshotRef()).get(bundled.location().rowKey());
-        if (row == null || Text.isBlank(row.suppliedLabel())) {
-            throw disagrees(bundled);
-        }
-        Evidence expected = BuildMemoryService.evidenceOf(snapshot.get(), row);
-        boolean agrees = expected.evidenceId().equals(bundled.evidenceId())
-                && expected.location().equals(bundled.location()) && expected.content().equals(bundled.content())
-                && Objects.equals(expected.upstreamTag(), bundled.upstreamTag())
-                && expected.rights().equals(bundled.rights())
-                && bundled.reuseScope().notBroaderThan(expected.reuseScope());
-        boolean quarantineAgrees = rec.assessments().stream()
-                .allMatch(a -> a.flags().contains(EvidenceFlag.QUARANTINED_SOURCE) == row.quarantined());
-        if (!agrees || !quarantineAgrees) {
-            throw disagrees(bundled);
+        Optional<InvalidationReason> disagreement = EvidenceReconciliation.compare(bundled, assessed(rec),
+                EvidenceReconciliation.LocalSnapshot.of(snapshot.get()), row);
+        if (disagreement.isPresent()) {
+            throw new InputRejected(EVIDENCE + bundled.evidenceId() + DISAGREES + " ("
+                    + disagreement.get() + ")");
         }
         return true;
-    }
-
-    private static InputRejected disagrees(Evidence evidence) {
-        return new InputRejected("evidence " + evidence.evidenceId() + DISAGREES);
     }
 
     private void compareChunk() {
@@ -187,12 +208,12 @@ final class BundleValidation {
                 && Objects.equals(local.upstreamTag(), bundled.upstreamTag())
                 && local.rights().equals(bundled.rights());
         if (!same) {
-            throw new InputRejected("evidence " + bundled.evidenceId() + " exists with different content");
+            throw new InputRejected(EVIDENCE + bundled.evidenceId() + " exists with different content");
         }
         for (BundleRecord.Assessment assessment : rec.assessments()) {
             stored.assessments().stream().filter(a -> a.rule().equals(assessment.rule())).findFirst()
                     .filter(a -> !a.flags().equals(assessment.flags())).ifPresent(a -> {
-                        throw new InputRejected("evidence " + bundled.evidenceId() + " has a different "
+                        throw new InputRejected(EVIDENCE + bundled.evidenceId() + " has a different "
                                 + assessment.rule() + " assessment");
                     });
         }

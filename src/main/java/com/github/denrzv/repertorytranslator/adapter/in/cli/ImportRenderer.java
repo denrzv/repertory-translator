@@ -34,6 +34,11 @@ final class ImportRenderer {
         quarantined.put("rows", counts.quarantined().rows());
         quarantined.put("remedyLinks", counts.quarantined().remedyLinks());
         document.set("snapshot", Json.snapshot(info));
+        if (result.reconciliation() != null) {
+            ObjectNode memory = document.putObject("memoryReconciliation");
+            memory.put("revision", result.reconciliation().revision());
+            memory.put("invalidated", result.reconciliation().invalidated());
+        }
         return Json.write(document);
     }
 
@@ -52,7 +57,10 @@ final class ImportRenderer {
                 + " remedy links" + NL
                 + "Edition: " + info.registration().edition() + ", license evidence: "
                 + info.registration().licenseEvidence() + NL
-                + "Rights: " + rights(info.registration().rights()) + NL;
+                + "Rights: " + rights(info.registration().rights()) + NL
+                + (result.reconciliation() == null ? "" : "Memory evidence invalidated: "
+                        + result.reconciliation().invalidated() + " (it disagrees with this snapshot), memory revision "
+                        + result.reconciliation().revision() + NL);
     }
 
     private static String anomalies(Map<String, Long> byType) {

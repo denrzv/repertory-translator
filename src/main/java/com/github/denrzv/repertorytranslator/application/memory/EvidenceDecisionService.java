@@ -67,7 +67,7 @@ public final class EvidenceDecisionService {
     private static EvidenceStatus hypothetical(StoredEvidence evidence, DecisionKind kind) {
         List<DecisionKind> decisions = Stream.concat(evidence.decisions().stream().map(StoredEvidence.Decision::kind),
                 Stream.of(kind)).toList();
-        return EvidenceStatus.replay(evidence.autoFlags(), decisions);
+        return evidence.statusWith(decisions);
     }
 
     /**

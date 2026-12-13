@@ -14,6 +14,7 @@ import com.github.denrzv.repertorytranslator.domain.memory.Evidence;
 import com.github.denrzv.repertorytranslator.domain.memory.EvidenceFlag;
 import com.github.denrzv.repertorytranslator.domain.memory.EvidencePolicy;
 import com.github.denrzv.repertorytranslator.domain.memory.EvidenceStatus;
+import com.github.denrzv.repertorytranslator.domain.memory.InvalidationReason;
 import com.github.denrzv.repertorytranslator.domain.memory.PolicyCap;
 import com.github.denrzv.repertorytranslator.domain.memory.UpstreamClass;
 import com.github.denrzv.repertorytranslator.domain.source.DatasetId;
@@ -21,6 +22,7 @@ import com.github.denrzv.repertorytranslator.domain.source.Rights;
 import com.github.denrzv.repertorytranslator.domain.source.TypedValue;
 import com.github.denrzv.repertorytranslator.domain.source.graph.PathKind;
 import com.github.denrzv.repertorytranslator.support.TestImports;
+import com.github.denrzv.repertorytranslator.support.TestMemory;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
@@ -41,6 +43,7 @@ class SqliteMemoryStoreTest {
     private static final String REF = "demo:jsonl:1:" + "0".repeat(64);
     private static final List<String> MEMORY_TABLES = List.of("memory_revision", "memory_evidence",
             "memory_evidence_assessment", "memory_evidence_key", "memory_evidence_decision", "memory_evidence_policy");
+    private static final String INVALIDATION_COUNT = "SELECT count(*) FROM memory_evidence_invalidation";
     private static final List<String> SOURCE_TABLES = List.of("dataset", "dataset_snapshot", "source_chapter",
             "source_rubric", "rubric_path", "source_remedy_link", "source_reference_record", "import_anomaly");
 
@@ -61,7 +64,29 @@ class SqliteMemoryStoreTest {
 
         assertThat(dump(SOURCE_TABLES)).isEqualTo(before);
         assertThat(TestImports.rows(workspace, "PRAGMA foreign_key_check")).isEmpty();
-        assertThat(TestImports.rows(workspace, "SELECT version FROM schema_migration")).containsExactly("1", "2");
+        assertThat(TestImports.rows(workspace, "SELECT version FROM schema_migration")).containsExactly("1", "2",
+                "3");
+    }
+
+    @Test
+    void v003AppliesToAnM2WorkspaceWithoutChangingMemory() throws SQLException {
+        TestMemory.importMemoryFixture("mem-a", workspace);
+        TestMemory.build("mem-a", workspace);
+        try (Connection connection = DriverManager.getConnection(
+                SqliteWorkspace.uri(workspace.resolve(SqliteWorkspace.DATABASE), "mode=rw"));
+                Statement statement = connection.createStatement()) {
+            statement.execute("DROP TABLE memory_evidence_invalidation");
+            statement.execute("DELETE FROM schema_migration WHERE version = 3");
+        }
+        List<String> before = dump(MEMORY_TABLES);
+
+        storage.openForWrite(workspace).close();
+
+        assertThat(dump(MEMORY_TABLES)).isEqualTo(before);
+        assertThat(TestImports.rows(workspace, "SELECT count(*) FROM memory_evidence_invalidation"))
+                .containsExactly("0");
+        assertThat(TestImports.rows(workspace, "SELECT version FROM schema_migration")).containsExactly("1", "2",
+                "3");
     }
 
     @Test
@@ -156,10 +181,12 @@ class SqliteMemoryStoreTest {
                     EnumSet.of(EvidenceFlag.NO_CYRILLIC)));
             writer.decision(e.evidenceId(), new StoredEvidence.Decision(0, DecisionKind.CLEAR, "staged",
                     "2026-12-12T10:00:00Z", staging, "LOCAL"));
+            writer.invalidation(e.evidenceId(), e.location().snapshotRef(), InvalidationReason.RIGHTS_MISMATCH);
             stage(writer, evidence("r2", "ночь"));
             writer.flush();
         }
         assertThat(dump(MEMORY_TABLES)).isNotEqualTo(published);
+        assertThat(TestImports.rows(workspace, INVALIDATION_COUNT)).containsExactly("1");
 
         try (MemoryStore store = storage.openForWrite(workspace)) {
             store.recoverAbandonedWork();
@@ -167,6 +194,8 @@ class SqliteMemoryStoreTest {
 
         List<String> recovered = dump(MEMORY_TABLES);
         assertThat(recovered).isEqualTo(published);
+        assertThat(TestImports.rows(workspace, INVALIDATION_COUNT)).as("the staged invalidation is removed")
+                .containsExactly("0");
         try (MemoryQueries reader = storage.openForMemoryRead(workspace)) {
             assertThat(reader.evidence(e.evidenceId(), reader.latestPublishedRevision()).orElseThrow().status())
                     .isEqualTo(EvidenceStatus.REJECTED);
@@ -216,12 +245,13 @@ class SqliteMemoryStoreTest {
         try (Connection connection = DriverManager.getConnection(
                 SqliteWorkspace.uri(workspace.resolve(SqliteWorkspace.DATABASE), "mode=rw"));
                 Statement statement = connection.createStatement()) {
-            for (String table : List.of("glossary_retirement", "glossary_entry", "glossary_version",
+            for (String table : List.of("memory_evidence_invalidation", "glossary_retirement", "glossary_entry",
+                    "glossary_version",
                     "memory_evidence_policy", "memory_evidence_decision", "memory_evidence_key",
                     "memory_evidence_assessment", "memory_evidence", "memory_revision")) {
                 statement.execute("DROP TABLE " + table);
             }
-            statement.execute("DELETE FROM schema_migration WHERE version = 2");
+            statement.execute("DELETE FROM schema_migration WHERE version >= 2");
             statement.execute("VACUUM");
         }
     }

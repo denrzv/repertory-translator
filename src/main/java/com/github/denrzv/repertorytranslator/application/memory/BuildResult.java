@@ -13,11 +13,12 @@ public record BuildResult(SnapshotRef snapshot, long revision, boolean published
         Counts counts) {
 
     /**
-     * Counts of evidence added, already present, reassessed under the rule, rows skipped without a label, and of
-     * the selection's evidence by flag reason and upstream class.
+     * Counts of evidence added, already present, reassessed under the rule, rows skipped without a label,
+     * existing entries invalidated because they disagree with the snapshot, and of the selection's evidence by
+     * flag reason and upstream class.
      */
-    public record Counts(long added, long present, long reassessed, long skipped, Map<EvidenceFlag, Long> flagged,
-            Map<UpstreamClass, Long> byClass) {
+    public record Counts(long added, long present, long reassessed, long skipped, long invalidated,
+            Map<EvidenceFlag, Long> flagged, Map<UpstreamClass, Long> byClass) {
 
         public Counts {
             flagged = Map.copyOf(flagged);

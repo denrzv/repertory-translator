@@ -1,5 +1,6 @@
 package com.github.denrzv.repertorytranslator.application.importing;
 
+import com.github.denrzv.repertorytranslator.domain.source.Rights;
 import com.github.denrzv.repertorytranslator.domain.source.SnapshotRef;
 import java.util.Optional;
 
@@ -24,8 +25,23 @@ public interface SnapshotStore extends AutoCloseable {
     /** Computes the {@code canon-v1} content digest of a staging snapshot from its stored rows. */
     String contentDigest(long snapshotId, ContentHeader header);
 
-    /** Publishes a staging snapshot in one short transaction. */
-    void publish(long snapshotId, SourceDescription description, String contentDigest, SnapshotCounts counts);
+    /**
+     * Compares stored memory evidence that names this staging snapshot with its rows, and stages, in batches under
+     * a staging memory revision, an invalidation of each entry that disagrees (translation-memory design D12).
+     * Returns that revision, or empty when no entry disagrees (then nothing is staged).
+     */
+    Optional<MemoryReconciliation> stageEvidenceReconciliation(long snapshotId, SnapshotRef ref,
+            String sourceLanguage, Rights rights);
+
+    /**
+     * Publishes a staging snapshot in one short transaction, together with the staged memory reconciliation when
+     * one is given, so both become visible at once or neither does.
+     */
+    void publish(long snapshotId, SourceDescription description, String contentDigest, SnapshotCounts counts,
+            Optional<MemoryReconciliation> reconciliation);
+
+    /** Deletes a staging memory revision and its rows; a published revision is never modified. */
+    void discardMemoryRevision(long revision);
 
     /**
      * Deletes a staging snapshot and its rows in batches. The status is checked before anything is deleted: a

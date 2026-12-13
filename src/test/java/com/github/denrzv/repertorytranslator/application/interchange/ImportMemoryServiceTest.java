@@ -306,6 +306,82 @@ class ImportMemoryServiceTest {
         assertDisagrees(stripped, synthesis);
     }
 
+    @Test
+    void emptyAssessmentArrayIsRejectedForALocalQuarantinedRowAndForAnAbsentSnapshot()
+            throws IOException, SQLException {
+        Path synthesis = TestMemory.synthesisWorkspace(directory);
+        TestMemory.build(TestMemory.SYNTHESIS, synthesis);
+        Path bundle = directory.resolve("syn.jsonl");
+        TestMemory.export(synthesis, bundle, null);
+        int line = lineOf(bundle, "\"QUARANTINED_SOURCE\"");
+        Path emptied = edited(bundle, line, s -> s.replaceFirst("\"assessments\":\\[[^\\]]*\\]}?\\]",
+                "\"assessments\":[]"));
+        assertThat(Bundles.body(emptied).get(line)).contains("\"assessments\":[]").doesNotContain("QUARANTINED");
+        List<String> revisions = TestImports.rows(synthesis, "SELECT * FROM memory_revision");
+
+        assertThatThrownBy(() -> TestMemory.importBundle(emptied, synthesis, null))
+                .isInstanceOf(InputRejected.class).hasMessageContaining("has no tm-evidence-v1 assessment");
+        assertThat(TestImports.rows(synthesis, "SELECT * FROM memory_revision")).isEqualTo(revisions);
+        Path empty = ws("absent");
+        assertThatThrownBy(() -> TestMemory.importBundle(emptied, empty, null))
+                .isInstanceOf(InputRejected.class).hasMessageContaining("has no tm-evidence-v1 assessment");
+        assertThat(TestImports.rows(empty, EVIDENCE)).isEmpty();
+    }
+
+    @Test
+    void validationRequiresTheAssessmentEvenWhenTheReaderPassesARecordWithout() throws SQLException {
+        Path bundle = memABundle("strip");
+        MemoryBundles stripping = new MemoryBundles() {
+            @Override
+            public String write(Path output, long count, RecordSource records, Runnable beforePublish) {
+                return TestMemory.BUNDLES.write(output, count, records, beforePublish);
+            }
+
+            @Override
+            public long read(Path input, java.util.function.Consumer<BundleRecord> consumer) {
+                return TestMemory.BUNDLES.read(input, rec -> consumer.accept(
+                        new BundleRecord(rec.evidence(), List.of(), rec.decisions())));
+            }
+        };
+        Path w2 = ws("w2");
+        ImportMemoryService service = new ImportMemoryService(TestMemory.mutation(), new LocalWorkspaceGuard(),
+                TestMemory.STORAGE, stripping, InputFingerprinter.standard());
+
+        assertThatThrownBy(() -> service.importBundle(new ImportMemoryRequest(bundle, null, w2)))
+                .isInstanceOf(InputRejected.class).hasMessageContaining("has no tm-evidence-v1 assessment");
+        assertThat(TestImports.rows(w2, EVIDENCE)).isEmpty();
+    }
+
+    @Test
+    void removedDeterministicFlagIsRejected() throws IOException, SQLException {
+        Path synthesis = TestMemory.synthesisWorkspace(directory);
+        TestMemory.build(TestMemory.SYNTHESIS, synthesis);
+        Path bundle = directory.resolve("syn.jsonl");
+        TestMemory.export(synthesis, bundle, null);
+        int line = lineOf(bundle, "\"NO_CYRILLIC\"");
+        Path removed = edited(bundle, line, s -> s.replaceFirst(",?\"NO_CYRILLIC\",?", "").replace("[,", "["));
+        assertThat(Bundles.body(removed).get(line)).doesNotContain("NO_CYRILLIC");
+
+        assertThatThrownBy(() -> TestMemory.importBundle(removed, ws("w2"), null))
+                .isInstanceOf(InputRejected.class).hasMessageContaining("flags that do not match its texts");
+    }
+
+    @Test
+    void storedEvidenceWithoutAssessmentFailsClosed() throws SQLException {
+        Path w = ws("w");
+        TestMemory.importMemoryFixture(MEM_A, w);
+        TestMemory.build(MEM_A, w);
+        String snr = id(w, "snr");
+        // A workspace written by the earlier import that accepted "assessments": [].
+        TestImports.execute(w, "DELETE FROM memory_evidence_assessment WHERE evidence_id = '" + snr + "'");
+
+        assertThat(TestMemory.status(w).byStatus()).containsEntry("INVALIDATED", 1L);
+        assertThat(TestMemory.lookup(MEM_A, w).rows()).allSatisfy(r -> assertThat(r.result().forms())
+                .flatExtracting(f -> f.evidenceIds()).doesNotContain(snr));
+        var cleared = TestMemory.decide(DecisionKind.CLEAR, snr, "try to lift", false, w);
+        assertThat(cleared.after()).as("no decision lifts it").hasToString("INVALIDATED");
+    }
+
     private void assertDisagrees(Path bundle, Path workspace) {
         assertThatThrownBy(() -> TestMemory.importBundle(bundle, workspace, null)).isInstanceOf(InputRejected.class)
                 .hasMessageContaining("disagrees with the local snapshot");

@@ -3,9 +3,12 @@ package com.github.denrzv.repertorytranslator.application.memory;
 import com.github.denrzv.repertorytranslator.domain.memory.DecisionKind;
 import com.github.denrzv.repertorytranslator.domain.memory.EvidencePolicy;
 import com.github.denrzv.repertorytranslator.domain.source.DatasetId;
+import com.github.denrzv.repertorytranslator.domain.source.SnapshotRef;
 import java.util.Collection;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Consumer;
 
 /** The memory store used under the workspace lock. It can also read, on the same connection. */
 public interface MemoryStore extends MemoryQueries {
@@ -30,6 +33,15 @@ public interface MemoryStore extends MemoryQueries {
 
     /** Returns which of the given IDs exist in any published revision. */
     Set<String> existingIds(Collection<String> evidenceIds);
+
+    /** Evidence with the given IDs as seen at R, in ascending ID order; unknown IDs are left out. */
+    List<StoredEvidence> evidenceByIds(Collection<String> evidenceIds, long revision);
+
+    /** Streams, in ascending ID order, every entry at R whose snapshot reference is {@code ref}. */
+    void forEachEvidenceOfSnapshot(SnapshotRef ref, long revision, Consumer<StoredEvidence> consumer);
+
+    /** Streams the rows of a staging snapshot by internal ID in source order, as {@link #forEachSourceRow}. */
+    void forEachStagingSourceRow(long snapshotId, Consumer<SourceRow> consumer);
 
     /** Returns, for existing IDs, the IDs that already have an assessment under {@code rule}. */
     Map<String, StoredEvidence.Assessment> assessments(Collection<String> evidenceIds, String rule);

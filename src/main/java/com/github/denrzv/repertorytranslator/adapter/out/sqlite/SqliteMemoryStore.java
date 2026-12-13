@@ -3,10 +3,12 @@ package com.github.denrzv.repertorytranslator.adapter.out.sqlite;
 import com.github.denrzv.repertorytranslator.application.memory.MemoryStore;
 import com.github.denrzv.repertorytranslator.application.memory.MemoryWriter;
 import com.github.denrzv.repertorytranslator.application.memory.RevisionKind;
+import com.github.denrzv.repertorytranslator.application.memory.SourceRow;
 import com.github.denrzv.repertorytranslator.application.memory.StoredEvidence;
 import com.github.denrzv.repertorytranslator.domain.memory.DecisionKind;
 import com.github.denrzv.repertorytranslator.domain.memory.EvidencePolicy;
 import com.github.denrzv.repertorytranslator.domain.source.DatasetId;
+import com.github.denrzv.repertorytranslator.domain.source.SnapshotRef;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -20,6 +22,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
+import java.util.function.Consumer;
 
 /**
  * The memory store on the locked writing connection (design D3, D10). Builds and imports stage rows under a
@@ -100,6 +104,46 @@ final class SqliteMemoryStore extends SqliteMemoryQueries implements MemoryStore
             }
             return found;
         });
+    }
+
+    @Override
+    public List<StoredEvidence> evidenceByIds(Collection<String> evidenceIds, long revision) {
+        return read(() -> load(List.copyOf(new TreeSet<>(evidenceIds)), revision));
+    }
+
+    @Override
+    public void forEachEvidenceOfSnapshot(SnapshotRef ref, long revision, Consumer<StoredEvidence> consumer) {
+        String after = "";
+        while (true) {
+            String from = after;
+            List<StoredEvidence> page = read(() -> {
+                List<String> ids = new ArrayList<>();
+                try (PreparedStatement s = connection.prepareStatement("SELECT e.evidence_id FROM memory_evidence e"
+                        + PUBLISHED_AT.formatted("e") + " WHERE e.dataset_id = ? AND e.snapshot_ref = ?"
+                        + " AND e.evidence_id > ? ORDER BY e.evidence_id LIMIT " + IN_CHUNK)) {
+                    s.setLong(1, revision);
+                    s.setString(2, ref.dataset().value());
+                    s.setString(3, ref.toString());
+                    s.setString(4, from);
+                    try (ResultSet r = s.executeQuery()) {
+                        while (r.next()) {
+                            ids.add(r.getString(1));
+                        }
+                    }
+                }
+                return load(ids, revision);
+            });
+            if (page.isEmpty()) {
+                return;
+            }
+            page.forEach(consumer);
+            after = page.getLast().id();
+        }
+    }
+
+    @Override
+    public void forEachStagingSourceRow(long snapshotId, Consumer<SourceRow> consumer) {
+        forEachSourceRowOf(snapshotId, consumer);
     }
 
     @Override

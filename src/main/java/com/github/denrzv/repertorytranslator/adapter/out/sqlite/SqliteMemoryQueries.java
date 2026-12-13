@@ -12,6 +12,7 @@ import com.github.denrzv.repertorytranslator.domain.memory.DecisionKind;
 import com.github.denrzv.repertorytranslator.domain.memory.Evidence;
 import com.github.denrzv.repertorytranslator.domain.memory.EvidenceFlag;
 import com.github.denrzv.repertorytranslator.domain.memory.EvidencePolicy;
+import com.github.denrzv.repertorytranslator.domain.memory.InvalidationReason;
 import com.github.denrzv.repertorytranslator.domain.memory.KeyKind;
 import com.github.denrzv.repertorytranslator.domain.memory.Origin;
 import com.github.denrzv.repertorytranslator.domain.memory.PolicyCap;
@@ -294,15 +295,35 @@ class SqliteMemoryQueries implements MemoryQueries {
         Map<String, Map<KeyKind, String>> keys = keys(in, ids);
         Map<String, List<StoredEvidence.Assessment>> assessments = assessments(in, ids, revision);
         Map<String, List<StoredEvidence.Decision>> decisions = decisions(in, ids, revision);
+        Map<String, StoredEvidence.Invalidation> invalidations = invalidations(in, ids, revision);
         List<StoredEvidence> result = new ArrayList<>(evidence.size());
         for (String id : ids) {
             Evidence e = evidence.get(id);
             if (e != null) {
                 result.add(new StoredEvidence(e, revisions.get(id), new ContextKeys(keys.getOrDefault(id, Map.of())),
-                        assessments.getOrDefault(id, List.of()), decisions.getOrDefault(id, List.of())));
+                        assessments.getOrDefault(id, List.of()), decisions.getOrDefault(id, List.of()),
+                        invalidations.get(id)));
             }
         }
         return result;
+    }
+
+    private Map<String, StoredEvidence.Invalidation> invalidations(String in, List<String> ids, long revision)
+            throws SQLException {
+        Map<String, StoredEvidence.Invalidation> invalidations = new HashMap<>();
+        try (PreparedStatement s = connection.prepareStatement("SELECT i.evidence_id, i.revision_id, i.snapshot_ref,"
+                + " i.reason FROM memory_evidence_invalidation i" + PUBLISHED_AT.formatted("i")
+                + " WHERE i.evidence_id" + in)) {
+            s.setLong(1, revision);
+            bindAll(s, 2, ids);
+            try (ResultSet r = s.executeQuery()) {
+                while (r.next()) {
+                    invalidations.put(r.getString(1), new StoredEvidence.Invalidation(r.getLong(2), r.getString(3),
+                            InvalidationReason.valueOf(r.getString(4))));
+                }
+            }
+        }
+        return invalidations;
     }
 
     private Map<String, Map<KeyKind, String>> keys(String in, List<String> ids) throws SQLException {

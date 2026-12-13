@@ -28,7 +28,8 @@ import tools.jackson.databind.node.ObjectNode;
 /**
  * Converts one evidence record to and from its JSON object with a fixed field order. Decoding is strict: exact
  * field sets and types, known enum names, a canonical evidence ID computed only through {@code EvidenceId}, an
- * upstream class equal to the tag's class, known rule versions and flags in name order without repeats.
+ * upstream class equal to the tag's class, known rule versions and flags in name order without repeats, and the
+ * mandatory {@code tm-evidence-v1} assessment.
  */
 final class RecordCodec {
 
@@ -149,6 +150,9 @@ final class RecordCodec {
                 flags.add(flag);
             }
             assessments.add(new BundleRecord.Assessment(rule, Set.copyOf(flags)));
+        }
+        if (!rules.contains(EvidenceFlagger.VERSION)) {
+            throw node.invalid("has no " + EvidenceFlagger.VERSION + " assessment");
         }
         return assessments;
     }

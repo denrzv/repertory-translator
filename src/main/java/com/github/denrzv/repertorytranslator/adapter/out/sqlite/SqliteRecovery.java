@@ -21,6 +21,8 @@ final class SqliteRecovery {
                     + STAGING_REVISION.formatted("a")),
             batch("memory_evidence_decision", "SELECT d.rowid FROM memory_evidence_decision d"
                     + STAGING_REVISION.formatted("d")),
+            batch("memory_evidence_invalidation", "SELECT i.rowid FROM memory_evidence_invalidation i"
+                    + STAGING_REVISION.formatted("i")),
             batch("memory_evidence", "SELECT e.rowid FROM memory_evidence e" + STAGING_REVISION.formatted("e")));
 
     private SqliteRecovery() {

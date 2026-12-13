@@ -52,6 +52,7 @@ final class MemoryRenderer {
         node.put("present", result.counts().present());
         node.put("reassessed", result.counts().reassessed());
         node.put("skipped", result.counts().skipped());
+        node.put("invalidated", result.counts().invalidated());
         node.set("flagged", names(result.counts().flagged()));
         node.set("byUpstreamClass", names(result.counts().byClass()));
         return Json.write(node);
@@ -63,7 +64,7 @@ final class MemoryRenderer {
                 + "Scope: " + result.scope() + ", evidence rule " + result.rule() + NL
                 + "Evidence added: " + result.counts().added() + ", already present: " + result.counts().present()
                 + ", reassessed: " + result.counts().reassessed() + ", skipped labels: "
-                + result.counts().skipped() + NL
+                + result.counts().skipped() + ", invalidated: " + result.counts().invalidated() + NL
                 + "Flagged by reason: " + result.counts().flagged() + NL
                 + "By upstream class: " + result.counts().byClass() + NL;
     }
@@ -224,6 +225,7 @@ final class MemoryRenderer {
         node.put(REVISION, result.revision());
         node.put("exported", result.exported());
         node.put("excludedByScope", result.excludedByScope());
+        node.put("invalidated", result.invalidated());
         node.put("notRedistributable", result.notRedistributable());
         node.put("sha256", result.sha256());
         node.put(NOTICE, EXPORT_NOTICE);
@@ -232,7 +234,8 @@ final class MemoryRenderer {
 
     static String text(ExportResult result) {
         return "Exported " + result.exported() + " evidence entries of memory revision " + result.revision()
-                + " to " + result.output() + NL + "Excluded by scope: " + result.excludedByScope() + NL
+                + " to " + result.output() + NL + "Excluded by scope: " + result.excludedByScope()
+                + ", invalidated: " + result.invalidated() + NL
                 + "Not permitted for redistribution: " + result.notRedistributable() + NL + EXPORT_NOTICE + NL;
     }
 

@@ -6,6 +6,7 @@ import com.github.denrzv.repertorytranslator.domain.memory.ContextKeys;
 import com.github.denrzv.repertorytranslator.domain.memory.Evidence;
 import com.github.denrzv.repertorytranslator.domain.memory.EvidenceFlag;
 import com.github.denrzv.repertorytranslator.domain.memory.EvidenceId;
+import com.github.denrzv.repertorytranslator.domain.memory.InvalidationReason;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
@@ -13,7 +14,7 @@ import java.util.List;
 
 /**
  * Batched inserts of one staging revision. A flush executes evidence, then keys, then assessments, then
- * decisions, so foreign keys hold, and commits; per-evidence {@code seq} values are assigned in insertion order.
+ * decisions, then invalidations, so foreign keys hold, and commits; per-evidence {@code seq} values are assigned in insertion order.
  */
 final class SqliteMemoryWriter implements MemoryWriter {
 
@@ -33,6 +34,8 @@ final class SqliteMemoryWriter implements MemoryWriter {
     private static final String DECISION = "INSERT INTO memory_evidence_decision (evidence_id, seq, kind, reason,"
             + " decided_at, revision_id, source) SELECT ?1, COALESCE(MAX(seq), 0) + 1, ?2, ?3, ?4, ?5, ?6"
             + " FROM memory_evidence_decision WHERE evidence_id = ?1";
+    private static final String INVALIDATION = "INSERT INTO memory_evidence_invalidation (evidence_id, revision_id,"
+            + " snapshot_ref, reason) VALUES (?, ?, ?, ?)";
 
     private final Connection connection;
     private final long revision;
@@ -41,6 +44,7 @@ final class SqliteMemoryWriter implements MemoryWriter {
     private final PreparedStatement keys;
     private final PreparedStatement assessments;
     private final PreparedStatement decisions;
+    private final PreparedStatement invalidations;
     private int pending;
 
     SqliteMemoryWriter(Connection connection, long revision) {
@@ -51,10 +55,11 @@ final class SqliteMemoryWriter implements MemoryWriter {
             this.keys = connection.prepareStatement(KEY);
             this.assessments = connection.prepareStatement(ASSESSMENT);
             this.decisions = connection.prepareStatement(DECISION);
+            this.invalidations = connection.prepareStatement(INVALIDATION);
         } catch (SQLException e) {
             throw new IllegalStateException("cannot prepare memory writes", e);
         }
-        this.statements = List.of(evidence, keys, assessments, decisions);
+        this.statements = List.of(evidence, keys, assessments, decisions, invalidations);
     }
 
     @Override
@@ -122,6 +127,20 @@ final class SqliteMemoryWriter implements MemoryWriter {
             decisions.addBatch();
         } catch (SQLException e) {
             throw new IllegalStateException("cannot stage a decision", e);
+        }
+        count();
+    }
+
+    @Override
+    public void invalidation(String evidenceId, String snapshotRef, InvalidationReason reason) {
+        try {
+            invalidations.setString(1, evidenceId);
+            invalidations.setLong(2, revision);
+            invalidations.setString(3, snapshotRef);
+            invalidations.setString(4, reason.name());
+            invalidations.addBatch();
+        } catch (SQLException e) {
+            throw new IllegalStateException("cannot stage an invalidation", e);
         }
         count();
     }

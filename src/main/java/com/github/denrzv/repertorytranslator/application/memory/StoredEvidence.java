@@ -5,6 +5,7 @@ import com.github.denrzv.repertorytranslator.domain.memory.DecisionKind;
 import com.github.denrzv.repertorytranslator.domain.memory.Evidence;
 import com.github.denrzv.repertorytranslator.domain.memory.EvidenceFlag;
 import com.github.denrzv.repertorytranslator.domain.memory.EvidenceStatus;
+import com.github.denrzv.repertorytranslator.domain.memory.InvalidationReason;
 import com.github.denrzv.repertorytranslator.domain.memory.MatchEvidence;
 import java.util.Comparator;
 import java.util.EnumSet;
@@ -12,11 +13,15 @@ import java.util.List;
 import java.util.Set;
 
 /**
- * Evidence as seen at a revision R: the entry, its stored keys, and its assessments and decisions of published
- * revisions at or before R, each in per-evidence {@code seq} order.
+ * Evidence as seen at a revision R: the entry, its stored keys, its assessments and decisions of published
+ * revisions at or before R, each in per-evidence {@code seq} order, and its invalidation at or before R, or null.
  */
 public record StoredEvidence(Evidence evidence, long revision, ContextKeys keys, List<Assessment> assessments,
-        List<Decision> decisions) {
+        List<Decision> decisions, Invalidation invalidation) {
+
+    /** The recorded disagreement of the entry with its local snapshot (design D12). */
+    public record Invalidation(long revision, String snapshotRef, InvalidationReason reason) {
+    }
 
     /** The automatic flags of one evidence rule version. */
     public record Assessment(String rule, int seq, long revision, Set<EvidenceFlag> flags) {
@@ -50,7 +55,18 @@ public record StoredEvidence(Evidence evidence, long revision, ContextKeys keys,
 
     /** The effective status by status replay. */
     public EvidenceStatus status() {
-        return EvidenceStatus.replay(autoFlags(), decisions.stream().map(Decision::kind).toList());
+        return statusWith(decisions.stream().map(Decision::kind).toList());
+    }
+
+    /**
+     * The effective status after replaying {@code decisionKinds}. It fails closed: an invalidated entry, or one
+     * without any assessment, is {@code INVALIDATED} whatever its decisions.
+     */
+    public EvidenceStatus statusWith(List<DecisionKind> decisionKinds) {
+        if (invalidation != null || assessments.isEmpty()) {
+            return EvidenceStatus.INVALIDATED;
+        }
+        return EvidenceStatus.replay(autoFlags(), decisionKinds);
     }
 
     /** The resolver's view with the effective status, or with {@code override} when it is not null. */

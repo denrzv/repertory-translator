@@ -65,6 +65,14 @@ public final class TestImports {
         return rows;
     }
 
+    /** Runs one statement on the workspace database outside the application, as damage or an older writer would. */
+    public static void execute(Path workspace, String sql) throws SQLException {
+        try (Connection connection = DriverManager.getConnection("jdbc:sqlite:" + workspace.resolve("workspace.sqlite"));
+                Statement statement = connection.createStatement()) {
+            statement.execute(sql);
+        }
+    }
+
     /** {@link #rows} for callers that cannot throw {@link SQLException}. */
     public static List<String> rowsUnchecked(Path workspace, String sql) {
         try {

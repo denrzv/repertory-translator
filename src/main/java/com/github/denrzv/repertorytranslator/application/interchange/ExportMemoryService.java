@@ -5,6 +5,7 @@ import com.github.denrzv.repertorytranslator.application.importing.InvalidReques
 import com.github.denrzv.repertorytranslator.application.memory.MemoryQueries;
 import com.github.denrzv.repertorytranslator.application.memory.MemoryStorage;
 import com.github.denrzv.repertorytranslator.domain.memory.Evidence;
+import com.github.denrzv.repertorytranslator.domain.memory.EvidenceStatus;
 import com.github.denrzv.repertorytranslator.domain.source.DatasetId;
 import com.github.denrzv.repertorytranslator.domain.source.RightsDecision;
 import java.io.IOException;
@@ -47,7 +48,7 @@ public final class ExportMemoryService {
             counted.forEach(r -> { });
             String sha256 = bundles.write(output, counted.exported,
                     new Selection(queries, revision, sources, narrow), beforePublish);
-            return new ExportResult(output, revision, counted.exported, counted.excluded,
+            return new ExportResult(output, revision, counted.exported, counted.excluded, counted.invalidated,
                     counted.notRedistributable, sha256);
         }
     }
@@ -61,6 +62,7 @@ public final class ExportMemoryService {
         private final NarrowScope narrow;
         private long exported;
         private long excluded;
+        private long invalidated;
         private long notRedistributable;
 
         Selection(MemoryQueries queries, long revision, Set<DatasetId> sources, NarrowScope narrow) {
@@ -74,10 +76,15 @@ public final class ExportMemoryService {
         public void forEach(Consumer<BundleRecord> consumer) {
             exported = 0;
             excluded = 0;
+            invalidated = 0;
             notRedistributable = 0;
             queries.forEachEvidence(revision, stored -> {
                 Evidence evidence = stored.evidence();
                 if (!sources.isEmpty() && !sources.contains(evidence.location().dataset())) {
+                    return;
+                }
+                if (stored.status() == EvidenceStatus.INVALIDATED) {
+                    invalidated++;
                     return;
                 }
                 narrow.apply(evidence.reuseScope()).ifPresentOrElse(scope -> {

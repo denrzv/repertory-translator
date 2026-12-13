@@ -137,6 +137,30 @@ class MemoryCliTest {
     }
 
     @Test
+    void snapshotImportReportsTheEvidenceItInvalidates() {
+        Path source = dir.resolve("source");
+        TestMemory.importMemoryFixture(MEM_A, source, "cross-dataset-reuse=permitted");
+        TestMemory.build(MEM_A, source);
+        Path bundle = dir.resolve("permitted.jsonl");
+        assertThat(run(MEMORY, "export", "--output", bundle, WORKSPACE, source).exit()).isZero();
+        assertThat(run(MEMORY, "import", "--input", bundle, WORKSPACE, ws).exit()).isZero();
+        Object[] importA = {"import", "--adapter", "jsonl", DATASET, MEM_A, "--input",
+            TestMemory.MEMORY.resolve(MEM_A + ".jsonl"), WORKSPACE, ws, JSON};
+
+        Run imported = run(importA);
+
+        assertThat(imported.exit()).as(imported.err()).isZero();
+        JsonNode reconciliation = imported.json().get("memoryReconciliation");
+        assertThat(reconciliation.get("revision").asLong()).isEqualTo(2);
+        assertThat(reconciliation.get("invalidated").asLong()).isEqualTo(12);
+        assertThat(run(MEMORY, "status", WORKSPACE, ws, JSON).json().get("byStatus").get("INVALIDATED").asLong())
+                .isEqualTo(12);
+        Run again = run(importA);
+        assertThat(again.json().has("memoryReconciliation")).as("already registered: nothing to reconcile")
+                .isFalse();
+    }
+
+    @Test
     void jsonlRowsCarryTheirOwnProvenance() {
         memA();
         assertThat(run(MEMORY, "policy", "set", DATASET, MEM_A, "--cap", "text=suggestion", "--reason", "pin",
