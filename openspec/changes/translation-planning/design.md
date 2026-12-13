@@ -75,7 +75,7 @@ These figures come from the opt-in M2 run (`SynthesisLocalSnapshotIT` on the lic
   - `VolumeModel` (per-item component code points)
   - `RequestGrouper`, `TokenModel`, `VerificationPopulation`
   - `Estimator` (`estimate-v1`)
-  - `CostLine` (a known amount, `ZERO_NO_OPERATIONS`, or `UNKNOWN` with a reason)
+  - `CostLine` (a known amount, `ZERO_NO_OPERATIONS`, `BLOCKED_BY_RIGHTS`, or `UNKNOWN` with a reason)
 - **`application.planning`**:
   - `PlanService` (`preview` and `create` share `computePlan`)
   - `PlanQueryService` (`show` and `list`)
@@ -213,7 +213,7 @@ Operations that do not apply to a route are `NOT_APPLICABLE` (for example, remot
 
 Cross-dataset reuse is a different right. Evidence that the lookup may *use* for a row (its reuse scope permits the dataset) can still be forbidden to *transmit*. Such evidence keeps influencing the local decision and route, but its forms are excluded from the effective input.
 
-**Estimation hypothesis.** A snapshot that is not permitted would make every remote operation blocked, and the estimate useless. Effective inputs and estimates are therefore computed as if the target snapshot's external processing were `PERMITTED`. Evidence entries from the target snapshot carry the same rights as the snapshot (M2 enforces this), so they follow the same hypothesis. Evidence from every other snapshot or bundle uses its recorded right. The report names this basis (`TARGET_SNAPSHOT_AUTHORIZATION_ASSUMED`) whenever the target snapshot is not permitted, and every output that shows such an estimate repeats, in the same section, that the plan is not dispatchable and that the estimate grants no permission to send. The hypothesis was chosen over the alternatives on purpose: strict evaluation would turn every blocked operation into `ZERO_NO_OPERATIONS`, which reads as "free", and withholding estimates would leave every real plan, including the requested real-snapshot cost evidence, without figures. Whether to accept it is an explicit review question.
+**Estimation hypothesis.** A snapshot that is not permitted would make every remote operation blocked, and the estimate useless. Effective inputs and estimates are therefore computed as if the target snapshot's external processing were `PERMITTED`. Evidence entries from the target snapshot carry the same rights as the snapshot (M2 enforces this), so they follow the same hypothesis. Evidence from every other snapshot or bundle uses its recorded right. The report names this basis (`TARGET_SNAPSHOT_AUTHORIZATION_ASSUMED`) whenever the target snapshot is not permitted, and every output that shows such an estimate repeats, in the same section, that the plan is not dispatchable and that the estimate grants no permission to send. The hypothesis was chosen over the alternatives on purpose: strict evaluation would turn every blocked operation into `ZERO_NO_OPERATIONS`, which reads as "free", and withholding estimates would leave every real plan, including the requested real-snapshot cost evidence, without figures. The reviewer accepted it with these invariants: hypothetical estimates never grant dispatch authorization; recorded rights and item eligibility are unchanged; evidence from other snapshots keeps its rights; `ZERO_NO_OPERATIONS` means genuinely absent operations, never permission blocks; and real datasets are never registered with artificial `PERMITTED` rights to obtain estimates.
 
 **Plan level.** The plan is `dispatchable` when it has at least one `PROVIDER` item and every `PROVIDER` item's remote translation is `ELIGIBLE`. Otherwise it records the reason: `NO_PROVIDER_ITEMS` (including memory-only plans) or `EXTERNAL_PROCESSING_NOT_PERMITTED`. The report also counts items per operation and eligibility value.
 
@@ -285,9 +285,10 @@ Each repair attempt is one repair operation and one verification of the repaired
 - `TOKEN`: input tokens = `ceil(input code points / codePointsPerToken) + requestOverheadTokens × requests + itemOverheadTokens × items`. Output tokens = `ceil(OUTPUT code points / codePointsPerToken) + outputTokensPerItem × items`; the verification output is `outputTokensPerItem × items` only. Cost = input tokens × input price + output tokens × output price, per million.
 
 **Zero, known and unknown.** Each cost line is evaluated in this order:
-1. If its operation count is 0 from the known inputs alone, the line is `ZERO_NO_OPERATIONS`. It has no currency and needs no price or assumption. Examples: every provider line of a memory-only plan; verification with `N = 0`; repair with `maxRepairAttempts` 0.
-2. Otherwise, if any price, role, assumption or batching limit the line needs is missing, the line is `UNKNOWN` with every missing name as a reason (`NO_PROFILE`, `NO_ROLE:<role>`, `MISSING_ASSUMPTION:<name>`, `MISSING_BATCHING:<name>`).
-3. Otherwise it is a known amount in the role's currency.
+1. If no operation exists at all, neither eligible nor blocked by rights, the line is `ZERO_NO_OPERATIONS`. It has no currency and needs no price or assumption. Examples: every provider line of a memory-only plan (the mode, not a right, removes them); verification with no `PROVIDER` or `MEMORY` items; repair with `maxRepairAttempts` 0.
+2. If operations exist but every one is blocked by rights, the line is `BLOCKED_BY_RIGHTS`, with the blocked count and reasons and no currency. A permission block is never reported as zero. When only some subjects are blocked, the line is costed over the eligible ones and states the count it excludes.
+3. Otherwise, if any price, role, assumption or batching limit the line needs is missing, the line is `UNKNOWN` with every missing name as a reason (`NO_PROFILE`, `NO_ROLE:<role>`, `MISSING_ASSUMPTION:<name>`, `MISSING_BATCHING:<name>`).
+4. Otherwise it is a known amount in the role's currency.
 
 Volumes follow the same rule: a code-point component that needs `outputCodePointRatio` is `UNKNOWN` without it, while the other components are still reported. The conservative scenario needs no shares, so it can be known while the expected scenario is unknown.
 
@@ -455,7 +456,7 @@ The preview never opens a write transaction. It needs V004 to read plans; on an 
   - **Sleep preview by its chapter ID**, read from `source_chapter` by name in the test. Report it next to the discovery figures (587 gaps, 9,206 code points).
   - **Source integrity.** Assert that the input SHA-256 and the content digest are unchanged.
 
-  It prints counts, amounts and timings only, never row content, and sets no performance thresholds.
+  The real snapshot is imported with its actual recorded rights, never with artificial `PERMITTED` rights; its estimates use the estimation hypothesis. It prints counts, amounts and timings only, never row content, and sets no performance thresholds.
 
 ## Risks / Trade-offs
 

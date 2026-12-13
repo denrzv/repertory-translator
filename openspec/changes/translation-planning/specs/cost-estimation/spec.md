@@ -150,7 +150,7 @@ A missing assumption SHALL make the role's tokens and cost `UNKNOWN` with the as
 - **AND** the code-point components are still reported
 
 ### Requirement: Verification population
-The verification population `N` SHALL be the number of distinct verification subjects: one per distinct `PROVIDER` effective input and one per distinct unit and reused form of `MEMORY` items, counting only subjects whose remote verification is not blocked under the estimation hypothesis. Blocked subjects SHALL be counted by reason. `N` SHALL never exceed the number of scheduled `PROVIDER` and `MEMORY` items.
+The verification population `N` SHALL be the number of distinct verification subjects: one per distinct `PROVIDER` effective input and one per distinct unit and reused form of `MEMORY` items, counting only subjects whose remote verification is not blocked under the estimation hypothesis. Blocked subjects SHALL be counted by reason, and every verification and repair line SHALL state the count it excludes. `N` SHALL never exceed the number of scheduled `PROVIDER` and `MEMORY` items.
 
 #### Scenario: Memory item with non-transmittable evidence
 - **GIVEN** one `PROVIDER` item and one `MEMORY` item whose reused form is supported by evidence whose external processing is `DENIED`
@@ -238,11 +238,16 @@ For a count `C` of verification or repair operations over `N` subjects, each com
 
 ### Requirement: Zero, known and unknown cost lines
 Each cost line SHALL be evaluated in this order:
-1. `ZERO_NO_OPERATIONS`, without currency, when its operation count is 0 from the known inputs alone
-2. `UNKNOWN`, listing every missing role, price, assumption or batching limit it needs
-3. otherwise a known amount in the role's currency
+1. `ZERO_NO_OPERATIONS`, without currency, when no operation exists at all, neither eligible nor blocked by rights
+2. `BLOCKED_BY_RIGHTS`, without currency and with the blocked count and reasons, when every operation is blocked by rights
+3. `UNKNOWN`, listing every missing role, price, assumption or batching limit it needs
+4. otherwise a known amount in the role's currency
 
-A total SHALL be `UNKNOWN` when any of its lines is `UNKNOWN`, and the report SHALL also give the known partial sum. `ZERO_NO_OPERATIONS` lines SHALL add nothing to any currency total.
+#### Scenario: Blocked operations are not zero
+- **GIVEN** a plan whose only scheduled items are `MEMORY` items whose reused forms are supported by evidence with external processing `DENIED`
+- **WHEN** it is previewed with a fully priced profile
+- **THEN** the verification lines are `BLOCKED_BY_RIGHTS` with the blocked subject count and reason `EVIDENCE_EXTERNAL_PROCESSING_NOT_PERMITTED`
+- **AND** no verification line is `ZERO_NO_OPERATIONS`
 
 #### Scenario: No profile
 - **WHEN** a plan with provider items is previewed without `--profile`
@@ -253,6 +258,14 @@ A total SHALL be `UNKNOWN` when any of its lines is `UNKNOWN`, and the report SH
 - **WHEN** a memory-only plan is previewed without `--profile`
 - **THEN** every translation, verification and repair line is `ZERO_NO_OPERATIONS`
 - **AND** no total is `UNKNOWN`
+
+### Requirement: Cost totals with unknown, zero and blocked lines
+A total SHALL be `UNKNOWN` when any of its lines is `UNKNOWN`, and the report SHALL also give the known partial sum. `ZERO_NO_OPERATIONS` and `BLOCKED_BY_RIGHTS` lines SHALL add nothing to any currency total.
+
+#### Scenario: Unknown line in a total
+- **GIVEN** a known translation cost of `20.000000` EUR and an `UNKNOWN` repair line in `EUR`
+- **WHEN** the expected `EUR` total is reported
+- **THEN** it is `UNKNOWN` with a known partial sum of `20.000000`
 
 ### Requirement: Expected and conservative scenarios
 The report SHALL give an `EXPECTED` scenario from the shares and a `CONSERVATIVE` scenario in which every subject is verified and repaired `maxRepairAttempts` times. Translation lines SHALL be the same in both. The conservative scenario SHALL NOT need `highRiskShare` or `repairShare`. The report SHALL state that neither scenario is a guaranteed bound on billing.
@@ -298,7 +311,7 @@ Every estimate SHALL name rule `estimate-v1` and the profile digest. It SHALL st
 - **THEN** the estimate object names `estimate-v1`, the profile SHA-256, `basis` `ESTIMATE_NOT_BILL` and `NOT_A_BILLING_BOUND`
 
 ### Requirement: Hypothetical estimates are not permission
-When the target snapshot does not permit external processing, estimates SHALL be computed as if it did, and the estimate SHALL state `dispatchHypothesis` `TARGET_SNAPSHOT_AUTHORIZATION_ASSUMED`. Every output that shows such an estimate SHALL show, in the same section, that the plan is not dispatchable with its reason and that the estimate grants no permission to send data. Evidence from other snapshots SHALL keep its recorded rights.
+When the target snapshot does not permit external processing, estimates SHALL be computed as if it did, without changing any recorded right or item eligibility, and the estimate SHALL state `dispatchHypothesis` `TARGET_SNAPSHOT_AUTHORIZATION_ASSUMED`. Every output that shows such an estimate SHALL show, in the same section, that the plan is not dispatchable with its reason and that the estimate grants no permission to send data. Evidence from other snapshots SHALL keep its recorded rights.
 
 #### Scenario: Estimate for a snapshot with unknown rights
 - **GIVEN** a snapshot imported without `--rights` and a fully priced profile
