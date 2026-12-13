@@ -203,10 +203,16 @@ The conservative scenario SHALL use `V = N`.
 - **THEN** `H` is 990, `S` is 10 and `V` is 1,000
 
 #### Scenario: Empty population
-- **GIVEN** a plan whose verification population is 0
+- **GIVEN** a plan with no verification subject at all, neither eligible nor blocked by rights
 - **WHEN** it is previewed with or without a profile
 - **THEN** `V`, `R` and `A` are 0 in both scenarios
 - **AND** every verification and repair line is `ZERO_NO_OPERATIONS`
+
+#### Scenario: Population emptied by rights
+- **GIVEN** a plan whose every verification subject is blocked by rights
+- **WHEN** it is previewed with a fully priced profile
+- **THEN** `N`, `V`, `R` and `A` are 0 in both scenarios
+- **AND** every verification and repair line is `BLOCKED_BY_RIGHTS`, never `ZERO_NO_OPERATIONS`
 
 ### Requirement: Repair counts
 The expected scenario SHALL use repaired `R = ceil(repairShare × V)` and attempts `A = R × maxRepairAttempts`. The conservative scenario SHALL use `R = N` and `A = N × maxRepairAttempts`. Each attempt SHALL be estimated as one repair operation and one verification of the repaired output. `maxRepairAttempts` SHALL be 0, 1 or 2.
@@ -267,6 +273,15 @@ A total SHALL be `UNKNOWN` when any of its lines is `UNKNOWN`, and the report SH
 - **WHEN** the expected `EUR` total is reported
 - **THEN** it is `UNKNOWN` with a known partial sum of `20.000000`
 
+### Requirement: Totals disclose blocked work
+Each scenario total SHALL state its workload coverage: `COMPLETE` when no line is `BLOCKED_BY_RIGHTS` and no line excludes blocked subjects, otherwise `PARTIAL` with the blocked operation and excluded subject counts by role and reason. A `PARTIAL` total SHALL be labeled as the cost of the eligible work only, never as the cost of the requested workload.
+
+#### Scenario: Partially blocked verification
+- **GIVEN** a fully priced profile, one `PROVIDER` item and one `MEMORY` item whose reused form is supported by evidence with external processing `DENIED`
+- **WHEN** a plan is previewed with `--json`
+- **THEN** each scenario total states coverage `PARTIAL` with 1 excluded verification subject and reason `EVIDENCE_EXTERNAL_PROCESSING_NOT_PERMITTED`
+- **AND** the text output labels the totals as covering eligible work only
+
 ### Requirement: Expected and conservative scenarios
 The report SHALL give an `EXPECTED` scenario from the shares and a `CONSERVATIVE` scenario in which every subject is verified and repaired `maxRepairAttempts` times. Translation lines SHALL be the same in both. The conservative scenario SHALL NOT need `highRiskShare` or `repairShare`. The report SHALL state that neither scenario is a guaranteed bound on billing.
 
@@ -302,6 +317,14 @@ Costs SHALL be totaled per currency and scenario, in code-point order of the cur
 - **WHEN** the user passes `--budget 100`
 - **THEN** stderr names the expected `<CURRENCY>:<amount>` form
 - **AND** the process exits with code 2
+
+### Requirement: Budget over partial totals
+For a `PARTIAL` total, the budget result SHALL be `EXCEEDS` when the partial total already exceeds the amount, and otherwise `UNKNOWN` with reason `BLOCKED_WORK_EXCLUDED` and the excluded counts, never `WITHIN`.
+
+#### Scenario: Budget with blocked work
+- **GIVEN** a `PARTIAL` expected total of `5.000000` EUR
+- **WHEN** a plan is previewed with `--budget EUR:100.00`
+- **THEN** the expected budget result is `UNKNOWN` with reason `BLOCKED_WORK_EXCLUDED` and the excluded counts, not `WITHIN`
 
 ### Requirement: Estimates state their basis
 Every estimate SHALL name rule `estimate-v1` and the profile digest. It SHALL state that code points approximate provider-billed characters, that estimates are not bills and not billing bounds, and that provider billing rules are not verified until the provider adapters exist. Estimates SHALL be computed without network access and without provider-specific rules.

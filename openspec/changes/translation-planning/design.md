@@ -90,6 +90,10 @@ Dependency direction: `application.planning → application.memory` and `applica
 
 **Alternative:** put planning inside `application.memory`. Rejected, because planning owns its own lifecycle, tables and estimates.
 
+### Translation scope
+
+Plans translate rubric and symptom labels only: the rows of the snapshot. Remedy names, remedy abbreviations, native identifiers, grades and rubric-remedy relationships never become items, units or effective-input content, and planning never writes to their tables. `source_remedy_link` is read only to flag rows for the remedy-linked projection.
+
 ### D2 — Computing a plan
 
 `computePlan` is a pure pipeline over streamed rows. It runs the same way for preview and create.
@@ -323,6 +327,8 @@ Volumes follow the same rule: a code-point component that needs `outputCodePoint
 ```
 
 **Optional sections.** Every section and field is optional at parse time, so a partial profile is valid. A missing value makes the lines that need it `UNKNOWN` (rule 2 above). A present but malformed value is rejected (exit 3): wrong type, a share outside 0–1, `maxRepairAttempts` above 2, `outputCodePointRatio` or `codePointsPerToken` not positive, a `billedComponents` value that is not a component of that role, or a duplicate component. `tokens` is only allowed on `TOKEN` roles and `billedComponents` only on `CHARACTER` roles.
+
+**Workload coverage.** Each scenario total states `COMPLETE` or `PARTIAL`. It is `PARTIAL` when a line is `BLOCKED_BY_RIGHTS` or excludes blocked subjects, and it then lists the blocked and excluded counts by role and reason and is labeled as the cost of eligible work only. A budget comparison over a `PARTIAL` total gives `EXCEEDS` only if the partial total already exceeds the budget; otherwise `UNKNOWN` with reason `BLOCKED_WORK_EXCLUDED`. A partial estimate is never presented as the cost of the whole requested workload.
 
 **Monetary arithmetic.** All money uses `BigDecimal` with exact multiplication. Each cost line is rounded up (`RoundingMode.CEILING`) to scale 6. Totals are sums of the rounded lines per currency and scenario, so they are reproducible. A total is `UNKNOWN` when any of its lines is `UNKNOWN`, and the report also gives the known partial sum.
 

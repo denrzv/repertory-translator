@@ -390,6 +390,15 @@ Rendering changes SHALL use a new report format version; stored reports are neve
 - **WHEN** the user runs `plan preview --jsonl` with the same inputs and `plan show --plan <id> --jsonl`
 - **THEN** both outputs are byte-identical
 
+### Requirement: Translation scope limited to labels
+Plans SHALL schedule only rubric and symptom labels, the rows of the snapshot. Remedy names, remedy abbreviations, native identifiers, grades and rubric-remedy relationships SHALL never become plan items, translation units or effective-input content, and SHALL remain unchanged. Remedy links SHALL only be counted for the remedy-linked path projection.
+
+#### Scenario: Remedy data outside the plan
+- **GIVEN** a Synthesis fixture whose gap rows have remedy links with abbreviations and grades
+- **WHEN** a plan is created and shown with `--jsonl`
+- **THEN** no item, unit or effective input contains a remedy name, abbreviation or grade
+- **AND** the remedy and rubric-remedy link tables have the same rows as before
+
 ### Requirement: Source and memory untouched by planning
 Planning SHALL NOT modify source files, snapshot rows, memory evidence, decisions, policies or glossary entries. The input SHA-256 and content digest of the snapshot SHALL be unchanged after `plan create`.
 
