@@ -3,6 +3,7 @@ package com.github.denrzv.repertorytranslator.bootstrap;
 import static com.github.denrzv.repertorytranslator.bootstrap.CliCommandsTest.run;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.github.denrzv.repertorytranslator.support.InterruptedBuild;
 import com.github.denrzv.repertorytranslator.support.TestImports;
 import com.github.denrzv.repertorytranslator.support.TestMemory;
 import com.github.denrzv.repertorytranslator.support.WorkspaceLockHolder;
@@ -36,8 +37,9 @@ class MemoryLifecycleIT {
     private static final String PUBLISHED = "SELECT * FROM memory_revision WHERE status = 'PUBLISHED'"
             + " ORDER BY revision_id";
     private static final String EVIDENCE = "SELECT * FROM memory_evidence ORDER BY evidence_id";
+    private static final String MEM_FLAT = "mem-flat";
     private static final String HELD_EVIDENCE = "SELECT count(*) FROM memory_evidence WHERE dataset_id = '"
-            + WorkspaceLockHolder.MEMORY_DATASET + "'";
+            + MEM_FLAT + "'";
     private static final String STAGED_SNAPSHOTS = "SELECT count(*) FROM dataset_snapshot WHERE status = 'STAGING'";
     private static final String TREE_INPUT = "src/test/resources/fixtures/jsonl/tree.jsonl";
 
@@ -54,9 +56,18 @@ class MemoryLifecycleIT {
     }
 
     private static Process startHolder(String... args) throws Exception {
+        return start(WorkspaceLockHolder.class, args);
+    }
+
+    /** Starts a real build that stops after its first committed batch, holding the lock, and waits for it. */
+    private static Process startInterruptedBuild(Path workspace, String dataset, String rule) throws Exception {
+        return start(InterruptedBuild.class, workspace.toString(), dataset, rule);
+    }
+
+    private static Process start(Class<?> main, String... args) throws Exception {
         String nativeAccess = System.getProperty("test.classpath.native.arg", "--enable-native-access=ALL-UNNAMED");
         List<String> command = new ArrayList<>(List.of(JAVA, nativeAccess, "-cp",
-                System.getProperty("java.class.path"), WorkspaceLockHolder.class.getName()));
+                System.getProperty("java.class.path"), main.getName()));
         command.addAll(List.of(args));
         Process holder = new ProcessBuilder(command).redirectError(ProcessBuilder.Redirect.INHERIT).start();
         BufferedReader reader = new BufferedReader(new InputStreamReader(holder.getInputStream(),
@@ -68,7 +79,7 @@ class MemoryLifecycleIT {
                 throw new java.io.UncheckedIOException(e);
             }
         }).get(60, TimeUnit.SECONDS);
-        assertThat(line).as("holder signalled readiness").startsWith("READY ");
+        assertThat(line).as("process signalled readiness").startsWith("READY");
         return holder;
     }
 
@@ -128,37 +139,47 @@ class MemoryLifecycleIT {
 
     @Test
     void killedBuildIsIgnoredByReadsAndRecoveredByTheNextBuild() throws Exception {
-        String lookup = run("memory", "lookup", "--dataset", MEM_A, WORKSPACE, ws, "--jsonl").out();
+        TestMemory.importMemoryFixture(MEM_FLAT, ws);
+        String lookup = run("memory", "lookup", "--dataset", MEM_FLAT, WORKSPACE, ws, "--jsonl").out();
         List<String> published = TestImports.rows(ws, PUBLISHED);
         List<String> evidence = TestImports.rows(ws, EVIDENCE);
-        Process holder = startHolder(ws.toString(), "memory");
+        Process build = startInterruptedBuild(ws, MEM_FLAT, "tm-evidence-v1");
         try {
-            assertThat(TestImports.rows(ws, STAGING)).containsExactly("1");
-            assertThat(TestImports.rows(ws, HELD_EVIDENCE)).containsExactly("1");
-            assertThat(run("memory", "lookup", "--dataset", MEM_A, WORKSPACE, ws, "--jsonl").out())
+            assertThat(TestImports.rows(ws, STAGING)).as("the real build committed a staged batch")
+                    .containsExactly("1");
+            assertThat(TestImports.rows(ws, HELD_EVIDENCE)).isNotEqualTo(List.of("0"));
+            assertThat(run("memory", "lookup", "--dataset", MEM_FLAT, WORKSPACE, ws, "--jsonl").out())
                     .as("lookup ignores staged rows").isEqualTo(lookup);
             assertThat(run("memory", "status", WORKSPACE, ws, "--json").json().get("evidence").asLong())
                     .isEqualTo(evidence.size());
+            CliCommandsTest.Run refused = run("memory", "build", "--dataset", MEM_FLAT, WORKSPACE, ws);
+            assertThat(refused.exit()).as("a build fails while another process holds the lock").isEqualTo(3);
         } finally {
-            kill(holder);
+            kill(build);
         }
-
-        CliCommandsTest.Run build = run("memory", "build", "--dataset", MEM_A, WORKSPACE, ws, "--json");
-
-        assertThat(build.exit()).as(build.err()).isZero();
-        assertThat(build.json().get("published").asBoolean()).isFalse();
-        assertThat(TestImports.rows(ws, STAGING)).containsExactly("0");
-        assertThat(TestImports.rows(ws, HELD_EVIDENCE)).containsExactly("0");
         assertThat(TestImports.rows(ws, PUBLISHED)).isEqualTo(published);
-        assertThat(TestImports.rows(ws, EVIDENCE)).isEqualTo(evidence);
-        assertThat(ws.resolve("tmp").toFile().list()).isEmpty();
+
+        CliCommandsTest.Run rebuilt = run("memory", "build", "--dataset", MEM_FLAT, WORKSPACE, ws, "--json");
+
+        assertThat(rebuilt.exit()).as(rebuilt.err()).isZero();
+        assertThat(rebuilt.json().get("revision").asLong()).as("the discarded revision ID is not reused")
+                .isEqualTo(3);
+        assertThat(TestImports.rows(ws, STAGING)).containsExactly("0");
+        assertThat(TestImports.rows(ws, "SELECT count(DISTINCT revision_id) FROM memory_evidence WHERE dataset_id"
+                + " = '" + MEM_FLAT + "'")).containsExactly("1");
+        assertThat(TestImports.rows(ws, "SELECT * FROM memory_evidence WHERE dataset_id = 'mem-a'"
+                + " ORDER BY evidence_id")).isEqualTo(evidence);
+        String[] temporary = ws.resolve("tmp").toFile().list();
+        assertThat(temporary == null ? new String[0] : temporary).isEmpty();
     }
 
     @Test
     void memoryStagingIsRecoveredByASnapshotImport() throws Exception {
+        TestMemory.importMemoryFixture(MEM_FLAT, ws);
         List<String> published = TestImports.rows(ws, PUBLISHED);
         List<String> evidence = TestImports.rows(ws, EVIDENCE);
-        kill(startHolder(ws.toString(), "memory"));
+        kill(startInterruptedBuild(ws, MEM_FLAT, "tm-evidence-v1"));
+        assertThat(TestImports.rows(ws, STAGING)).containsExactly("1");
 
         CliCommandsTest.Run imported = run("import", "--adapter", "jsonl", "--dataset", "demo", "--input",
                 TREE_INPUT, WORKSPACE, ws);
@@ -193,13 +214,14 @@ class MemoryLifecycleIT {
         String id = evidenceOf("snr");
         assertThat(run("memory", "evidence", "reject", "--evidence", id, REASON, "wrong", WORKSPACE, ws).exit())
                 .isZero();
-        String assessments = "SELECT evidence_rule FROM memory_evidence_assessment WHERE evidence_id = '" + id
-                + "' ORDER BY seq";
-        kill(startHolder(ws.toString(), "reassess", id));
-        assertThat(TestImports.rows(ws, assessments)).containsExactly("tm-evidence-v1",
-                WorkspaceLockHolder.TEST_RULE);
-        assertThat(run("memory", "status", WORKSPACE, ws, "--json").json().get("byStatus").get("REJECTED").asLong())
-                .isEqualTo(1);
+        JsonNodeCounts before = counts();
+        String testRule = "SELECT count(*) FROM memory_evidence_assessment WHERE evidence_rule = '"
+                + InterruptedBuild.TEST_RULE + "'";
+        kill(startInterruptedBuild(ws, MEM_A, InterruptedBuild.TEST_RULE));
+        assertThat(TestImports.rows(ws, testRule)).as("the real reassessment staged its assessments")
+                .isNotEqualTo(List.of("0"));
+        assertThat(TestImports.rows(ws, "SELECT count(*) FROM memory_evidence")).containsExactly("12");
+        assertThat(counts()).as("staged assessments are invisible").isEqualTo(before);
 
         CliCommandsTest.Run policy = run("memory", "policy", "set", "--dataset", MEM_A, "--cap", "text=hint",
                 REASON, "recover", WORKSPACE, ws, "--json");
@@ -207,9 +229,18 @@ class MemoryLifecycleIT {
         assertThat(policy.exit()).as(policy.err()).isZero();
         assertThat(policy.json().get("revision").asLong()).as("the discarded revision ID is not reused")
                 .isEqualTo(4);
-        assertThat(TestImports.rows(ws, assessments)).containsExactly("tm-evidence-v1");
+        assertThat(TestImports.rows(ws, testRule)).containsExactly("0");
         assertThat(TestImports.rows(ws, STAGING)).containsExactly("0");
-        assertThat(run("memory", "status", WORKSPACE, ws, "--json").json().get("byStatus").get("REJECTED").asLong())
-                .isEqualTo(1);
+        assertThat(counts()).isEqualTo(before);
+    }
+
+    /** Status counts as reported by {@code memory status}. */
+    private record JsonNodeCounts(String byStatus, String byFlag) {
+    }
+
+    private JsonNodeCounts counts() {
+        var json = run("memory", "status", WORKSPACE, ws, "--json").json();
+        assertThat(json.get("byStatus").get("REJECTED").asLong()).isEqualTo(1);
+        return new JsonNodeCounts(json.get("byStatus").toString(), json.get("byFlag").toString());
     }
 }
