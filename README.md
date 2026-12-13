@@ -8,7 +8,7 @@ Local-first CLI for Russian localization of English and German historical repert
 
 1. **M0 — Bootstrap Java 25 CLI and CI ([issue #1](https://github.com/denrzv/repertory-translator/issues/1)): complete.** The delivered behavior is specified in [`openspec/specs/`](openspec/specs) (`cli-contract`, `diagnostic-logging`, `architecture-boundaries`, `build-verification`). The change is archived at [`openspec/changes/archive/2026-12-12-bootstrap-java-cli`](openspec/changes/archive/2026-12-12-bootstrap-java-cli).
 2. **M1 — Import Synthesis and synthetic JSONL offline ([issue #2](https://github.com/denrzv/repertory-translator/issues/2)): complete.** The delivered behavior is specified in [`openspec/specs/`](openspec/specs) (`dataset-registry`, `workspace-storage`, `source-graph-validation`, `synthesis-source-adapter`, `jsonl-source-adapter`, `coverage-reporting`, and the updated `cli-contract`). The change is archived at [`openspec/changes/archive/2026-12-12-import-synthesis`](openspec/changes/archive/2026-12-12-import-synthesis).
-3. **Next: M2 — Build contextual translation memory and glossary ([issue #8](https://github.com/denrzv/repertory-translator/issues/8)).**
+3. **M2 — Build contextual translation memory and glossary ([issue #8](https://github.com/denrzv/repertory-translator/issues/8)): implemented, in review.** The change is [`openspec/changes/translation-memory`](openspec/changes/translation-memory); the rules are in [docs/translation-memory.md](docs/translation-memory.md).
 4. Follow the [roadmap](docs/roadmap.md) in milestone order. GitHub issue numbers reflect creation order.
 
 ## Build and run
@@ -69,16 +69,37 @@ java -jar $JAR coverage --dataset synthetic-tree --json
 - Diagnostics name the line, table, column or row identity of a problem, never label or source text.
 - Tests and CI use synthetic fixtures only. A licensed local Synthesis file can be checked with the opt-in test described in [docs/datasets.md](docs/datasets.md).
 
+## Translation memory and glossary
+
+Build evidence from the supplied labels of a published snapshot, then ask, row by row, whether it may be reused:
+
+```sh
+java -jar $JAR memory build --dataset synthetic-tree
+java -jar $JAR memory lookup --dataset synthetic-tree --jsonl           # one result per gap row
+java -jar $JAR memory evidence reject --evidence <id> --reason "wrong polarity" --preview
+java -jar $JAR memory policy set --dataset synthetic-tree --cap missing=suggestion --reason "reviewed sample"
+java -jar $JAR glossary candidates --dataset synthetic-tree --jsonl
+```
+
+- **Decisions.** Each row gets `REUSABLE`, `SUGGESTION`, `HINT`, `CONFLICT`, `NO_MATCH` or `QUARANTINED`, by the most specific context tier with usable evidence (exact path, chapter and parent, parent, text). A reuse decision describes evidence and context agreement only: it is not a human review or an accuracy judgment.
+- **Provenance and caps.** Evidence keeps its snapshot, row, literal upstream tag and rights. By default, labels tagged `path` may be reused, `parent+text` only suggested, and other or missing tags only hinted; `memory policy set` changes a dataset's caps without a rebuild.
+- **Rights.** Evidence may serve another dataset only when its snapshot was imported with `--rights cross-dataset-reuse=permitted`. Scopes can be narrowed, never broadened.
+- **Revisions.** Every change publishes a memory revision. `memory lookup --revision <n>` reproduces an earlier answer exactly. Decisions and policy versions are appended, never edited.
+- **Bundles.** `memory export --output <file>` writes a deterministic JSONL bundle outside the workspace and never replaces a file; `memory import --input <file>` validates it completely before writing and keeps or narrows scopes. A bundle is a local transfer file: its digest checks integrity only, and it must not be redistributed for entries whose redistribution right is not `PERMITTED`. Bundles contain source and label text, so never commit them.
+- **Glossary.** Candidates are reported, never stored. Approved entries (`glossary approve`, `retire`, `list --version <n>`) are versioned owner decisions and never count as memory evidence.
+
+Details: [docs/translation-memory.md](docs/translation-memory.md).
+
 ## CLI contract
 
-stdout carries command results only: help, version, import summaries and coverage reports. With `--json`, stdout holds exactly one JSON document. All diagnostics go to stderr, and nothing else is printed during an import.
+stdout carries command results only: help, version, summaries and reports. With `--json`, stdout holds exactly one JSON document; with `--jsonl` (memory lookup and glossary candidates), one JSON object per line. Passing both exits with code 2. All diagnostics go to stderr, and nothing else is printed during an import.
 
 | Exit code | Meaning |
 |---|---|
 | 0 | Success |
 | 1 | Unexpected internal failure |
-| 2 | Invalid usage: unknown or missing option, invalid dataset ID or rights, missing input file, unknown or ambiguous snapshot, changed metadata on re-import |
-| 3 | Rejected input or workspace: invalid source data or schema drift, a source that changed during import, a missing, locked, unsafe or incompatible workspace |
+| 2 | Invalid usage: unknown or missing option, invalid dataset ID or rights, missing input file, unknown or ambiguous snapshot, changed metadata on re-import, unknown row key, evidence, glossary entry or memory revision, an existing export output or one inside the workspace, a duplicate active glossary entry |
+| 3 | Rejected input or workspace: invalid source data or schema drift, a source or bundle that changed during import, an invalid or inconsistent bundle, an export destination that appeared meanwhile, a missing, locked, unsafe or incompatible workspace |
 
 ### Diagnostics and credentials
 

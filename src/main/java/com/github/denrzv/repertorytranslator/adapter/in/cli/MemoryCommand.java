@@ -248,7 +248,8 @@ public final class MemoryCommand extends GroupCommand {
         String dataset;
 
         @Option(names = "--cap", required = true, paramLabel = "<class>=<none|suggestion|hint>",
-                description = "Cap of an upstream class: path, parent+text, text, unknown or missing (repeatable).")
+                description = "Cap of an upstream class: path, parent+text (or parent_text), text, unrecognized"
+                        + " or missing (repeatable).")
         List<String> caps = new ArrayList<>();
 
         @Option(names = "--reason", required = true, paramLabel = "<text>",
