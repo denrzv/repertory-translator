@@ -1,3 +1,4 @@
 V001__source_import.sql
 V002__translation_memory.sql
 V003__memory_invalidation.sql
+V004__translation_planning.sql

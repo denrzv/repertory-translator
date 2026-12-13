@@ -227,6 +227,33 @@ class CliJarIT {
     }
 
     @Test
+    void previewsAndCreatesAPlanOnTheSynthesisFixture(@TempDir Path data) throws Exception {
+        Path input = SynthesisFixture.base().patch("memory").buildIn(data);
+        String workspace = workDir.resolve("ws").toString();
+        String profile = Path.of("examples/estimate-profile.example.json").toAbsolutePath().toString();
+        assertThat(run(IMPORT, "--adapter", "synthesis", DATASET, "synthesis-fixture", "--input", input.toString(),
+                "--workspace", workspace).exitCode()).isZero();
+        assertThat(run("memory", "build", DATASET, "synthesis-fixture", "--workspace", workspace).exitCode())
+                .isZero();
+
+        Result preview = run("plan", "preview", DATASET, "synthesis-fixture", "--workspace", workspace,
+                "--profile", profile, JSON);
+        Result created = run("plan", "create", DATASET, "synthesis-fixture", "--workspace", workspace,
+                "--profile", profile, JSON);
+
+        assertThat(preview.exitCode()).as(preview.err()).isZero();
+        assertThat(preview.err()).isEmpty();
+        JsonNode plan = MAPPER.readTree(preview.out()).get("plan");
+        assertThat(plan.get("reportFormat").stringValue()).isEqualTo("tp-report-v1");
+        assertThat(plan.get("estimate").get("profileNote").stringValue()).contains("FICTITIOUS");
+        assertThat(created.exitCode()).as(created.err()).isZero();
+        assertThat(created.err()).isEmpty();
+        JsonNode summary = MAPPER.readTree(created.out());
+        assertThat(summary.get("status").stringValue()).isEqualTo("CREATED");
+        assertThat(summary.get("plan").get("planDigest")).isEqualTo(plan.get("planDigest"));
+    }
+
+    @Test
     void rejectedInputExitsThree() throws Exception {
         String input = Path.of("src/test/resources/fixtures/jsonl/error-wrong-type.jsonl").toAbsolutePath().toString();
 

@@ -30,6 +30,31 @@ public final class GlossaryService {
     }
 
     public GlossaryEntry approve(ApproveRequest request) {
+        GlossaryStore.NewEntry entry = newEntry(request);
+        return mutation.run(WorkspaceMutation.Target.existing(request.workspace()), storage::openGlossaryForWrite,
+                GlossaryStore::recoverAbandonedWork, (store, lock) -> {
+                    int current = store.currentVersion();
+                    checkApproval(store.entries(current), current, entry);
+                    return store.approve(entry);
+                });
+    }
+
+    /** {@code repertory glossary retire}; returns the new glossary version. */
+    public int retire(String entryId, String reason, Path workspace) {
+        checkRetireRequest(entryId, reason);
+        return mutation.run(WorkspaceMutation.Target.existing(workspace), storage::openGlossaryForWrite,
+                GlossaryStore::recoverAbandonedWork, (store, lock) -> {
+                    int current = store.currentVersion();
+                    checkRetirement(store.entries(current), current, entryId);
+                    return store.retire(entryId, reason);
+                });
+    }
+
+    /**
+     * Validates an approval request without reading the workspace. Shared with the glossary preview, so both
+     * refuse with the same diagnostic.
+     */
+    public static GlossaryStore.NewEntry newEntry(ApproveRequest request) {
         require(request.sourceLanguage(), "--source-language");
         require(request.targetLanguage(), "--target-language");
         require(request.sourceTerm(), "--source-term");
@@ -38,34 +63,31 @@ public final class GlossaryService {
             require(request.chapterContext(), "--chapter-context");
         }
         String dataset = request.dataset() == null ? null : SnapshotSelection.dataset(request.dataset()).value();
-        GlossaryStore.NewEntry entry = new GlossaryStore.NewEntry(request.sourceLanguage(), request.targetLanguage(),
-                request.sourceTerm(), request.targetTerm(), dataset, request.chapterContext(), request.note());
-        return mutation.run(WorkspaceMutation.Target.existing(request.workspace()), storage::openGlossaryForWrite,
-                GlossaryStore::recoverAbandonedWork, (store, lock) -> {
-                    int current = store.currentVersion();
-                    store.entries(current).stream().filter(e -> e.activeAt(current) && sameKey(e, entry)).findFirst()
-                            .ifPresent(e -> {
-                                throw new InvalidRequest("an active entry exists for this term (" + e.entryId()
-                                        + "); retire it first");
-                            });
-                    return store.approve(entry);
-                });
+        return new GlossaryStore.NewEntry(request.sourceLanguage(), request.targetLanguage(), request.sourceTerm(),
+                request.targetTerm(), dataset, request.chapterContext(), request.note());
     }
 
-    /** {@code repertory glossary retire}; returns the new glossary version. */
-    public int retire(String entryId, String reason, Path workspace) {
+    /** Refuses an approval when an active entry has the same key at {@code version}. Side-effect free. */
+    public static void checkApproval(List<GlossaryEntry> entries, int version, GlossaryStore.NewEntry entry) {
+        entries.stream().filter(e -> e.activeAt(version) && sameKey(e, entry)).findFirst().ifPresent(e -> {
+            throw new InvalidRequest("an active entry exists for this term (" + e.entryId() + "); retire it first");
+        });
+    }
+
+    /** Validates a retirement request without reading the workspace. */
+    public static void checkRetireRequest(String entryId, String reason) {
         require(entryId, "--entry");
         require(reason, "--reason");
-        return mutation.run(WorkspaceMutation.Target.existing(workspace), storage::openGlossaryForWrite,
-                GlossaryStore::recoverAbandonedWork, (store, lock) -> {
-                    int current = store.currentVersion();
-                    GlossaryEntry entry = store.entries(current).stream().filter(e -> e.entryId().equals(entryId))
-                            .findFirst().orElseThrow(() -> new InvalidRequest("unknown glossary entry " + entryId));
-                    if (!entry.activeAt(current)) {
-                        throw new InvalidRequest("glossary entry " + entryId + " is already retired");
-                    }
-                    return store.retire(entryId, reason);
-                });
+    }
+
+    /** Returns the entry to retire, or refuses an unknown or retired entry. Side-effect free. */
+    public static GlossaryEntry checkRetirement(List<GlossaryEntry> entries, int version, String entryId) {
+        GlossaryEntry entry = entries.stream().filter(e -> e.entryId().equals(entryId)).findFirst()
+                .orElseThrow(() -> new InvalidRequest("unknown glossary entry " + entryId));
+        if (!entry.activeAt(version)) {
+            throw new InvalidRequest("glossary entry " + entryId + " is already retired");
+        }
+        return entry;
     }
 
     /** {@code repertory glossary list}: the version read and the entries active at it. */

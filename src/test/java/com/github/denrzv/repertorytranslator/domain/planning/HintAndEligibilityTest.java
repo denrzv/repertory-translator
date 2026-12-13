@@ -83,4 +83,13 @@ class HintAndEligibilityTest {
                 .isEqualTo(DispatchEligibility.EXTERNAL_PROCESSING_NOT_PERMITTED);
         assertThat(DispatchEligibility.reason(ELIGIBLE)).isNull();
     }
+
+    @Test
+    void planLevelDispatchability() {
+        assertThat(DispatchEligibility.plan(3, 3)).isEqualTo(new DispatchEligibility.Plan(true, null));
+        assertThat(DispatchEligibility.plan(3, 2)).isEqualTo(new DispatchEligibility.Plan(false,
+                DispatchEligibility.EXTERNAL_PROCESSING_NOT_PERMITTED));
+        assertThat(DispatchEligibility.plan(0, 0)).as("memory-only plans and plans without provider items")
+                .isEqualTo(new DispatchEligibility.Plan(false, DispatchEligibility.NO_PROVIDER_ITEMS));
+    }
 }

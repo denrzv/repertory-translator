@@ -90,6 +90,14 @@ class ArchitectureRulesNonVacuityTest {
     }
 
     @Test
+    void planningRuleDetectsMemoryDependingOnPlanning() {
+        assertViolates(FIXTURE_RULES.planningIsDownstream(),
+                fixtures(fixtures.arch.application.memory.MemoryUsesPlanning.class,
+                        fixtures.arch.application.planning.PlanningService.class),
+                fixtures.arch.application.memory.MemoryUsesPlanning.class.getName());
+    }
+
+    @Test
     void springRuleDetectsSpringDependency() {
         assertViolates(FIXTURE_RULES.noSpring(), fixtures(ApplicationUsesSpring.class),
                 ApplicationUsesSpring.class.getName());

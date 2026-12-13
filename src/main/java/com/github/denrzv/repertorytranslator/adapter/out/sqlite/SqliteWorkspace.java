@@ -100,7 +100,7 @@ public final class SqliteWorkspace {
             List<Migration> pending = migrations.pending(connection);
             if (!pending.isEmpty()) {
                 throw new WorkspaceRejected("the workspace needs migration " + pending.getFirst().version()
-                        + "; run an import or a memory build to migrate it");
+                        + "; run an import, a memory build or plan create to migrate it");
             }
             return connection;
         } catch (SQLException e) {

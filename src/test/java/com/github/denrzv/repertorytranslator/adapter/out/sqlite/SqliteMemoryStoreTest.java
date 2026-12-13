@@ -65,7 +65,7 @@ class SqliteMemoryStoreTest {
         assertThat(dump(SOURCE_TABLES)).isEqualTo(before);
         assertThat(TestImports.rows(workspace, "PRAGMA foreign_key_check")).isEmpty();
         assertThat(TestImports.rows(workspace, "SELECT version FROM schema_migration")).containsExactly("1", "2",
-                "3");
+                "3", "4");
     }
 
     @Test
@@ -86,7 +86,7 @@ class SqliteMemoryStoreTest {
         assertThat(TestImports.rows(workspace, "SELECT count(*) FROM memory_evidence_invalidation"))
                 .containsExactly("0");
         assertThat(TestImports.rows(workspace, "SELECT version FROM schema_migration")).containsExactly("1", "2",
-                "3");
+                "3", "4");
     }
 
     @Test
@@ -245,7 +245,8 @@ class SqliteMemoryStoreTest {
         try (Connection connection = DriverManager.getConnection(
                 SqliteWorkspace.uri(workspace.resolve(SqliteWorkspace.DATABASE), "mode=rw"));
                 Statement statement = connection.createStatement()) {
-            for (String table : List.of("memory_evidence_invalidation", "glossary_retirement", "glossary_entry",
+            for (String table : List.of("plan_item", "effective_input", "translation_unit", "translation_plan",
+                    "memory_evidence_invalidation", "glossary_retirement", "glossary_entry",
                     "glossary_version",
                     "memory_evidence_policy", "memory_evidence_decision", "memory_evidence_key",
                     "memory_evidence_assessment", "memory_evidence", "memory_revision")) {

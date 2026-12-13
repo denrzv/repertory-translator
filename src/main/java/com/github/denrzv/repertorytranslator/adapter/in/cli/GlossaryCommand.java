@@ -1,5 +1,8 @@
 package com.github.denrzv.repertorytranslator.adapter.in.cli;
 
+import picocli.CommandLine.Mixin;
+import picocli.CommandLine.Model.CommandSpec;
+import picocli.CommandLine.ParameterException;
 import com.github.denrzv.repertorytranslator.application.glossary.CandidateReport;
 import com.github.denrzv.repertorytranslator.application.glossary.CandidateRequest;
 import com.github.denrzv.repertorytranslator.application.glossary.GlossaryService;
@@ -22,6 +25,30 @@ public final class GlossaryCommand extends GroupCommand {
 
     private static final String NL = System.lineSeparator();
     private static final String VERSION = "version";
+
+    /** {@code --preview} with its {@code --all-scopes} and {@code --jsonl} options (design D10). */
+    static final class PreviewOptions {
+
+        @Option(names = "--preview", description = "Report what the change would affect without writing anything.")
+        boolean preview;
+
+        @Option(names = "--all-scopes", description = CliOptions.ALL_SCOPES_DESCRIPTION + " With --preview only.")
+        boolean allScopes;
+
+        @Option(names = "--jsonl", description = "With --preview: print one JSON object per affected row.")
+        boolean jsonl;
+
+        /** Whether this is a preview; refuses preview options without {@code --preview} and both output formats. */
+        boolean check(CommandSpec spec, boolean json) {
+            if (!preview && (allScopes || jsonl)) {
+                throw new ParameterException(spec.commandLine(), "--all-scopes and --jsonl require --preview");
+            }
+            if (json && jsonl) {
+                throw new ParameterException(spec.commandLine(), "--json and --jsonl are mutually exclusive");
+            }
+            return preview;
+        }
+    }
 
     @Command(name = "candidates", mixinStandardHelpOptions = true,
             description = "Report recurring source terms with observed translations. Read only; nothing is stored.",
@@ -144,14 +171,22 @@ public final class GlossaryCommand extends GroupCommand {
         @Option(names = "--note", paramLabel = "<text>", description = "Note kept with the entry.")
         String note;
 
+        @Mixin
+        PreviewOptions preview = new PreviewOptions();
+
         public Approve(CliServices services) {
             super(services);
         }
 
         @Override
         String run() {
-            GlossaryEntry entry = services.glossary().approve(new GlossaryService.ApproveRequest(sourceLanguage,
-                    targetLanguage, sourceTerm, targetTerm, dataset, chapterContext, note, workspace));
+            GlossaryService.ApproveRequest request = new GlossaryService.ApproveRequest(sourceLanguage,
+                    targetLanguage, sourceTerm, targetTerm, dataset, chapterContext, note, workspace);
+            if (preview.check(spec, json)) {
+                return GlossaryPreviewRenderer.render(services.glossaryPreview().approve(request, preview.allScopes),
+                        json, preview.jsonl);
+            }
+            GlossaryEntry entry = services.glossary().approve(request);
             return json ? Json.write(entry(entry)) : "Approved glossary entry " + entry.entryId() + " in version "
                     + entry.approvedInVersion() + NL;
         }
@@ -168,12 +203,19 @@ public final class GlossaryCommand extends GroupCommand {
                 description = CliOptions.REASON_DESCRIPTION)
         String reason;
 
+        @Mixin
+        PreviewOptions preview = new PreviewOptions();
+
         public Retire(CliServices services) {
             super(services);
         }
 
         @Override
         String run() {
+            if (preview.check(spec, json)) {
+                return GlossaryPreviewRenderer.render(services.glossaryPreview().retire(entry, reason,
+                        preview.allScopes, workspace), json, preview.jsonl);
+            }
             int version = services.glossary().retire(entry, reason, workspace);
             if (json) {
                 ObjectNode node = Json.object();

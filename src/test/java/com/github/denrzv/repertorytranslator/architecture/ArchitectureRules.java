@@ -102,6 +102,13 @@ final class ArchitectureRules {
                 .as("network client APIs are used only in outbound adapters");
     }
 
+    /** Rule 4b: memory and glossary never depend on planning, which consumes them (translation-planning). */
+    ArchRule planningIsDownstream() {
+        return noClasses().that().resideInAnyPackage(pkg("application.memory"), pkg("application.glossary"))
+                .should().dependOnClassesThat().resideInAPackage(pkg("application.planning"))
+                .as("application.memory and application.glossary do not depend on application.planning");
+    }
+
     /** Rule 5: no Spring. */
     ArchRule noSpring() {
         return noClasses().should().dependOnClassesThat().resideInAnyPackage("org.springframework..")

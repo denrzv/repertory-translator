@@ -7,7 +7,7 @@ Use milestone order. Each issue describes a delivery outcome. Split large issues
 | M0 | [#1 Bootstrap Java 25 CLI and CI](https://github.com/denrzv/repertory-translator/issues/1) | `bootstrap-java-cli` |
 | M1 | [#2 Import Synthesis and synthetic JSONL offline](https://github.com/denrzv/repertory-translator/issues/2) | `import-synthesis` |
 | M2 | [#8 Build contextual translation memory and glossary](https://github.com/denrzv/repertory-translator/issues/8) | `translation-memory` |
-| M3 | [#9 Plan translation and estimate costs offline](https://github.com/denrzv/repertory-translator/issues/9) | `plan-translation` |
+| M3 | [#9 Plan translation and estimate costs offline](https://github.com/denrzv/repertory-translator/issues/9) | `translation-planning` |
 | M4 | [#3 Implement mock, DeepL and OpenAI provider adapters](https://github.com/denrzv/repertory-translator/issues/3) | `add-translation-providers` |
 | M5 | [#4 Implement resumable execution and budget accounting](https://github.com/denrzv/repertory-translator/issues/4) | `execute-translation-runs` |
 | M6 | [#5 Check translations and audit existing Russian labels](https://github.com/denrzv/repertory-translator/issues/5) | `check-localization-quality` |

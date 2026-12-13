@@ -1,5 +1,10 @@
 package com.github.denrzv.repertorytranslator.bootstrap;
 
+import com.github.denrzv.repertorytranslator.adapter.out.filesystem.JsonProfileReader;
+import com.github.denrzv.repertorytranslator.adapter.out.report.JsonReportCodec;
+import com.github.denrzv.repertorytranslator.application.planning.GlossaryPreviewService;
+import com.github.denrzv.repertorytranslator.application.planning.PlanQueryService;
+import com.github.denrzv.repertorytranslator.application.planning.PlanService;
 import com.github.denrzv.repertorytranslator.adapter.in.cli.CliServices;
 import com.github.denrzv.repertorytranslator.adapter.out.bundle.JsonlMemoryBundles;
 import com.github.denrzv.repertorytranslator.application.WorkspaceMutation;
@@ -119,6 +124,21 @@ final class CommandFactory implements IFactory {
         @Override
         public GlossaryService glossary() {
             return new GlossaryService(mutation(), storage());
+        }
+
+        @Override
+        public PlanService plans() {
+            return new PlanService(mutation(), storage(), new JsonProfileReader(), new JsonReportCodec());
+        }
+
+        @Override
+        public PlanQueryService planQueries() {
+            return new PlanQueryService(storage());
+        }
+
+        @Override
+        public GlossaryPreviewService glossaryPreview() {
+            return new GlossaryPreviewService(storage());
         }
     }
 }

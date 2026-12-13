@@ -49,7 +49,7 @@ public final class LookupService {
     }
 
     /** Resolves the revision to read: the requested published one, or the latest published, or 0. */
-    static long revision(MemoryQueries queries, Long requested) {
+    public static long revision(MemoryQueries queries, Long requested) {
         if (requested == null) {
             return queries.latestPublishedRevision();
         }

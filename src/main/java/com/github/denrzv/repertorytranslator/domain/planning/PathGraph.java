@@ -105,10 +105,16 @@ public final class PathGraph {
         return missing[row] == 0;
     }
 
-    /** Assumes gap {@code gap} filled and updates every row below it. */
+    /**
+     * Assumes gap {@code gap} filled and updates every row below it. A labeled row (scheduled in
+     * {@code translate-all}) is already filled, so filling it changes nothing.
+     */
     public void fill(int gap) {
-        if (!open[gap] || kinds[gap] == PathKind.UNRESOLVED) {
-            throw new IllegalArgumentException("row " + gap + " is not an open gap with a path");
+        if (kinds[gap] == PathKind.UNRESOLVED) {
+            throw new IllegalArgumentException("row " + gap + " has no path to fill");
+        }
+        if (!open[gap]) {
+            return;
         }
         open[gap] = false;
         Deque<Integer> stack = new ArrayDeque<>();
