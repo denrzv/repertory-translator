@@ -69,6 +69,24 @@ class BuildMemoryServiceTest {
     }
 
     @Test
+    void negativeSourceRowidsAreBuiltAndLookedUpInSourceOrder() throws IOException, SQLException {
+        Path input = SynthesisFixture.base().patch("negative-rowid")
+                .buildIn(Files.createDirectories(directory.resolve("data")));
+        Path workspace = directory.resolve("ws");
+        TestImports.importFile("synthesis", SYNTHESIS, input, workspace);
+
+        TestMemory.build(SYNTHESIS, workspace);
+
+        String minRow = "r" + Long.MIN_VALUE;
+        assertThat(TestImports.rows(workspace, "SELECT row_key FROM memory_evidence WHERE native_id IN (600, 601, 602)"
+                + " ORDER BY native_id")).containsExactly(minRow, "r-2", "r-1");
+        List<String> looked = TestMemory.lookupAll(SYNTHESIS, workspace).rows().stream()
+                .map(LookupRow::rowKey).toList();
+        assertThat(looked).containsSubsequence(minRow, "r-2", "r-1", "r2");
+        assertThat(looked.getFirst()).isEqualTo(minRow);
+    }
+
+    @Test
     void blankLabelIsSkipped() throws IOException, SQLException {
         Path workspace = synthesisWorkspace(directory);
         TestMemory.build(SYNTHESIS, workspace);

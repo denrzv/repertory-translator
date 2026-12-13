@@ -56,11 +56,16 @@ class SqliteMemoryQueries implements MemoryQueries {
             + " e.rights_external_processing, e.rights_cross_dataset_reuse, e.rights_redistribution";
     private static final String EVIDENCE = "SELECT " + EVIDENCE_COLUMNS + " FROM memory_evidence e"
             + PUBLISHED_AT.formatted("e");
-    private static final String SOURCE_ROWS = "SELECT r.row_key, r.native_id, r.scope, p.kind, p.ancestors_json,"
-            + " p.eligibility, r.source_text, r.supplied_ru, r.supplied_ru_source, r.source_position,"
+    private static final String SOURCE_ROWS_SELECT = "SELECT r.row_key, r.native_id, r.scope, p.kind,"
+            + " p.ancestors_json, p.eligibility, r.source_text, r.supplied_ru, r.supplied_ru_source, r.source_position,"
             + " p.quarantine_reasons_json"
             + " FROM source_rubric r JOIN rubric_path p ON p.snapshot_id = r.snapshot_id AND p.row_key = r.row_key"
-            + " WHERE r.snapshot_id = ? AND r.source_position > ? ORDER BY r.source_position LIMIT " + 5_000;
+            + " WHERE r.snapshot_id = ?";
+    private static final String SOURCE_ROWS_ORDER = " ORDER BY r.source_position LIMIT " + 5_000;
+    /** The first page has no lower bound: source positions are source rowids and may be any 64-bit value. */
+    private static final String SOURCE_ROWS_FIRST = SOURCE_ROWS_SELECT + SOURCE_ROWS_ORDER;
+    private static final String SOURCE_ROWS_AFTER = SOURCE_ROWS_SELECT + " AND r.source_position > ?"
+            + SOURCE_ROWS_ORDER;
     private static final int IN_CHUNK = 500;
     private static final int PAGE = 1_000;
     private static final String CANNOT_READ = "cannot read translation memory";
@@ -192,6 +197,14 @@ class SqliteMemoryQueries implements MemoryQueries {
     public void forEachSourceRow(SnapshotRef ref, Consumer<SourceRow> consumer) {
         long snapshotId = read(() -> SnapshotRows.byRef(connection, ref)
                 .orElseThrow(() -> new IllegalStateException("snapshot " + ref + " is not published")).snapshotId());
+        forEachSourceRowOf(snapshotId, consumer);
+    }
+
+    /**
+     * Streams the rows of a snapshot by internal ID, published or staging, in source order: an unbounded first
+     * page, then keyset pages after the last position read.
+     */
+    void forEachSourceRowOf(long snapshotId, Consumer<SourceRow> consumer) {
         Map<String, String> texts = read(() -> {
             Map<String, String> loaded = new HashMap<>();
             try (PreparedStatement s = connection.prepareStatement(
@@ -205,14 +218,17 @@ class SqliteMemoryQueries implements MemoryQueries {
             }
             return loaded;
         });
-        long after = -1;
+        Long after = null;
         while (true) {
-            long from = after;
+            Long from = after;
             List<PositionedRow> page = read(() -> {
                 List<PositionedRow> rows = new ArrayList<>();
-                try (PreparedStatement s = connection.prepareStatement(SOURCE_ROWS)) {
+                try (PreparedStatement s = connection.prepareStatement(
+                        from == null ? SOURCE_ROWS_FIRST : SOURCE_ROWS_AFTER)) {
                     s.setLong(1, snapshotId);
-                    s.setLong(2, from);
+                    if (from != null) {
+                        s.setLong(2, from);
+                    }
                     try (ResultSet r = s.executeQuery()) {
                         while (r.next()) {
                             rows.add(new PositionedRow(r.getLong(10), sourceRow(r, texts)));
