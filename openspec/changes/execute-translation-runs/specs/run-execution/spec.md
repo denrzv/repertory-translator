@@ -20,7 +20,7 @@ A run SHALL execute exactly one published plan, named by its plan ID and expecte
 - **THEN** it is refused with exit code 2 and no run is created
 
 ### Requirement: Run states
-A run SHALL have one persisted state from `ACTIVE`, `COMPLETED` and `UNRESOLVED`. `ACTIVE` means work remains or the run was interrupted and is resumable. `COMPLETED` means every work item is terminal and every charge is reconciled; it SHALL NOT imply that every translation succeeded. `UNRESOLVED` means at least one attempt is held for reconciliation.
+A run SHALL have one persisted state from `ACTIVE`, `COMPLETED` and `UNRESOLVED`. `ACTIVE` means work remains or the run was interrupted and is resumable. `COMPLETED` means every work item is terminal and no charge hold remains; it SHALL NOT imply that every translation succeeded. `UNRESOLVED` means at least one unresolved work item or outstanding charge hold remains, including a hold whose attempt and work item are `SUCCEEDED` or `FAILED` or whose amount is zero.
 
 #### Scenario: Completed run may contain failures
 - **GIVEN** a run whose work items are all terminal, one `SUCCEEDED` and one `FAILED`
@@ -118,7 +118,7 @@ The executor SHALL process pending external work in plan order, one external ope
 - **AND** requests are dispatched in plan order
 
 ### Requirement: Work item and attempt states
-A work item SHALL be in one of `PENDING`, `IN_FLIGHT`, `SUCCEEDED`, `FAILED`, `UNRESOLVED` or `STALE` during M5 Lite (the legacy `RETRY_WAIT` value remains in the schema but is never entered); an attempt SHALL be in one of `IN_FLIGHT`, `SUCCEEDED`, `FAILED` or `UNRESOLVED`. Owner reconciliation SHALL atomically mark an `UNRESOLVED` attempt and work item `FAILED` and recompute run state, with no translation result and with its original failure reason preserved.
+A work item SHALL be in one of `PENDING`, `IN_FLIGHT`, `SUCCEEDED`, `FAILED`, `UNRESOLVED` or `STALE` during M5 Lite (the legacy `RETRY_WAIT` value remains in the schema but is never entered); an attempt SHALL be in one of `IN_FLIGHT`, `SUCCEEDED`, `FAILED` or `UNRESOLVED`. Owner reconciliation SHALL follow budget-accounting “Owner reconciliation of unresolved charges”, retaining the original attempt failure reason.
 
 #### Scenario: Failed outcome terminates the work item
 - **GIVEN** a provider request that ends with a non-ambiguous failure outcome

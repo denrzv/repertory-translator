@@ -68,16 +68,16 @@ public final class RunExportService {
     public ExportResult export(Path workspace, long runId, Path output) {
         Objects.requireNonNull(workspace, "workspace");
         Path target = checkOutput(output, workspace);
+        RunQueries.ExportData data;
         try (RunQueries queries = storage.openRunForRead(workspace)) {
-            RunStatusService.Status status = queries.status(runId)
-                    .orElseThrow(() -> new InvalidRequest("unknown run " + runId));
-            List<Candidate> candidates = queries.successfulCandidates(runId);
-            int notRedistributable = (int) candidates.stream()
-                    .filter(c -> c.redistribution() != RightsDecision.PERMITTED).count();
-            String sha256 = writer.write(target, candidates, beforePublish);
-            return new ExportResult(runId, target, candidates.size(), notRedistributable, sha256,
-                    status.partialCoverage(), status);
+            data = queries.exportData(runId).orElseThrow(() -> new InvalidRequest("unknown run " + runId));
         }
+        List<Candidate> candidates = data.candidates();
+        int notRedistributable = (int) candidates.stream()
+                .filter(c -> c.redistribution() != RightsDecision.PERMITTED).count();
+        String sha256 = writer.write(target, candidates, beforePublish);
+        return new ExportResult(runId, target, candidates.size(), notRedistributable, sha256,
+                data.status().partialCoverage(), data.status());
     }
 
     private static Path checkOutput(Path output, Path workspace) {

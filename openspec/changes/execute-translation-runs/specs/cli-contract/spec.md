@@ -30,7 +30,7 @@ The root help SHALL list the `import`, `coverage`, `memory`, `glossary`, `plan`,
 ## ADDED Requirements
 
 ### Requirement: Run command group
-`repertory run` SHALL group only `start`, `resume`, `status`, `reconcile` and `export`. `run start` requires `--plan` and `--provider` (`mock` or `deepl`); `run resume` requires `--run` and a fresh `--opt-in` for pending external work. `start`, `resume` and `reconcile` hold the workspace lock; `status` is read-only; `export` writes only its output file outside the workspace.
+`repertory run` SHALL offer only `start`, `resume`, `status`, `reconcile` and `export`. Start requires `--plan` and `--provider mock|deepl`. It SHALL flush the published run ID to stderr before execution, keeping stdout for results. Resume requires `--run` and fresh `--opt-in` for pending external work. Start, resume and reconcile hold the workspace lock. Status is read-only. Export writes only its output outside the workspace.
 
 #### Scenario: Run group help
 - **WHEN** the user runs `repertory run --help`
@@ -55,6 +55,13 @@ The root help SHALL list the `import`, `coverage`, `memory`, `glossary`, `plan`,
 - **THEN** the workspace database is byte-for-byte unchanged
 - **AND** the process exits with code 0
 
+#### Scenario: Start reports the early run ID on stderr only
+- **GIVEN** a fresh workspace with permitted plan 1 and no prior run
+- **WHEN** the user runs `repertory run start --plan 1 --provider mock --json`
+- **THEN** stderr contains `repertory: run 1 executing` and no source or translation text
+- **AND** stdout parses as exactly one JSON document with the run result
+- **AND** the process exits with code 0
+
 ### Requirement: Paid start preflight
 Before starting paid execution on a dispatchable DeepL plan, `run start` SHALL require `--settings`, `--budget <CUR>:<amount>` and a translation-only `--opt-in`; missing or invalid paid preflight options SHALL exit 2 and create no run. `run start` SHALL refuse the dormant OpenAI provider and allow mock offline without budget or opt-in.
 
@@ -69,7 +76,7 @@ Before starting paid execution on a dispatchable DeepL plan, `run start` SHALL r
 - **THEN** the process exits with code 2 and creates no run
 
 ### Requirement: Run reconcile command
-`repertory run reconcile --run <id> --attempt <id> --decision settle|release [--amount <CUR>:<amt>] --reason <text>` SHALL apply one financial settlement to an unresolved attempt and atomically mark the unresolved attempt and work item `FAILED` and recompute run state. A `settle` decision requires an amount and a non-empty reason is required; reconciliation SHALL NOT create a translation result.
+`repertory run reconcile --run <id> --attempt <id> --decision settle|release [--amount <CUR>:<amt>] --reason <text>` SHALL apply budget-accounting “Owner reconciliation of unresolved charges”. Settlement requires an amount. Accept `position`, `position:sequence`, `position:sequence:OPERATION` or `runId:position:sequence:OPERATION`. Defaults are sequence `1` and operation `TRANSLATE`.
 
 #### Scenario: Settle requires an amount
 - **GIVEN** an unresolved attempt
@@ -84,9 +91,9 @@ Before starting paid execution on a dispatchable DeepL plan, `run start` SHALL r
 - **AND** the process exits with code 2 and no accounting changes
 
 #### Scenario: Reconcile records the decision
-- **GIVEN** an unresolved charge and a `release` or `settle` decision with a reason
+- **GIVEN** an `UNRESOLVED` attempt with a held charge and a `release` or `settle` decision with a reason
 - **WHEN** the user runs `repertory run reconcile`
-- **THEN** accounting is updated idempotently and the attempt and work item are `FAILED`
+- **THEN** accounting is updated idempotently and the unresolved attempt and work item are `FAILED`
 - **AND** the run state is recomputed atomically without creating a candidate
 
 ### Requirement: Run start refuses a non-dispatchable plan
@@ -116,6 +123,14 @@ Every `run` subcommand SHALL print human-readable output by default and exactly 
 #### Scenario: Conflicting output options
 - **WHEN** the user runs `repertory run status --run 1 --json --jsonl`
 - **THEN** the process exits with code 2
+
+### Requirement: Consistent run reads
+Each status or export command SHALL read its work counts, balances, holds and any exported candidates and rights in one short SQLite read transaction that ends before file publication.
+
+#### Scenario: Export during execution
+- **GIVEN** a writer committing a successful batch while an export reads a run
+- **WHEN** the export completes
+- **THEN** the coverage summary, rights count and JSONL rows reflect the same committed snapshot
 
 ### Requirement: Minimal successful-result JSONL export
 `repertory run export --run <id> --output <file> [--json]` SHALL write deterministic UTF-8 JSONL with one object per successful candidate: candidate/run IDs, snapshot reference, row key, target language, target text, origin, provider/model, quality and provenance. Failed, unresolved and unmatched items are omitted; the summary reports partial coverage and redistribution restrictions. The file SHALL be written atomically outside the workspace without overwriting it or changing the workspace.

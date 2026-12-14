@@ -88,8 +88,7 @@ import java.util.stream.Collectors;
  * with the initial budget reservation commit together. Each attempt commits its reservation, {@code IN_FLIGHT}
  * attempt and work-item transition in a pre-dispatch transaction strictly before any HTTP byte; its outcome,
  * usage, accounting reconciliation, candidates, selection history and outcome-driven state commit together in a
- * post-response transaction. No database transaction stays open across HTTP. Retries, concurrency, resume and
- * glossary orchestration belong to later groups.
+ * post-response transaction. No database transaction stays open across HTTP.
  */
 public final class RunOrchestrator {
 
@@ -303,7 +302,7 @@ public final class RunOrchestrator {
         return processPending(verified, optIn, pending);
     }
 
-    /** Reconciles one unresolved attempt atomically with its work item and run state. */
+    /** Reconciles one held charge atomically with applicable attempt, work-item and run-state updates. */
     public ReconcileService.Result reconcile(Path workspace, long runId, ReconcileService.Request request) {
         Objects.requireNonNull(workspace, "workspace");
         Objects.requireNonNull(request, "request");
@@ -638,14 +637,32 @@ public final class RunOrchestrator {
     }
 
     private RunState updateRunState(ExecutionTransaction tx, long runId, String reservationId) {
-        RunState state = computeRunState(tx, runId, reservationId);
+        return updateRunState(tx, runId, reservationId, UsageReconciler.Action.NONE, false);
+    }
+
+    private RunState updateRunState(ExecutionTransaction tx, long runId, String reservationId,
+            UsageReconciler.Action action, boolean alreadyReconciled) {
+        boolean freshHold = action == UsageReconciler.Action.HOLD && !alreadyReconciled;
+        RunState state = freshHold ? RunState.UNRESOLVED : computeRunState(tx, runId, reservationId);
+        if (state == RunState.ACTIVE && tx.runs().runState(runId) == RunState.UNRESOLVED) {
+            state = RunState.UNRESOLVED;
+        }
         tx.runs().updateRunState(runId, state);
         return state;
     }
 
     static RunState computeRunState(ExecutionTransaction tx, long runId, String reservationId) {
-        boolean unresolved = tx.runs().hasUnresolvedWorkItem(runId) || hasUnresolvedCharge(tx, reservationId);
-        if (unresolved) {
+        if (tx.runs().hasUnresolvedWorkItem(runId) || hasUnresolvedCharge(tx, reservationId)) {
+            return RunState.UNRESOLVED;
+        }
+        if (tx.runs().hasNonTerminalWorkItem(runId)) {
+            return RunState.ACTIVE;
+        }
+        return tx.runs().hasOutstandingHold(runId) ? RunState.UNRESOLVED : RunState.COMPLETED;
+    }
+
+    static RunState computeRunStateAfterReconciliation(ExecutionTransaction tx, long runId) {
+        if (tx.runs().hasUnresolvedWorkItem(runId) || tx.runs().hasOutstandingHold(runId)) {
             return RunState.UNRESOLVED;
         }
         return tx.runs().hasNonTerminalWorkItem(runId) ? RunState.ACTIVE : RunState.COMPLETED;
@@ -691,7 +708,8 @@ public final class RunOrchestrator {
         }
         tx.runs().transitionWorkItem(runId, ref.workItemPosition(), WorkItemState.IN_FLIGHT,
                 decision.workItemState(), decision.terminalReason());
-        RunState state = updateRunState(tx, runId, reservationId(runId));
+        RunState state = updateRunState(tx, runId, reservationId(runId), reconciled.action(),
+                reconciled.alreadyReconciled());
         return new OutcomeReport(ref, decision.attemptState(), decision.workItemState(), reconciled.action(),
                 reconciled.alreadyReconciled(), state);
     }

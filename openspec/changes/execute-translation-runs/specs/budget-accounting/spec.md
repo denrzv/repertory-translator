@@ -133,7 +133,7 @@ Financial mutations SHALL read the bounded balance projection and indexed attemp
 - **AND** the rows processed from historical accounting events remain bounded per operation
 
 ### Requirement: No blind retry of ambiguous operations
-An `AMBIGUOUS` operation SHALL NOT be re-dispatched. It SHALL be reconciled by request ID first: the run records the provider request and trace IDs and, where the provider exposes them, re-checks the outcome. An outcome the provider cannot confirm SHALL stay unresolved and SHALL be reported to the owner with its IDs, never silently resent. Trace IDs SHALL NOT be assumed to make a result retrievable.
+An `AMBIGUOUS` operation SHALL NOT be re-dispatched. The run SHALL record the provider request and trace IDs, hold the reserve, mark the attempt and work item `UNRESOLVED`, and report them to the owner. M5 Lite SHALL NOT automatically re-check or resend an ambiguous operation; an outcome the provider cannot confirm SHALL stay unresolved until owner reconciliation, never silently resent. Trace IDs SHALL NOT be assumed to make a result retrievable.
 
 #### Scenario: Ambiguous translation held, not resent
 - **GIVEN** a request that timed out after sending and ended `AMBIGUOUS`
@@ -142,13 +142,13 @@ An `AMBIGUOUS` operation SHALL NOT be re-dispatched. It SHALL be reconciled by r
 - **AND** the reserved amount stays held and the attempt is reported with its request and trace IDs
 
 ### Requirement: Consistent outcome replay
-Identical usage outcome replay SHALL return the recorded usage event and original outcome result and change no accounting state. Conflicting repeated outcomes in outcome, usage, billing certainty, trace identifiers or pricing SHALL be refused without financial changes. Original outcome accounting SHALL remain separate from later owner reconciliation.
+Identical usage outcome replay SHALL return the recorded usage event and original outcome result and change no accounting state, candidate, selection or later owner reconciliation. Conflicting repeated outcomes in outcome, usage, billing certainty, trace identifiers or pricing SHALL be refused without financial changes. Original outcome accounting SHALL remain separate from later owner reconciliation and SHALL preserve the run state derived from it.
 
 #### Scenario: Identical replay returns the persisted result
 - **GIVEN** an outcome already reconciled, optionally after an owner decision on its held charge
 - **WHEN** the same outcome is reconciled again
 - **THEN** the recorded usage event, original outcome action and persisted cost are returned
-- **AND** no usage or accounting event is appended
+- **AND** no usage or accounting event, candidate or selection is appended or changed
 
 #### Scenario: Conflicting repeated outcome refused
 - **GIVEN** an attempt with a recorded usage outcome
@@ -156,7 +156,7 @@ Identical usage outcome replay SHALL return the recorded usage event and origina
 - **THEN** the replay is refused and balances, usage events and accounting events are unchanged
 
 ### Requirement: Owner reconciliation of unresolved charges
-The owner SHALL reconcile each unresolved attempt with an explicit, non-empty reason and a decision to settle an amount or release the hold. Currency, amount and attempt identity SHALL be validated, the operation SHALL be idempotent, and a conflicting repeated decision SHALL be refused. Reconciliation SHALL be a financial settlement only, never a translation result.
+Owner settlement or release SHALL validate the attempt, amount, currency and nonblank reason, apply once and refuse conflicting repeats. In one transaction it SHALL update the ledger and run state, mark only an `UNRESOLVED` attempt and work item `FAILED`, and preserve existing successes, candidates, terminal failures and original reasons. It SHALL NOT create or modify a translation.
 
 #### Scenario: Owner settles an unresolved charge
 - **GIVEN** an unresolved charge of 0.010000 USD
@@ -179,13 +179,31 @@ The owner SHALL reconcile each unresolved attempt with an explicit, non-empty re
 - **WHEN** the owner reconciles it again with a different decision
 - **THEN** the command is refused and no accounting changes
 
+#### Scenario: Owner releases a hold on a successful result
+- **GIVEN** a `SUCCEEDED` attempt and work item with an immutable candidate whose charge is held because billed usage was missing
+- **WHEN** the owner reconciles it as released
+- **THEN** the charge leaves `unresolved` and the attempt, work item and candidate are unchanged
+- **AND** the run becomes `COMPLETED` when every item is terminal and no other hold remains
+
+#### Scenario: Owner settles a terminal failure without changing it
+- **GIVEN** a `FAILED` attempt and work item with its original failure kind and reason and an unknown-cost hold
+- **WHEN** the owner reconciles it as settled
+- **THEN** the settled amount is recorded and the attempt and work item remain `FAILED` with the original failure kind and reason
+- **AND** no candidate is created and the run becomes `COMPLETED` when every item is terminal and no other hold remains
+
 ### Requirement: Unresolved charges block completion
-A run with any unresolved charge SHALL NOT complete. The held amount SHALL remain in `unresolved` until the owner reconciles it, and the run SHALL report every unresolved charge with its request ID, provider trace IDs and amount.
+A run with any outstanding hold SHALL NOT complete, even when its work item and attempt are `SUCCEEDED` or `FAILED` and even when the held amount is zero. The held amount SHALL remain in `unresolved` until the owner reconciles it, and the run SHALL report every unresolved charge with its request ID, provider trace IDs and amount.
 
 #### Scenario: Run reported unresolved
 - **GIVEN** one `AMBIGUOUS` attempt whose outcome the provider cannot confirm
 - **WHEN** the run finishes its other work
 - **THEN** the run state is `UNRESOLVED` and reports the held reservation and its IDs
+
+#### Scenario: Zero-amount hold still blocks completion
+- **GIVEN** a successful translation with missing billed usage under a zero price
+- **WHEN** the run finishes its other work
+- **THEN** the attempt and work item are `SUCCEEDED`, the candidate is preserved and the held charge amount is zero
+- **AND** the run stays `UNRESOLVED` with the unresolved charge reported until the owner reconciles it
 
 ### Requirement: Reported usage is not a bill
 Reported usage SHALL be recorded as provider-reported units and a conservative pinned-profile cost estimate, labeled `USAGE_REPORTED`, and a reservation estimate SHALL be labeled `RESERVATION`. Neither SHALL be presented as a bill or a billing bound.

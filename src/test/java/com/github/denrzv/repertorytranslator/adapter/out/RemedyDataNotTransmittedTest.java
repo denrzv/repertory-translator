@@ -13,7 +13,9 @@ import com.github.denrzv.repertorytranslator.application.provider.TranslationPro
 import com.github.denrzv.repertorytranslator.domain.provider.DispatchSettings;
 import com.github.denrzv.repertorytranslator.domain.provider.OpenAiSettings;
 import com.github.denrzv.repertorytranslator.domain.provider.ProviderFixtures;
+import com.github.denrzv.repertorytranslator.domain.provider.ProviderName;
 import com.github.denrzv.repertorytranslator.domain.provider.ProviderRequest;
+import com.github.denrzv.repertorytranslator.domain.source.RightsDecision;
 import com.github.denrzv.repertorytranslator.support.ProviderPlans;
 import com.github.denrzv.repertorytranslator.support.RecordingCredentials;
 import com.github.denrzv.repertorytranslator.support.SynthesisFixture;
@@ -56,10 +58,18 @@ class RemedyDataNotTransmittedTest {
                 null, List.of(ProviderPlans.PERMITTED)));
         ProviderPlans.Stored plan = ProviderPlans.create(SYNTHESIS, workspace, ProviderPlans.EXAMPLE_PROFILE);
         PlanDispatchContext context = ProviderPlans.context(workspace, plan.planId());
+        assertThat(context.externalProcessing()).isEqualTo(RightsDecision.PERMITTED);
+        assertThat(context.planProblems()).isEmpty();
+        assertThat(context.items()).isNotEmpty().allSatisfy(item -> assertThat(item.eligibility()).isEmpty());
+        assertThat(linkedRemedyData(fixture)).contains("Rem-a.|2|200", "Rem-b.|1|201", "Rem-c.|5|202");
         Set<String> forbidden = forbidden(fixture);
-        context.items().forEach(i -> forbidden.add(i.item().rowKey()));
+        Set<String> sourceTexts = new HashSet<>();
+        context.items().forEach(i -> {
+            forbidden.add(i.item().rowKey());
+            sourceTexts.add(i.item().unit().sourceText());
+        });
         assertThat(forbidden).contains("Rem-a.", "Remedium alpha", "200");
-        assertThat(context.items()).isNotEmpty();
+        assertThat(sourceTexts).isNotEmpty();
 
         OfficialDestinations official = new OfficialDestinations();
         RecordingCredentials credentials = new RecordingCredentials();
@@ -79,9 +89,26 @@ class RemedyDataNotTransmittedTest {
                 collect(MAPPER.readTree(body), null, values);
                 assertThat(values).as(provider.contract().contractVersion()).doesNotContainAnyElementsOf(forbidden);
                 assertThat(text.toLowerCase(java.util.Locale.ROOT)).doesNotContain("remed", "grade", "rem-");
+                if (provider.settings().provider() == ProviderName.DEEPL) {
+                    assertThat(values).containsAnyElementsOf(sourceTexts);
+                }
             }
         }
         assertThat(credentials.reads()).as("preparing reads no credential").isZero();
+    }
+
+    private static List<String> linkedRemedyData(Path fixture) throws SQLException {
+        List<String> values = new ArrayList<>();
+        try (Connection connection = DriverManager.getConnection("jdbc:sqlite:" + fixture);
+                Statement statement = connection.createStatement();
+                ResultSet rows = statement.executeQuery("SELECT m.abbreviation || '|' || rr.grade || '|' || rr.rubric_id"
+                        + " FROM rubric_remedy rr JOIN remedy m ON m.code = rr.remedy_code"
+                        + " ORDER BY rr.rubric_id, rr.grade, rr.remedy_code")) {
+            while (rows.next()) {
+                values.add(rows.getString(1));
+            }
+        }
+        return values;
     }
 
     /** Every remedy code, abbreviation and name, every grade and every native rubric ID of the source. */

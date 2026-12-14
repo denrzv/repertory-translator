@@ -51,6 +51,10 @@ public final class MemoryCommand extends GroupCommand {
             return spec.commandLine().getOut();
         }
 
+        PrintWriter err() {
+            return spec.commandLine().getErr();
+        }
+
         @Override
         public final Integer call() {
             out().print(run());

@@ -101,9 +101,10 @@ class RunCliTest {
 
         Run started = run("run", "start", "--plan", plan, "--provider", "mock", "--workspace", ws, "--json");
         assertThat(started.exit()).as(started.err()).isZero();
-        assertThat(started.err()).isEmpty();
         JsonNode report = json(started);
         long runId = report.get("runId").longValue();
+        assertThat(started.err()).contains("repertory: run " + runId + " executing")
+                .doesNotContain("Head", "Pain", "Stitching", "MOCK[");
         assertThat(report.get("state").stringValue()).isEqualTo("COMPLETED");
         assertThat(report.get("dispatched").intValue()).isEqualTo(1);
         assertThat(report.get("succeeded").intValue()).isEqualTo(1);
@@ -131,6 +132,7 @@ class RunCliTest {
 
         Run resumed = run("run", "resume", "--run", runId, "--workspace", ws, "--json");
         assertThat(resumed.exit()).as(resumed.err()).isZero();
+        assertThat(resumed.err()).isEmpty();
         assertThat(json(resumed).get("state").stringValue()).isEqualTo("COMPLETED");
         assertThat(json(resumed).get("dispatched").intValue()).isZero();
         assertThat(TestImports.rowsUnchecked(ws, "SELECT count(*) FROM translation_candidate"))

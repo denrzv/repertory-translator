@@ -12,6 +12,7 @@ import com.github.denrzv.repertorytranslator.domain.provider.Operation;
 import com.github.denrzv.repertorytranslator.domain.provider.OptIn;
 import com.github.denrzv.repertorytranslator.domain.provider.ProviderName;
 import com.github.denrzv.repertorytranslator.domain.provider.ProviderSettingsFile;
+import java.io.PrintWriter;
 import java.nio.file.Path;
 import java.util.LinkedHashSet;
 import java.util.Locale;
@@ -83,7 +84,8 @@ public final class RunCommand extends GroupCommand {
             }
             RunOrchestrator.StartRequest request = new RunOrchestrator.StartRequest(stored.planId(),
                     stored.planDigest(), name, file, 1, 1, budget, workspace);
-            ResumeService.StartedRun result = services.runService().startAndExecute(request, consent);
+            ResumeService.StartedRun result = services.runService().startAndExecute(request, consent,
+                    id -> emitRunId(err(), id));
             return json ? RunRenderer.startJson(result, name) : RunRenderer.startText(result, name);
         }
     }
@@ -204,6 +206,11 @@ public final class RunCommand extends GroupCommand {
             RunExportService.ExportResult result = services.runExport().export(workspace, run, output);
             return json ? RunRenderer.exportJson(result) : RunRenderer.exportText(result);
         }
+    }
+
+    private static void emitRunId(PrintWriter err, long runId) {
+        err.println("repertory: run " + runId + " executing");
+        err.flush();
     }
 
     private static ProviderName parseProvider(String text) {

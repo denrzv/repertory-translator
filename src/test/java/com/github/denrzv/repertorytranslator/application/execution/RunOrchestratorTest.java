@@ -74,6 +74,33 @@ class RunOrchestratorTest {
             131_072, true, 3, 10, 30, 60, 1_048_576);
     private static final ProviderSettingsFile SETTINGS = new ProviderSettingsFile(DispatchSettings.DEFAULT,
             new MockSettings(), DEEPL, null);
+    private static final String TRANSLATE_URL = "/v2/translate";
+    private static final String UNBILLED_RESPONSE = "{\"translations\":[{\"detected_source_language\":\"EN\","
+            + "\"text\":\"Сон\",\"model_type_used\":\"quality_optimized\"}]}";
+    private static final String BUSY_RESPONSE = "{\"message\":\"busy\"}";
+    private static final String BAD_REQUEST_RESPONSE = "{\"message\":\"bad request\"}";
+    private static final String ORDER_BY_POSITION = " ORDER BY position";
+    private static final String ORDER_BY_ATTEMPT = " ORDER BY position, sequence";
+    private static final String ORDER_BY_SEQUENCE = " ORDER BY sequence";
+    private static final String ORDER_BY_CANDIDATE = " ORDER BY candidate_id";
+    private static final String ORDER_BY_ACCOUNTING = " ORDER BY reservation_id, sequence";
+    private static final String ORDER_BY_USAGE = " ORDER BY run_id, sequence";
+    private static final String CANDIDATES_SNAPSHOT = "SELECT * FROM translation_candidate" + ORDER_BY_CANDIDATE;
+    private static final String ACCOUNTING_SNAPSHOT = "SELECT * FROM accounting_event" + ORDER_BY_ACCOUNTING;
+    private static final String USAGE_SNAPSHOT = "SELECT * FROM usage_event" + ORDER_BY_USAGE;
+    private static final String SELECTION_SNAPSHOT = "SELECT * FROM active_translation" + ORDER_BY_SEQUENCE;
+    private static final String ZERO_BALANCES = "0|0|0";
+    private static final String ZERO_HOLD_DATASET = "zero-hold";
+    private static final String THREE_HUNDRED_MICRO_EUR = "EUR:0.000300";
+    private static final String CONFLICT_REASON = "conflict";
+    private static final String CONFLICTING_MESSAGE = "conflicting";
+    private static final String SUCCEEDED_STATE = "SUCCEEDED";
+    private static final String ATTEMPT_SUCCEEDED = "SUCCEEDED|null|null";
+    private static final String WORK_ITEM_REJECTED = "FAILED|REJECTED";
+    private static final String ATTEMPT_REJECTED_400 = "FAILED|REJECTED|HTTP_400";
+    private static final String ATTEMPT_AMBIGUOUS_500 = "UNRESOLVED|AMBIGUOUS|HTTP_500";
+    private static final String ATTEMPT_AMBIGUOUS_500_FAILED = "FAILED|AMBIGUOUS|HTTP_500";
+    private static final String WORK_ITEM_OWNER_RECONCILED = "FAILED|OWNER_RECONCILED";
 
     @TempDir
     Path workspace;
@@ -119,20 +146,23 @@ class RunOrchestratorTest {
     }
 
     private long importAndPlan(String dataset, String... rows) throws IOException {
-        return importAndPlan(dataset, null, rows);
+        return importAndPlan(dataset, DEEPL_PROFILE, rows);
     }
 
     private long importAndPlan(String dataset, Boolean memoryOnlyFlag, String... rows) throws IOException {
+        return importAndPlan(dataset, Boolean.TRUE.equals(memoryOnlyFlag) ? null : DEEPL_PROFILE, rows);
+    }
+
+    private long importAndPlan(String dataset, Path profile, String... rows) throws IOException {
         Path input = data.resolve(dataset + ".jsonl");
         Files.writeString(input, String.join("\n", rows) + "\n");
         TestImports.importService().importSnapshot(new ImportRequest("jsonl", dataset, input, workspace, null, null,
                 List.of(ProviderPlans.PERMITTED)));
-        boolean memoryOnly = Boolean.TRUE.equals(memoryOnlyFlag);
         PlanService.Created created = new PlanService(TestMemory.mutation(), TestMemory.STORAGE,
                 new JsonProfileReader(), new JsonReportCodec()).create(new PlanRequest(dataset, null,
                         new PlanRequest.Filters(false, List.of(), List.of(), List.of(), List.of(), List.of(),
-                                List.of(), List.of(), List.of()), null, memoryOnly, null, null, null, null,
-                        memoryOnly ? null : DEEPL_PROFILE, null, workspace));
+                                List.of(), List.of(), List.of()), null, profile == null, null, null, null, null,
+                        profile, null, workspace));
         return created.planId();
     }
 
@@ -156,7 +186,7 @@ class RunOrchestratorTest {
     }
 
     private void stubSuccess() {
-        server.stubFor(post(urlEqualTo("/v2/translate")).willReturn(okJson(
+        server.stubFor(post(urlEqualTo(TRANSLATE_URL)).willReturn(okJson(
                 "{\"translations\":[{\"detected_source_language\":\"EN\",\"text\":\"Сон\","
                         + "\"billed_characters\":5,\"model_type_used\":\"quality_optimized\"}]}")));
     }
@@ -171,6 +201,42 @@ class RunOrchestratorTest {
         } catch (SQLException e) {
             throw new IllegalStateException(e);
         }
+    }
+
+    private RunState runState(long runId) {
+        return RunState.valueOf(rows("SELECT state FROM translation_run WHERE run_id = " + runId).getFirst());
+    }
+
+    private List<String> workItemStates(long runId) {
+        return rows("SELECT state FROM work_item WHERE run_id = " + runId + ORDER_BY_POSITION);
+    }
+
+    private List<String> workItemOutcomes(long runId) {
+        return rows("SELECT state || '|' || COALESCE(terminal_reason, 'null') FROM work_item WHERE run_id = "
+                + runId + ORDER_BY_POSITION);
+    }
+
+    private List<String> attemptStates(long runId) {
+        return rows("SELECT state FROM translation_attempt WHERE run_id = " + runId
+                + ORDER_BY_ATTEMPT);
+    }
+
+    private List<String> attemptOutcomes(long runId) {
+        return rows("SELECT state || '|' || COALESCE(failure_kind, 'null') || '|' || COALESCE(reason, 'null')"
+                + " FROM translation_attempt WHERE run_id = " + runId + ORDER_BY_ATTEMPT);
+    }
+
+    private List<String> ledgerBalances() {
+        return rows("SELECT outstanding_minor || '|' || settled_minor || '|' || unresolved_minor"
+                + " FROM budget_ledger_projection");
+    }
+
+    private List<String> candidateCounts(long runId) {
+        return rows("SELECT count(*) FROM translation_candidate WHERE run_id = " + runId);
+    }
+
+    private RunStatusService.Status status(long runId) {
+        return new RunStatusService(TestMemory.STORAGE).status(runId, workspace);
     }
 
     @Test
@@ -230,7 +296,7 @@ class RunOrchestratorTest {
         assertThat(report.dispatched()).isEqualTo(1);
         assertThat(report.succeeded()).isEqualTo(1);
         assertThat(server.getAllServeEvents()).hasSize(1);
-        server.verify(1, postRequestedFor(urlEqualTo("/v2/translate")));
+        server.verify(1, postRequestedFor(urlEqualTo(TRANSLATE_URL)));
         assertThat(observation.statesAtSend()).containsExactly("IN_FLIGHT|IN_FLIGHT");
         assertThat(observation.reserveEventsAtSend()).containsExactly("1");
         assertThat(rows("SELECT state FROM work_item WHERE run_id = " + started.runId()))
@@ -345,28 +411,28 @@ class RunOrchestratorTest {
         RunOrchestrator.Started started = orchestrator.start(startRequest(planId));
         orchestrator.execute(workspace, started.runId(), optIn(started));
         AttemptRef ref = new AttemptRef(started.runId(), 1, 1, Operation.TRANSLATE);
-        List<String> candidateBefore = rows("SELECT * FROM translation_candidate ORDER BY candidate_id");
-        List<String> selectionBefore = rows("SELECT * FROM active_translation ORDER BY sequence");
+        List<String> candidateBefore = rows(CANDIDATES_SNAPSHOT);
+        List<String> selectionBefore = rows(SELECTION_SNAPSHOT);
 
         ProviderOutcome.Translated replay = (ProviderOutcome.Translated) observation.lastOutcome();
         RunOrchestrator.OutcomeReport report = orchestrator.persistOutcome(workspace, ref, replay);
         assertThat(report.alreadyReconciled()).isTrue();
         assertThat(report.runState()).isEqualTo(RunState.COMPLETED);
-        assertThat(rows("SELECT * FROM translation_candidate ORDER BY candidate_id")).isEqualTo(candidateBefore);
-        assertThat(rows("SELECT * FROM active_translation ORDER BY sequence")).isEqualTo(selectionBefore);
+        assertThat(rows(CANDIDATES_SNAPSHOT)).isEqualTo(candidateBefore);
+        assertThat(rows(SELECTION_SNAPSHOT)).isEqualTo(selectionBefore);
         assertThat(server.getAllServeEvents()).hasSize(1);
 
         ProviderOutcome.Translated conflicting = new ProviderOutcome.Translated(replay.meta(),
                 java.util.Map.of(replay.translations().keySet().iterator().next(), "Другой перевод"), replay.usage(),
                 List.of());
         assertThatThrownBy(() -> orchestrator.persistOutcome(workspace, ref, conflicting))
-                .isInstanceOf(IllegalStateException.class).hasMessageContaining("conflicting candidate");
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining(CONFLICTING_MESSAGE + " candidate");
         ProviderOutcome.Failed conflictingOutcome = new ProviderOutcome.Failed(replay.meta(), FailureKind.REJECTED,
                 "HTTP_400", null, ProviderUsage.UNKNOWN);
         assertThatThrownBy(() -> orchestrator.persistOutcome(workspace, ref, conflictingOutcome))
-                .isInstanceOf(IllegalStateException.class).hasMessageContaining("conflicting repeated usage outcome");
-        assertThat(rows("SELECT * FROM translation_candidate ORDER BY candidate_id")).isEqualTo(candidateBefore);
-        assertThat(rows("SELECT * FROM active_translation ORDER BY sequence")).isEqualTo(selectionBefore);
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining(CONFLICTING_MESSAGE + " repeated usage outcome");
+        assertThat(rows(CANDIDATES_SNAPSHOT)).isEqualTo(candidateBefore);
+        assertThat(rows(SELECTION_SNAPSHOT)).isEqualTo(selectionBefore);
         assertThat(rows("SELECT count(*) FROM usage_event")).containsExactly("1");
     }
 
@@ -379,25 +445,25 @@ class RunOrchestratorTest {
         orchestrator.execute(workspace, started.runId(), optIn(started));
         AttemptRef ref = new AttemptRef(started.runId(), 1, 1, Operation.TRANSLATE);
         ProviderOutcome.Translated replay = (ProviderOutcome.Translated) observation.lastOutcome();
-        List<String> candidateBefore = rows("SELECT * FROM translation_candidate ORDER BY candidate_id");
+        List<String> candidateBefore = rows(CANDIDATES_SNAPSHOT);
         execute("UPDATE active_translation SET candidate_id = NULL WHERE run_id = " + started.runId());
-        List<String> selectionBefore = rows("SELECT * FROM active_translation ORDER BY sequence");
+        List<String> selectionBefore = rows(SELECTION_SNAPSHOT);
 
         assertThatThrownBy(() -> orchestrator.persistOutcome(workspace, ref, replay))
-                .isInstanceOf(IllegalStateException.class).hasMessageContaining("conflicting selection");
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining(CONFLICTING_MESSAGE + " selection");
 
-        assertThat(rows("SELECT * FROM translation_candidate ORDER BY candidate_id")).isEqualTo(candidateBefore);
-        assertThat(rows("SELECT * FROM active_translation ORDER BY sequence")).isEqualTo(selectionBefore);
+        assertThat(rows(CANDIDATES_SNAPSHOT)).isEqualTo(candidateBefore);
+        assertThat(rows(SELECTION_SNAPSHOT)).isEqualTo(selectionBefore);
     }
 
     @Test
     void completedRunMayContainSuccessfulAndFailedItemsWhileUnresolvedBlocksCompletion() throws IOException {
         long twoRows = importAndPlan("completion", row("completion", "r1", "1", null, "Root"),
                 row("completion", "r2", "2", "1", "Child"));
-        server.stubFor(post(urlEqualTo("/v2/translate")).withRequestBody(containing("\"text\":[\"Root\"]"))
+        server.stubFor(post(urlEqualTo(TRANSLATE_URL)).withRequestBody(containing("\"text\":[\"Root\"]"))
                 .willReturn(okJson("{\"translations\":[{\"detected_source_language\":\"EN\",\"text\":\"Корень\","
                         + "\"billed_characters\":4,\"model_type_used\":\"quality_optimized\"}]}")));
-        server.stubFor(post(urlEqualTo("/v2/translate")).withRequestBody(containing("\"text\":[\"Child\"]"))
+        server.stubFor(post(urlEqualTo(TRANSLATE_URL)).withRequestBody(containing("\"text\":[\"Child\"]"))
                 .willReturn(okJson("{\"translations\":[{\"detected_source_language\":\"EN\",\"text\":\"\","
                         + "\"billed_characters\":5,\"model_type_used\":\"quality_optimized\"}]}")));
         RunOrchestrator orchestrator = orchestrator();
@@ -410,18 +476,18 @@ class RunOrchestratorTest {
         assertThat(report.succeeded()).isEqualTo(1);
         assertThat(report.failed()).isEqualTo(1);
         assertThat(server.getAllServeEvents()).hasSize(2);
-        assertThat(rows("SELECT state FROM work_item WHERE run_id = " + started.runId() + " ORDER BY position"))
+        assertThat(rows("SELECT state FROM work_item WHERE run_id = " + started.runId() + ORDER_BY_POSITION))
                 .containsExactly("SUCCEEDED", "FAILED");
         assertThat(rows("SELECT terminal_reason FROM work_item WHERE run_id = " + started.runId()
-                + " ORDER BY position")).containsExactly("null", "INVALID_OUTPUT");
+                + ORDER_BY_POSITION)).containsExactly("null", "INVALID_OUTPUT");
         assertThat(rows("SELECT settled_minor FROM budget_ledger_projection")).containsExactly("900");
     }
 
     @Test
     void ambiguousOutcomeHoldsChargeAndLeavesRunUnresolvedWithoutRetry() throws IOException {
         long planId = singleRowPlan("ambiguous");
-        server.stubFor(post(urlEqualTo("/v2/translate")).willReturn(com.github.tomakehurst.wiremock.client.WireMock
-                .aResponse().withStatus(500).withBody("{\"message\":\"busy\"}")));
+        server.stubFor(post(urlEqualTo(TRANSLATE_URL)).willReturn(com.github.tomakehurst.wiremock.client.WireMock
+                .aResponse().withStatus(500).withBody(BUSY_RESPONSE)));
         RunOrchestrator orchestrator = orchestrator();
         RunOrchestrator.Started started = orchestrator.start(startRequest(planId));
 
@@ -475,7 +541,7 @@ class RunOrchestratorTest {
         assertThat(rows("SELECT count(*) FROM translation_attempt")).containsExactly("0");
         assertThat(rows("SELECT count(*) FROM accounting_event")).containsExactly("0");
         assertThat(rows("SELECT outstanding_minor || '|' || settled_minor || '|' || unresolved_minor"
-                + " FROM budget_ledger_projection")).containsExactly("0|0|0");
+                + " FROM budget_ledger_projection")).containsExactly(ZERO_BALANCES);
         assertThat(report.state()).isEqualTo(RunState.COMPLETED);
     }
 
@@ -554,7 +620,7 @@ class RunOrchestratorTest {
         assertThatThrownBy(() -> orchestrator.execute(workspace, started.runId(), optIn(started)))
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("simulated crash");
         assertThat(server.getAllServeEvents()).hasSize(1);
-        assertThat(rows("SELECT state FROM work_item WHERE run_id = " + started.runId() + " ORDER BY position"))
+        assertThat(rows("SELECT state FROM work_item WHERE run_id = " + started.runId() + ORDER_BY_POSITION))
                 .containsExactly("SUCCEEDED", "PENDING");
 
         storage.clearFaults();
@@ -568,9 +634,9 @@ class RunOrchestratorTest {
         assertThat(report.state()).isEqualTo(RunState.COMPLETED);
         assertThat(report.dispatched()).isEqualTo(1);
         assertThat(server.getAllServeEvents()).hasSize(2);
-        server.verify(1, postRequestedFor(urlEqualTo("/v2/translate"))
+        server.verify(1, postRequestedFor(urlEqualTo(TRANSLATE_URL))
                 .withRequestBody(containing("\"text\":[\"Root\"]")));
-        server.verify(1, postRequestedFor(urlEqualTo("/v2/translate"))
+        server.verify(1, postRequestedFor(urlEqualTo(TRANSLATE_URL))
                 .withRequestBody(containing("\"text\":[\"Child\"]")));
     }
 
@@ -645,6 +711,150 @@ class RunOrchestratorTest {
     }
 
     @Test
+    void successfulDeepLWithoutBilledUsageHoldsChargeButPreservesSuccessAndCandidate() throws IOException {
+        long planId = singleRowPlan("unbilled");
+        server.stubFor(post(urlEqualTo(TRANSLATE_URL)).willReturn(okJson(UNBILLED_RESPONSE)));
+        RunOrchestrator orchestrator = orchestrator();
+        RunOrchestrator.Started started = orchestrator.start(startRequest(planId));
+
+        RunOrchestrator.ExecutionReport report = orchestrator.execute(workspace, started.runId(), optIn(started));
+
+        assertThat(report.state()).isEqualTo(RunState.UNRESOLVED);
+        assertThat(workItemStates(started.runId())).containsExactly(SUCCEEDED_STATE);
+        assertThat(attemptOutcomes(started.runId())).containsExactly(ATTEMPT_SUCCEEDED);
+        assertThat(candidateCounts(started.runId())).containsExactly("1");
+        assertThat(ledgerBalances()).containsExactly("0|0|500");
+        RunStatusService.Status status = status(started.runId());
+        assertThat(status.state()).isEqualTo(RunState.UNRESOLVED);
+        assertThat(status.unresolvedCharges()).hasSize(1);
+        AttemptRef ref = status.unresolvedCharges().getFirst().attemptRef();
+        assertThat(ref).isEqualTo(new AttemptRef(started.runId(), 1, 1, Operation.TRANSLATE));
+        assertThat(status.unresolvedCharges().getFirst().amount().text()).isEqualTo("0.000500");
+
+        ReconcileService.Result released = orchestrator.reconcile(workspace, started.runId(),
+                new ReconcileService.Request(ref, ReconcileService.Decision.RELEASE, null, "no billed usage"));
+
+        assertThat(released.alreadyApplied()).isFalse();
+        assertThat(workItemStates(started.runId())).containsExactly(SUCCEEDED_STATE);
+        assertThat(attemptStates(started.runId())).containsExactly(SUCCEEDED_STATE);
+        assertThat(candidateCounts(started.runId())).containsExactly("1");
+        assertThat(runState(started.runId())).isEqualTo(RunState.COMPLETED);
+        assertThat(ledgerBalances()).containsExactly(ZERO_BALANCES);
+        assertThat(status(started.runId()).unresolvedCharges()).isEmpty();
+        assertThat(status(started.runId()).state()).isEqualTo(RunState.COMPLETED);
+
+        ProviderOutcome.Translated outcome = (ProviderOutcome.Translated) observation.lastOutcome();
+        List<String> candidatesBefore = rows(CANDIDATES_SNAPSHOT);
+        List<String> accountingBefore = rows(ACCOUNTING_SNAPSHOT);
+        List<String> usageBefore = rows(USAGE_SNAPSHOT);
+        RunOrchestrator.OutcomeReport replayed = orchestrator.persistOutcome(workspace, ref, outcome);
+
+        assertThat(replayed.alreadyReconciled()).isTrue();
+        assertThat(replayed.runState()).isEqualTo(RunState.COMPLETED);
+        assertThat(runState(started.runId())).isEqualTo(RunState.COMPLETED);
+        assertThat(workItemStates(started.runId())).containsExactly(SUCCEEDED_STATE);
+        assertThat(attemptOutcomes(started.runId())).containsExactly(ATTEMPT_SUCCEEDED);
+        assertThat(candidateCounts(started.runId())).containsExactly("1");
+        assertThat(rows(CANDIDATES_SNAPSHOT)).isEqualTo(candidatesBefore);
+        assertThat(rows(ACCOUNTING_SNAPSHOT)).isEqualTo(accountingBefore);
+        assertThat(rows(USAGE_SNAPSHOT)).isEqualTo(usageBefore);
+        assertThat(ledgerBalances()).containsExactly(ZERO_BALANCES);
+        assertThat(status(started.runId()).unresolvedCharges()).isEmpty();
+
+        ReconcileService.Result repeated = orchestrator.reconcile(workspace, started.runId(),
+                new ReconcileService.Request(ref, ReconcileService.Decision.RELEASE, null, "repeat release"));
+        assertThat(repeated.alreadyApplied()).isTrue();
+        assertThatThrownBy(() -> orchestrator.reconcile(workspace, started.runId(),
+                new ReconcileService.Request(ref, ReconcileService.Decision.SETTLE, "EUR:0.000500", CONFLICT_REASON)))
+                .isInstanceOf(InvalidRequest.class).hasMessageContaining(CONFLICTING_MESSAGE);
+    }
+
+    @Test
+    void zeroAmountHoldIsUnresolvedAndOwnerReleaseCompletesRun() throws IOException {
+        Path zeroProfile = data.resolve("profile-zero.json");
+        Files.writeString(zeroProfile, Files.readString(DEEPL_PROFILE)
+                .replace("\"perMillion\": \"100\"", "\"perMillion\": \"0\""));
+        long planId = importAndPlan(ZERO_HOLD_DATASET, zeroProfile, row(ZERO_HOLD_DATASET, "r1", "1", null, "Sleep"));
+        server.stubFor(post(urlEqualTo(TRANSLATE_URL)).willReturn(okJson(UNBILLED_RESPONSE)));
+        RunOrchestrator orchestrator = orchestrator();
+        RunOrchestrator.Started started = orchestrator.start(startRequest(planId));
+
+        RunOrchestrator.ExecutionReport report = orchestrator.execute(workspace, started.runId(), optIn(started));
+
+        assertThat(report.state()).isEqualTo(RunState.UNRESOLVED);
+        assertThat(ledgerBalances()).containsExactly(ZERO_BALANCES);
+        RunStatusService.Status status = status(started.runId());
+        assertThat(status.state()).isEqualTo(RunState.UNRESOLVED);
+        assertThat(status.unresolvedCharges()).hasSize(1);
+        AttemptRef ref = status.unresolvedCharges().getFirst().attemptRef();
+        assertThat(status.unresolvedCharges().getFirst().amount().text()).isEqualTo("0.000000");
+
+        orchestrator.reconcile(workspace, started.runId(),
+                new ReconcileService.Request(ref, ReconcileService.Decision.RELEASE, null, "zero hold"));
+
+        assertThat(runState(started.runId())).isEqualTo(RunState.COMPLETED);
+        assertThat(status(started.runId()).unresolvedCharges()).isEmpty();
+    }
+
+    @Test
+    void terminalFailureWithUnknownCostHoldsChargeAndReconcilePreservesOriginalFailure() throws IOException {
+        long planId = singleRowPlan("terminal-unknown");
+        server.stubFor(post(urlEqualTo(TRANSLATE_URL)).willReturn(
+                com.github.tomakehurst.wiremock.client.WireMock.aResponse().withStatus(400)
+                        .withBody(BAD_REQUEST_RESPONSE)));
+        RunOrchestrator orchestrator = orchestrator();
+        RunOrchestrator.Started started = orchestrator.start(startRequest(planId));
+
+        RunOrchestrator.ExecutionReport report = orchestrator.execute(workspace, started.runId(), optIn(started));
+
+        assertThat(report.state()).isEqualTo(RunState.UNRESOLVED);
+        assertThat(attemptOutcomes(started.runId())).containsExactly(ATTEMPT_REJECTED_400);
+        assertThat(workItemOutcomes(started.runId())).containsExactly(WORK_ITEM_REJECTED);
+        AttemptRef ref = status(started.runId()).unresolvedCharges().getFirst().attemptRef();
+
+        ReconcileService.Result settled = orchestrator.reconcile(workspace, started.runId(),
+                new ReconcileService.Request(ref, ReconcileService.Decision.SETTLE, THREE_HUNDRED_MICRO_EUR, "invoice"));
+
+        assertThat(settled.settledAmount().text()).isEqualTo("0.000300");
+        assertThat(attemptOutcomes(started.runId())).containsExactly(ATTEMPT_REJECTED_400);
+        assertThat(workItemOutcomes(started.runId())).containsExactly(WORK_ITEM_REJECTED);
+        assertThat(candidateCounts(started.runId())).containsExactly("0");
+        assertThat(runState(started.runId())).isEqualTo(RunState.COMPLETED);
+        assertThat(ledgerBalances()).containsExactly("0|300|0");
+        assertThat(status(started.runId()).unresolvedCharges()).isEmpty();
+
+        ReconcileService.Result repeated = orchestrator.reconcile(workspace, started.runId(),
+                new ReconcileService.Request(ref, ReconcileService.Decision.SETTLE, THREE_HUNDRED_MICRO_EUR, "repeat"));
+        assertThat(repeated.alreadyApplied()).isTrue();
+        assertThatThrownBy(() -> orchestrator.reconcile(workspace, started.runId(),
+                new ReconcileService.Request(ref, ReconcileService.Decision.RELEASE, null, CONFLICT_REASON)))
+                .isInstanceOf(InvalidRequest.class).hasMessageContaining(CONFLICTING_MESSAGE);
+    }
+
+    @Test
+    void ordinaryAmbiguousOutcomeReconcilesToFailedWithoutTranslation() throws IOException {
+        long planId = singleRowPlan("ambiguous-reconcile");
+        server.stubFor(post(urlEqualTo(TRANSLATE_URL)).willReturn(
+                com.github.tomakehurst.wiremock.client.WireMock.aResponse().withStatus(500)
+                        .withBody(BUSY_RESPONSE)));
+        RunOrchestrator orchestrator = orchestrator();
+        RunOrchestrator.Started started = orchestrator.start(startRequest(planId));
+        orchestrator.execute(workspace, started.runId(), optIn(started));
+        AttemptRef ref = new AttemptRef(started.runId(), 1, 1, Operation.TRANSLATE);
+
+        assertThat(attemptOutcomes(started.runId())).containsExactly(ATTEMPT_AMBIGUOUS_500);
+
+        ReconcileService.Result released = orchestrator.reconcile(workspace, started.runId(),
+                new ReconcileService.Request(ref, ReconcileService.Decision.RELEASE, null, "confirmed unresolvable"));
+
+        assertThat(released.alreadyApplied()).isFalse();
+        assertThat(attemptOutcomes(started.runId())).containsExactly(ATTEMPT_AMBIGUOUS_500_FAILED);
+        assertThat(workItemOutcomes(started.runId())).containsExactly(WORK_ITEM_OWNER_RECONCILED);
+        assertThat(candidateCounts(started.runId())).containsExactly("0");
+        assertThat(runState(started.runId())).isEqualTo(RunState.COMPLETED);
+    }
+
+    @Test
     void mockResumeNeedsNoOptInAndSkipsCompletedWork() throws IOException {
         List<String> rows = new ArrayList<>();
         rows.add(row("mock-resume", "root", "1", null, "Root"));
@@ -662,7 +872,7 @@ class RunOrchestratorTest {
         });
         assertThatThrownBy(() -> orchestrator.execute(workspace, started.runId(), null))
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("simulated crash");
-        assertThat(rows("SELECT state FROM work_item WHERE run_id = " + started.runId() + " ORDER BY position"))
+        assertThat(rows("SELECT state FROM work_item WHERE run_id = " + started.runId() + ORDER_BY_POSITION))
                 .containsExactly("SUCCEEDED", "PENDING");
 
         storage.clearFaults();
@@ -788,7 +998,7 @@ class RunOrchestratorTest {
         assertThat(rows("SELECT origin || '|' || quality || '|' || provider FROM translation_candidate"
                 + " WHERE run_id = " + started.runId())).containsExactly("MOCK|MACHINE_TRANSLATED|mock");
         assertThat(rows("SELECT outstanding_minor || '|' || settled_minor || '|' || unresolved_minor"
-                + " FROM budget_ledger_projection")).containsExactly("0|0|0");
+                + " FROM budget_ledger_projection")).containsExactly(ZERO_BALANCES);
     }
 
     /** Counts run loads through the run storage. */
@@ -954,6 +1164,16 @@ class RunOrchestratorTest {
             @Override
             public boolean hasUnresolvedWorkItem(long runId) {
                 return delegate.hasUnresolvedWorkItem(runId);
+            }
+
+            @Override
+            public boolean hasOutstandingHold(long runId) {
+                return delegate.hasOutstandingHold(runId);
+            }
+
+            @Override
+            public RunState runState(long runId) {
+                return delegate.runState(runId);
             }
 
             @Override

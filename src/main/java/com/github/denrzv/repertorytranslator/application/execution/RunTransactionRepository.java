@@ -55,7 +55,7 @@ public interface RunTransactionRepository {
 
     /**
      * Marks an {@code UNRESOLVED} attempt {@code FAILED} after owner reconciliation, preserving its recorded
-     * failure kind and reason. Repeating the reconciliation is a no-op.
+     * failure kind and reason. A {@code SUCCEEDED} or {@code FAILED} attempt is preserved unchanged.
      */
     void reconcileAttempt(AttemptRef ref);
 
@@ -84,8 +84,14 @@ public interface RunTransactionRepository {
     /** Whether any work item of the run is {@code UNRESOLVED}. */
     boolean hasUnresolvedWorkItem(long runId);
 
+    /** Whether any attempt of the run has an outstanding ledger hold without a resolution, regardless of state. */
+    boolean hasOutstandingHold(long runId);
+
     /** Whether any work item of the run is not terminal ({@code SUCCEEDED}, {@code FAILED} or {@code STALE}). */
     boolean hasNonTerminalWorkItem(long runId);
+
+    /** The persisted run state, read as one indexed row. */
+    RunState runState(long runId);
 
     /** Updates the published run state. */
     void updateRunState(long runId, RunState state);

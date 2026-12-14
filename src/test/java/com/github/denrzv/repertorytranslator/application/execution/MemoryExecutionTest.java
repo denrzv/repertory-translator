@@ -100,6 +100,17 @@ class MemoryExecutionTest {
                 + " ORDER BY candidate_id");
         assertThat(candidates).isNotEmpty().allSatisfy(row -> assertThat(row)
                 .startsWith("MEMORY|IMPORTED_UNVERIFIED|null|null|null|null|null|").contains("[\""));
+        List<String> provenance = rows("SELECT s.dataset_id || '|' || c.row_key || '|' || r.source_text || '|'"
+                + " || c.target_text FROM translation_candidate c"
+                + " JOIN translation_run run ON run.run_id = c.run_id"
+                + " JOIN dataset_snapshot s ON s.snapshot_id = c.snapshot_id"
+                + " JOIN source_rubric r ON r.snapshot_id = c.snapshot_id AND r.row_key = c.row_key"
+                + " JOIN plan_item p ON p.plan_id = run.plan_id AND p.snapshot_id = c.snapshot_id"
+                + " AND p.row_key = c.row_key AND p.effective_input_id = c.effective_input_id"
+                + " AND p.unit_id = c.unit_id AND p.route = 'MEMORY' AND p.reuse_text = c.target_text"
+                + " WHERE c.run_id = " + started.runId() + " ORDER BY c.row_key");
+        assertThat(provenance).hasSize(candidates.size()).allSatisfy(row -> assertThat(row).startsWith("mem-b|"));
+        assertThat(provenance).anyMatch(row -> row.endsWith("|Sleep|Сон"));
         assertThat(rows("SELECT count(*) FROM translation_candidate")).isEqualTo(
                 List.of(Integer.toString(candidates.size())));
         assertThat(rows("SELECT count(*) FROM active_translation WHERE run_id = " + started.runId()))

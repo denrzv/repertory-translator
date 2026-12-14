@@ -199,7 +199,7 @@ final class SqliteRunTransactionRepository implements RunTransactionRepository {
         Objects.requireNonNull(ref, "ref");
         StoredAttempt current = attempt(ref).orElseThrow(
                 () -> new IllegalArgumentException("unknown attempt " + ref));
-        if (current.state() == AttemptState.FAILED) {
+        if (current.state() == AttemptState.SUCCEEDED || current.state() == AttemptState.FAILED) {
             return;
         }
         if (current.state() != AttemptState.UNRESOLVED) {
@@ -383,9 +383,30 @@ final class SqliteRunTransactionRepository implements RunTransactionRepository {
     }
 
     @Override
+    public boolean hasOutstandingHold(long runId) {
+        return existsWorkItem("SELECT EXISTS (SELECT 1" + SqliteRunQueries.OUTSTANDING_HOLDS_FROM + ")", runId);
+    }
+
+    @Override
     public boolean hasNonTerminalWorkItem(long runId) {
         return existsWorkItem("SELECT EXISTS (SELECT 1 FROM work_item WHERE run_id = ?"
                 + " AND state IN ('PENDING', 'IN_FLIGHT', 'RETRY_WAIT', 'UNRESOLVED'))", runId);
+    }
+
+    @Override
+    public RunState runState(long runId) {
+        try (PreparedStatement s = connection.prepareStatement(
+                "SELECT state FROM translation_run WHERE run_id = ? AND status = 'PUBLISHED'")) {
+            s.setLong(1, runId);
+            try (ResultSet r = s.executeQuery()) {
+                if (!r.next()) {
+                    throw new IllegalArgumentException("unknown published run " + runId);
+                }
+                return RunState.valueOf(r.getString(1));
+            }
+        } catch (SQLException e) {
+            throw failure("cannot read the state of run " + runId, e);
+        }
     }
 
     private boolean existsWorkItem(String sql, long runId) {

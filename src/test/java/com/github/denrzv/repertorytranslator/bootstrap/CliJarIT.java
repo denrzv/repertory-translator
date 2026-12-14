@@ -326,10 +326,15 @@ class CliJarIT {
 
         for (Result result : List.of(started, status, exported, resumed)) {
             assertThat(result.exitCode()).as(result.err()).isZero();
-            assertThat(result.err()).isEmpty();
             assertThat(result.out()).doesNotContain(CREDENTIAL_SENTINEL, "Head", "Pain", "Stitching",
                     "MOCK[");
+            assertThat(result.err()).doesNotContain(CREDENTIAL_SENTINEL, "Head", "Pain", "Stitching",
+                    "MOCK[");
         }
+        assertThat(status.err()).isEmpty();
+        assertThat(exported.err()).isEmpty();
+        assertThat(resumed.err()).isEmpty();
+        assertThat(started.err()).contains("repertory: run 1 executing");
         assertThat(MAPPER.readTree(started.out()).get("state").stringValue()).isEqualTo("COMPLETED");
         assertThat(MAPPER.readTree(status.out()).get("state").stringValue()).isEqualTo("COMPLETED");
         assertThat(MAPPER.readTree(exported.out()).get("exported").intValue()).isEqualTo(3);

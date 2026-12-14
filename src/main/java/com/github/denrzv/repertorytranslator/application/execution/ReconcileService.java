@@ -42,8 +42,9 @@ public final class ReconcileService {
     }
 
     /**
-     * Applies owner reconciliation atomically on one run transaction: financial settlement, attempt and work-item
-     * failure, and run-state recomputation. It never creates a translation candidate or changes source data.
+     * Applies owner reconciliation atomically on one run transaction: financial settlement, marking only
+     * unresolved attempt/work-item states failed, and run-state recomputation. Completed successes, original
+     * failure reasons and candidates are preserved; no translation candidate or source data is changed.
      */
     public Result reconcile(ExecutionTransaction transaction, long runId, Request request) {
         Objects.requireNonNull(transaction, "transaction");
@@ -53,9 +54,13 @@ public final class ReconcileService {
         }
         Result result = reconcile(transaction.ledger(), request);
         transaction.runs().reconcileAttempt(request.attemptRef());
-        transaction.runs().transitionWorkItem(runId, request.attemptRef().workItemPosition(),
-                WorkItemState.UNRESOLVED, WorkItemState.FAILED, OWNER_RECONCILED);
-        RunState state = RunOrchestrator.computeRunState(transaction, runId, result.reservationId());
+        int position = request.attemptRef().workItemPosition();
+        if (transaction.runs().workItem(runId, position)
+                .map(item -> item.state() == WorkItemState.UNRESOLVED).orElse(false)) {
+            transaction.runs().transitionWorkItem(runId, position, WorkItemState.UNRESOLVED, WorkItemState.FAILED,
+                    OWNER_RECONCILED);
+        }
+        RunState state = RunOrchestrator.computeRunStateAfterReconciliation(transaction, runId);
         transaction.runs().updateRunState(runId, state);
         return result;
     }

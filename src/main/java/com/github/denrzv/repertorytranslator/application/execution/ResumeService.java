@@ -4,6 +4,7 @@ import com.github.denrzv.repertorytranslator.application.WorkspaceMutation;
 import com.github.denrzv.repertorytranslator.domain.provider.OptIn;
 import java.nio.file.Path;
 import java.util.Objects;
+import java.util.function.LongConsumer;
 
 /**
  * Runs one mutating run command under the exclusive workspace lock for the run's duration (execute-translation-runs,
@@ -33,12 +34,15 @@ public final class ResumeService {
                 RunRepository::recoverAbandonedWork, (runs, lock) -> orchestrator.start(request));
     }
 
-    /** Starts a run and executes its first sequential pass under one workspace lock. */
-    public StartedRun startAndExecute(RunOrchestrator.StartRequest request, OptIn optIn) {
+    /** Starts, notifies the published run ID, then executes its first sequential pass under one workspace lock. */
+    public StartedRun startAndExecute(RunOrchestrator.StartRequest request, OptIn optIn,
+            LongConsumer beforeExecute) {
         Objects.requireNonNull(request, "request");
+        Objects.requireNonNull(beforeExecute, "beforeExecute");
         return mutation.run(WorkspaceMutation.Target.existing(request.workspace()), runStorage::openRunForWrite,
                 RunRepository::recoverAbandonedWork, (runs, lock) -> {
                     RunOrchestrator.Started started = orchestrator.start(request);
+                    beforeExecute.accept(started.runId());
                     RunOrchestrator.ExecutionReport report = orchestrator.resume(request.workspace(),
                             started.runId(), optIn);
                     return new StartedRun(started, report);

@@ -42,13 +42,15 @@ final class SqliteRunQueries implements RunQueries {
             + " br.operation, br.currency, br.budget_minor, p.outstanding_minor, p.settled_minor,"
             + " p.unresolved_minor FROM budget_reservation br JOIN budget_ledger_projection p"
             + " ON p.reservation_id = br.reservation_id WHERE br.reservation_id = ?";
-    private static final String UNRESOLVED = "SELECT a.position, a.sequence, a.operation, a.request_id,"
-            + " a.provider_request_id, a.trace_id, COALESCE(e.amount_minor, a.reserved_amount_minor),"
-            + " COALESCE(e.currency, br.currency) FROM translation_attempt a"
-            + " LEFT JOIN accounting_event e ON e.attempt_run_id = a.run_id AND e.attempt_position = a.position"
+    static final String OUTSTANDING_HOLDS_FROM = " FROM translation_attempt a"
+            + " JOIN accounting_event e ON e.attempt_run_id = a.run_id AND e.attempt_position = a.position"
             + " AND e.attempt_sequence = a.sequence AND e.attempt_operation = a.operation AND e.kind = 'HOLD'"
-            + " LEFT JOIN budget_reservation br ON br.reservation_id = a.reservation_id"
-            + " WHERE a.run_id = ? AND a.state = 'UNRESOLVED' ORDER BY a.position, a.sequence, a.operation";
+            + " WHERE a.run_id = ? AND NOT EXISTS (SELECT 1 FROM accounting_event r"
+            + " WHERE r.attempt_run_id = a.run_id AND r.attempt_position = a.position"
+            + " AND r.attempt_sequence = a.sequence AND r.attempt_operation = a.operation AND r.kind = 'RESOLVE')";
+    private static final String OUTSTANDING_HOLDS = "SELECT a.position, a.sequence, a.operation, a.request_id,"
+            + " a.provider_request_id, a.trace_id, e.amount_minor, e.currency" + OUTSTANDING_HOLDS_FROM
+            + " ORDER BY a.position, a.sequence, a.operation";
     private static final String CANDIDATES = "SELECT c.candidate_id, c.plan_id, c.plan_digest, c.origin,"
             + " c.attempt_sequence, c.request_id, c.provider, c.contract_version, c.settings_fingerprint,"
             + " c.model_type, c.effective_input_id, c.unit_id, c.row_key, c.target_text, c.quality,"
@@ -67,21 +69,32 @@ final class SqliteRunQueries implements RunQueries {
 
     @Override
     public Optional<RunStatusService.Status> status(long runId) {
-        try {
-            RunRow run = run(runId);
-            if (run == null) {
+        return inRead(() -> statusInTransaction(runId));
+    }
+
+    @Override
+    public Optional<RunQueries.ExportData> exportData(long runId) {
+        return inRead(() -> {
+            Optional<RunStatusService.Status> status = statusInTransaction(runId);
+            if (status.isEmpty()) {
                 return Optional.empty();
             }
-            Counts counts = counts(runId);
-            List<RunStatusService.Failure> failures = failures(runId);
-            BudgetReservationView reservation = reservation("run-" + runId);
-            List<UnresolvedCharge> charges = unresolved(runId);
-            return Optional.of(new RunStatusService.Status(run.runId(), run.planId(), run.planDigest(),
-                    run.provider(), run.state(), run.scheduledPlanItems(), run.candidates(), counts.total(),
-                    counts.byKind(), counts.byState(), failures, reservation, charges));
-        } catch (SQLException e) {
-            throw new IllegalStateException("cannot read run " + runId, e);
+            return Optional.of(new RunQueries.ExportData(status.get(), candidatesInTransaction(runId)));
+        });
+    }
+
+    private Optional<RunStatusService.Status> statusInTransaction(long runId) throws SQLException {
+        RunRow run = run(runId);
+        if (run == null) {
+            return Optional.empty();
         }
+        Counts counts = counts(runId);
+        List<RunStatusService.Failure> failures = failures(runId);
+        BudgetReservationView reservation = reservation("run-" + runId);
+        List<UnresolvedCharge> charges = outstandingHolds(runId);
+        return Optional.of(new RunStatusService.Status(run.runId(), run.planId(), run.planDigest(), run.provider(),
+                run.state(), run.scheduledPlanItems(), run.candidates(), counts.total(), counts.byKind(),
+                counts.byState(), failures, reservation, charges));
     }
 
     private RunRow run(long runId) throws SQLException {
@@ -166,44 +179,33 @@ final class SqliteRunQueries implements RunQueries {
         }
     }
 
-    private List<UnresolvedCharge> unresolved(long runId) throws SQLException {
+    private List<UnresolvedCharge> outstandingHolds(long runId) throws SQLException {
         List<UnresolvedCharge> charges = new ArrayList<>();
-        try (PreparedStatement s = connection.prepareStatement(UNRESOLVED)) {
+        try (PreparedStatement s = connection.prepareStatement(OUTSTANDING_HOLDS)) {
             s.setLong(1, runId);
             try (ResultSet r = s.executeQuery()) {
                 while (r.next()) {
-                    long amountMinor = r.getLong(7);
-                    boolean amountMissing = r.wasNull();
-                    String currency = r.getString(8);
-                    if (amountMissing || currency == null) {
-                        continue;
-                    }
                     AttemptRef ref = new AttemptRef(runId, r.getInt(1), r.getInt(2),
                             Operation.valueOf(r.getString(3)));
                     charges.add(new UnresolvedCharge(ref, r.getString(4), r.getString(5), r.getString(6),
-                            MoneyRules.fromMinor(amountMinor, currency)));
+                            MoneyRules.fromMinor(r.getLong(7), r.getString(8))));
                 }
             }
         }
         return charges;
     }
 
-    @Override
-    public List<RunExportService.Candidate> successfulCandidates(long runId) {
-        try {
-            List<RunExportService.Candidate> candidates = new ArrayList<>();
-            try (PreparedStatement s = connection.prepareStatement(CANDIDATES)) {
-                s.setLong(1, runId);
-                try (ResultSet r = s.executeQuery()) {
-                    while (r.next()) {
-                        candidates.add(candidate(runId, r));
-                    }
+    private List<RunExportService.Candidate> candidatesInTransaction(long runId) throws SQLException {
+        List<RunExportService.Candidate> candidates = new ArrayList<>();
+        try (PreparedStatement s = connection.prepareStatement(CANDIDATES)) {
+            s.setLong(1, runId);
+            try (ResultSet r = s.executeQuery()) {
+                while (r.next()) {
+                    candidates.add(candidate(runId, r));
                 }
             }
-            return List.copyOf(candidates);
-        } catch (SQLException e) {
-            throw new IllegalStateException("cannot read exported candidates of run " + runId, e);
         }
+        return List.copyOf(candidates);
     }
 
     private static RunExportService.Candidate candidate(long runId, ResultSet r) throws SQLException {
@@ -216,6 +218,42 @@ final class SqliteRunQueries implements RunQueries {
                 provider == null ? null : ProviderName.parse(provider), r.getString(10), r.getString(8),
                 r.getString(9), r.getString(6), attemptSequence, r.getString(11), r.getString(12),
                 JsonCodec.parseStrings(r.getString(16)), r.getInt(18), r.getString(17));
+    }
+
+    private <T> T inRead(Read<T> work) {
+        try {
+            return readInTransaction(work);
+        } catch (SQLException e) {
+            throw new IllegalStateException("cannot read run", e);
+        }
+    }
+
+    private <T> T readInTransaction(Read<T> work) throws SQLException {
+        boolean autoCommit = connection.getAutoCommit();
+        connection.setAutoCommit(false);
+        try {
+            T result = work.run();
+            connection.commit();
+            return result;
+        } catch (SQLException | RuntimeException | Error e) {
+            rollbackQuietly();
+            throw e;
+        } finally {
+            connection.setAutoCommit(autoCommit);
+        }
+    }
+
+    private void rollbackQuietly() {
+        try {
+            connection.rollback();
+        } catch (SQLException ignored) {
+            // The original failure is reported instead.
+        }
+    }
+
+    @FunctionalInterface
+    private interface Read<T> {
+        T run() throws SQLException;
     }
 
     @Override

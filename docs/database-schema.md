@@ -7,8 +7,8 @@ The following groups guide migrations at their owning milestones. Introduce only
 | M1 | dataset, dataset_snapshot, source_rubric, rubric_path | Unique source + digest + adapter version. Primary key (snapshot_id, row_key). Index native_id separately. Parent keys stay inside a snapshot. |
 | M2 | memory_revision, memory_evidence, memory_evidence_assessment, memory_evidence_key, memory_evidence_decision, memory_evidence_invalidation, memory_evidence_policy, glossary_version, glossary_entry, glossary_retirement | See [M2 tables as delivered](#m2-tables-as-delivered). No materialized match table and no request cache. |
 | M3 | translation_unit, translation_plan, plan_item | Bind ordered plan items to immutable input, context and policy hashes. |
-| M4–5 | translation_candidate, active_translation, request_cache | Immutable revisions. One active candidate per source key and target. Enforce candidate ownership. |
-| M5 | translation_run, work_item, translation_attempt, usage_event, budget_reservation | Unique run/item and attempt sequence. Record unknown dispatch outcomes. Use exact monetary units and currency. |
+| M4–5 | translation_candidate, active_translation | Immutable candidate revisions; append-only active selection history with one active candidate per source row and target language. No request cache. |
+| M5 | translation_run, work_item, translation_attempt, usage_event, budget_reservation, budget_ledger_projection, accounting_event | Unique run/item and attempt sequence. Record unknown dispatch outcomes. Use exact scale-6 integer minor units and one currency per reservation. See [M5 tables as delivered](#m5-tables-as-delivered). |
 | M6 | quality_finding | Retain rule version, candidate or source key, severity and resolution history. |
 
 A physical rowid disambiguates rows only inside an identical inspected Synthesis file. Reject ambiguous ID-only selection. Do not build an ownership key from rowid across versions. For OOREP scope IDs by abbrev. Validate explicit parents after staging and before scheduling. Roll back incomplete imports.
@@ -64,6 +64,15 @@ Plan creation stages the plan row, writes items, units and effective inputs in b
 
 `report_json`, `item_count`, `local_apply` and `item_json` go beyond the minimal column list of the design: storing the rendered report and item objects is what makes `plan show` byte-identical to the preview under the same release, independently of later workspace changes.
 
+## M5 tables as delivered
+
+Migrations [`V005__execution.sql`](../src/main/resources/db/migration/V005__execution.sql) and [`V006__execution_indexes.sql`](../src/main/resources/db/migration/V006__execution_indexes.sql) add the execution and accounting tables plus two additive lookup indexes; rules are in [execution.md](execution.md). Source, memory, glossary and plan tables are unchanged.
+
+- `translation_run`, `work_item`, `translation_attempt`: staged then published run with fixed plan-order work items and bound attempts; work-item identity is immutable, published items cannot be deleted, and retry/concurrency columns are inert.
+- `translation_candidate`, `active_translation`: immutable candidates with basic provenance and append-only selection history; memory candidates have no fabricated external identifiers and selections never change supplied labels. No request cache exists.
+- `usage_event`, `budget_reservation`, `budget_ledger_projection`, `accounting_event`: append-only usage and accounting events with a transactional four-balance projection in exact scale-6 minor units, one currency per reservation; triggers reject mutation of events and invalid bindings.
+- `glossary_resolution` remains inert because M5 Lite disables external glossaries.
+
 ## M8 export
 
-Write a versioned manifest, ordered UTF-8 JSONL and a separate SQLite localization table with equivalent records keyed by snapshot, row key and target language. Include native ID, path and source hashes, candidate provenance, quality flags and explicit missing or failure status. Check counts, key sets and logical field parity before atomic publication to new paths. Refuse aliases of input files. Mark partial exports explicitly. Exclude API credentials, raw provider payloads and private notes.
+The minimal `run export` JSONL belongs to M5 Lite. M8, if needed, adds a versioned manifest, ordered UTF-8 JSONL and a separate SQLite localization table with equivalent records keyed by snapshot, row key and target language. Include native ID, path and source hashes, candidate provenance, quality flags and explicit missing or failure status. Check counts, key sets and logical field parity before atomic publication to new paths. Refuse aliases of input files. Mark partial exports explicitly. Exclude API credentials, raw provider payloads and private notes.
