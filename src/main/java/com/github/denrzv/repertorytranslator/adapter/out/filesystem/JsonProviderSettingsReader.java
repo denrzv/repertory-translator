@@ -25,6 +25,7 @@ import tools.jackson.core.StreamReadFeature;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 /**
  * Reads {@code repertory-provider-settings} version 1 (design D8) like the estimate profile: read-only, at most
@@ -81,6 +82,67 @@ public final class JsonProviderSettingsReader implements ProviderSettingsReader 
     @Override
     public ProviderSettingsFile parse(String canonicalJson) {
         return parse(canonicalJson.getBytes(java.nio.charset.StandardCharsets.UTF_8), "pinned with the run");
+    }
+
+    @Override
+    public String canonicalJson(ProviderSettingsFile settings) {
+        java.util.Objects.requireNonNull(settings, "settings");
+        ObjectNode root = mapper.createObjectNode();
+        root.put(FORMAT, ProviderSettingsFile.FORMAT);
+        root.put(VERSION, ProviderSettingsFile.FORMAT_VERSION);
+        root.set(DISPATCH, dispatch(settings.dispatch()));
+        root.set(MOCK, mapper.createObjectNode());
+        if (settings.deepl() != null) {
+            root.set(DEEPL, deepl(settings.deepl()));
+        }
+        if (settings.openai() != null) {
+            root.set(OPENAI, openai(settings.openai()));
+        }
+        return mapper.writeValueAsString(root);
+    }
+
+    private ObjectNode dispatch(DispatchSettings settings) {
+        ObjectNode node = mapper.createObjectNode();
+        node.put("permitTtlSeconds", settings.permitTtlSeconds());
+        return node;
+    }
+
+    private ObjectNode deepl(DeepLSettings settings) {
+        ObjectNode node = mapper.createObjectNode();
+        node.put("plan", settings.plan().name());
+        node.put("modelType", settings.modelType());
+        node.put("maxTextsPerRequest", settings.maxTextsPerRequest());
+        node.put(MAX_BYTES_FIELD, settings.maxRequestBytes());
+        node.put("glossaries", settings.glossaries());
+        node.put("maxGlossaryCandidates", settings.maxGlossaryCandidates());
+        node.put(CONNECT, settings.connectTimeoutSeconds());
+        node.put(REQUEST, settings.requestTimeoutSeconds());
+        node.put(TOTAL, settings.totalDeadlineSeconds());
+        node.put(CAP, settings.responseCapBytes());
+        return node;
+    }
+
+    private ObjectNode openai(OpenAiSettings settings) {
+        ObjectNode node = mapper.createObjectNode();
+        node.put("model", settings.model());
+        node.put("maxOutputTokens", settings.maxOutputTokens());
+        node.put("maxItemsPerRequest", settings.maxItemsPerRequest());
+        node.put(MAX_BYTES_FIELD, settings.maxRequestBytes());
+        if (settings.requestOverheadTokens() != null) {
+            node.put("requestOverheadTokens", settings.requestOverheadTokens());
+        }
+        if (settings.reasoningEffort() != null) {
+            node.put("reasoningEffort", settings.reasoningEffort());
+        }
+        if (settings.temperature() != null) {
+            node.put("temperature", settings.temperature().toPlainString());
+        }
+        node.put("serviceTier", settings.serviceTier());
+        node.put(CONNECT, settings.connectTimeoutSeconds());
+        node.put(REQUEST, settings.requestTimeoutSeconds());
+        node.put(TOTAL, settings.totalDeadlineSeconds());
+        node.put(CAP, settings.responseCapBytes());
+        return node;
     }
 
     private ProviderSettingsFile parse(byte[] bytes, String name) {

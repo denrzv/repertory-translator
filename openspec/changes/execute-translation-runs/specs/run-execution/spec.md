@@ -34,7 +34,7 @@ A run SHALL have one persisted state from `ACTIVE`, `COMPLETED` and `UNRESOLVED`
 - **THEN** its state is `UNRESOLVED`, not `COMPLETED`
 
 ### Requirement: Immutable execution context built once
-At run start the executor SHALL build, once, an execution context from the stored plan and the provider's deterministic request builder, holding the ordered requests, their request IDs and mappings, and each item's frozen hints and glossary entries. The context SHALL be stored, never mutated, and verified against its stored digest and plan binding when loaded. Later memory, glossary or rights changes SHALL NOT change it.
+At run start the executor SHALL build once an immutable execution context from the published stored plan and the deterministic request builder, holding ordered requests with deterministic IDs, all plan-item source-row mappings (including deduplicated rows), effective inputs, and frozen hints and glossary entries. It SHALL be stored unchanged, verified against its digest and plan binding when staged or loaded, and never rebuilt per request. Later metadata changes SHALL NOT change it.
 
 #### Scenario: Context unchanged by a later glossary change
 - **GIVEN** a run whose context lists a transmitted glossary entry
@@ -46,6 +46,21 @@ At run start the executor SHALL build, once, an execution context from the store
 - **GIVEN** a stored execution context whose digest is not the SHA-256 of its stored JSON or whose plan binding does not match the plan
 - **WHEN** it is staged or loaded
 - **THEN** it is rejected and never used
+
+#### Scenario: Deduplicated request preserves source-row mappings
+- **GIVEN** two provider plan items sharing one effective input that the provider groups into one request
+- **WHEN** the execution context is built
+- **THEN** the one request item maps to both plan positions and both source rows
+- **AND** both plan items remain accounted for by the one dispatch work item
+
+### Requirement: Persisted execution content integrity
+The run SHALL persist complete effective provider settings without credentials in canonical form, and the context SHALL bind their content digest and settings fingerprint. When a pricing profile is pinned, the context SHALL distinguish and bind the original profile file digest and the canonical profile content digest. Stored settings and canonical pricing content SHALL be verified against these bindings when loaded.
+
+#### Scenario: Persisted canonical settings and pricing content are verified
+- **GIVEN** a persisted run whose stored settings content, settings fingerprint or canonical pricing profile content no longer matches the stored context binding
+- **WHEN** the run and context are loaded and verified
+- **THEN** verification is refused naming the mismatched binding
+- **AND** the context is not used
 
 ### Requirement: Reproducible effective settings
 The run SHALL persist the complete effective provider settings without credentials, not only their fingerprint, so resume can restore the same requests and re-derive and verify the settings fingerprint. On resume the executor SHALL verify the stored provider contract version, the execution-context digest and, when the plan pins a pricing profile, its pricing; a mock or memory-only run needs no pricing profile. Any mismatch SHALL refuse with exit code 3.
@@ -62,7 +77,7 @@ The run SHALL persist the complete effective provider settings without credentia
 - **THEN** it needs no pricing profile and verifies its settings and context
 
 ### Requirement: Work items from the execution context
-The run SHALL create one work item per provider request, one per `MEMORY` item, and one per oversized or blocked provider item, in plan order. `UNMATCHED` items of a memory-only plan SHALL be recorded as unmatched. Every scheduled plan item SHALL be accounted for by exactly one work item or an unmatched record, in disjoint categories; a provider request covering several plan items SHALL be one work item listing all of them.
+From the frozen context the run SHALL derive work items in plan order: `DISPATCH` per provider request, `APPLY` per `MEMORY` item, `OVERSIZED` or `BLOCKED` per unbuilt provider item, and `UNMATCHED` per memory-only item. A provider request's work item SHALL list all its plan positions, and ordering and membership SHALL be fixed at publication.
 
 #### Scenario: Work items in plan order
 - **GIVEN** a plan whose scheduled items are two `PROVIDER` requests and one `MEMORY` item
@@ -83,6 +98,15 @@ The run SHALL create one work item per provider request, one per `MEMORY` item, 
 - **GIVEN** a published run
 - **WHEN** new work items are written to it
 - **THEN** the write is rejected and the work-item set is unchanged
+
+### Requirement: Complete work item accounting
+Work item categories SHALL be disjoint and cover every scheduled plan item exactly once: scheduled plan items SHALL equal dispatched + applied + oversized + blocked + unmatched. No scheduled plan item may disappear.
+
+#### Scenario: Every scheduled item is accounted for exactly once
+- **GIVEN** a plan with dispatched, applied, blocked, oversized and unmatched scheduled plan items
+- **WHEN** work items are derived from the execution context
+- **THEN** each plan position belongs to exactly one work item in its disjoint category
+- **AND** the scheduled count equals dispatched + applied + oversized + blocked + unmatched
 
 ### Requirement: Bounded concurrency
 The executor SHALL keep at most the configured number of external requests in flight at once. The bound SHALL be a validated integer, default 4, at most 16, recorded in the run. Concurrency SHALL bound external HTTP only; workspace writes SHALL remain serialized short transactions.

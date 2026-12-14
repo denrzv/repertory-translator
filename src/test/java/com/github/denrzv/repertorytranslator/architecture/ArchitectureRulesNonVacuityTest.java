@@ -29,6 +29,11 @@ import fixtures.arch.application.provider.DestinationPolicy;
 import fixtures.arch.domain.provider.Authorized;
 import fixtures.arch.domain.provider.ConsumedPermit;
 import fixtures.arch.domain.provider.DispatchPermit;
+import fixtures.arch.application.accounting.ReservationLedger;
+import fixtures.arch.application.execution.ForgesAccounting;
+import fixtures.arch.application.execution.ForgesExecutionValues;
+import fixtures.arch.domain.execution.Attempt;
+import fixtures.arch.domain.execution.TranslationCandidate;
 import fixtures.arch.domain.provider.VerifiedGlossary;
 import misplaced.fixture.MisplacedClass;
 import org.junit.jupiter.api.Test;
@@ -136,6 +141,21 @@ class ArchitectureRulesNonVacuityTest {
         assertViolates(FIXTURE_RULES.onlyGateCreatesAuthorized(), classes, Authorized.class.getName());
         assertViolates(FIXTURE_RULES.onlyRegistryConsumesPermits(), classes, ConsumedPermit.class.getName());
         assertViolates(FIXTURE_RULES.onlyResolverVerifiesGlossaries(), classes, VerifiedGlossary.class.getName());
+    }
+
+    @Test
+    void executionRulesDetectForgedAttemptsAndCandidates() {
+        JavaClasses classes = fixtures(ForgesExecutionValues.class, Attempt.class, TranslationCandidate.class);
+        assertViolates(FIXTURE_RULES.onlyOrchestratorCreatesAttempts(), classes, Attempt.class.getName());
+        assertViolates(FIXTURE_RULES.onlyOrchestratorCreatesCandidates(), classes,
+                TranslationCandidate.class.getName());
+    }
+
+    @Test
+    void accountingRuleDetectsUnauthorizedEventWriter() {
+        JavaClasses classes = fixtures(ForgesAccounting.class, ReservationLedger.class);
+        assertViolates(FIXTURE_RULES.onlyReconcilersWriteAccountingEvents(), classes,
+                ForgesAccounting.class.getName());
     }
 
     @Test

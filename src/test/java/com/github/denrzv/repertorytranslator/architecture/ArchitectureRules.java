@@ -9,6 +9,7 @@ import static com.tngtech.archunit.library.dependencies.SlicesRuleDefinition.sli
 
 import com.tngtech.archunit.base.DescribedPredicate;
 import com.tngtech.archunit.core.domain.JavaConstructorCall;
+import com.tngtech.archunit.core.domain.JavaMethodCall;
 import com.tngtech.archunit.lang.ArchRule;
 import java.net.DatagramSocket;
 import java.net.HttpURLConnection;
@@ -19,6 +20,7 @@ import java.net.URLConnection;
 import java.nio.channels.SocketChannel;
 import java.security.KeyStore;
 import java.security.SecureRandom;
+import java.util.Set;
 import javax.net.ssl.HostnameVerifier;
 import javax.net.ssl.KeyManager;
 import javax.net.ssl.SSLContext;
@@ -35,6 +37,11 @@ final class ArchitectureRules {
     private static final String ENVIRONMENT_ADAPTER = "adapter.out.environment";
     private static final String PROVIDER_DOMAIN = "domain.provider.";
     private static final String PROVIDER_APPLICATION = "application.provider.";
+    private static final String EXECUTION_DOMAIN = "domain.execution.";
+    private static final String EXECUTION_APPLICATION = "application.execution.";
+    private static final String ACCOUNTING_LEDGER = "application.accounting.ReservationLedger";
+    private static final Set<String> ACCOUNTING_WRITES = Set.of("reconcileNotTransmitted", "reconcileSettled",
+            "reconcileHeld", "ownerSettle", "ownerRelease");
 
     private final String base;
 
@@ -180,6 +187,34 @@ final class ArchitectureRules {
     /** Rule 7d: only the glossary resolver verifies DeepL glossaries. */
     ArchRule onlyResolverVerifiesGlossaries() {
         return onlyCreatedBy(PROVIDER_DOMAIN + "VerifiedGlossary", PROVIDER_APPLICATION + "GlossaryResolver");
+    }
+
+    /** Rule 7e: only the run orchestrator creates persisted attempts (execute-translation-runs, design D1). */
+    ArchRule onlyOrchestratorCreatesAttempts() {
+        return onlyCreatedBy(EXECUTION_DOMAIN + "Attempt", EXECUTION_APPLICATION + "RunOrchestrator");
+    }
+
+    /** Rule 7f: only the run orchestrator creates persisted translation candidates. */
+    ArchRule onlyOrchestratorCreatesCandidates() {
+        return onlyCreatedBy(EXECUTION_DOMAIN + "TranslationCandidate",
+                EXECUTION_APPLICATION + "RunOrchestrator");
+    }
+
+    /**
+     * Rule 7g: only the usage reconciler and owner reconciliation service write accounting events through the
+     * persistent reservation ledger (execute-translation-runs, design D1). Initial reservation seeding is a
+     * separate reservation operation handled by the run orchestrator.
+     */
+    ArchRule onlyReconcilersWriteAccountingEvents() {
+        String ledgerName = type(ACCOUNTING_LEDGER);
+        DescribedPredicate<JavaMethodCall> writes = DescribedPredicate.describe(
+                "calls an accounting-event write on " + ledgerName,
+                call -> call.getTargetOwner().getName().equals(ledgerName)
+                        && ACCOUNTING_WRITES.contains(call.getName()));
+        return noClasses().that().doNotHaveFullyQualifiedName(type("application.accounting.UsageReconciler"))
+                .and().doNotHaveFullyQualifiedName(type(EXECUTION_APPLICATION + "ReconcileService"))
+                .should().callMethodWhere(writes)
+                .as("only UsageReconciler and ReconcileService write accounting events");
     }
 
     /** Rule 8a: the JDK HTTP client is used only by the shared transport and the DeepL and OpenAI adapters. */

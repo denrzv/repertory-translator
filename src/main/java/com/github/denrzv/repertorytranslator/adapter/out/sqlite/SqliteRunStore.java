@@ -3,7 +3,9 @@ package com.github.denrzv.repertorytranslator.adapter.out.sqlite;
 import com.github.denrzv.repertorytranslator.application.execution.RunRepository;
 import com.github.denrzv.repertorytranslator.domain.execution.ExecutionContext;
 import com.github.denrzv.repertorytranslator.domain.execution.Run;
+import com.github.denrzv.repertorytranslator.domain.execution.RunState;
 import com.github.denrzv.repertorytranslator.domain.execution.WorkItem;
+import com.github.denrzv.repertorytranslator.domain.provider.ProviderName;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -11,6 +13,7 @@ import java.sql.SQLException;
 import java.sql.Types;
 import java.time.Clock;
 import java.util.List;
+import java.util.Optional;
 
 /**
  * Run writes on the locked connection (execute-translation-runs, design D11). Staging requires an existing
@@ -121,6 +124,35 @@ final class SqliteRunStore implements RunRepository {
     }
 
     @Override
+    public Optional<StoredRun> load(long runId) {
+        return read("cannot load the run", () -> {
+            try (PreparedStatement s = connection.prepareStatement(
+                    "SELECT status, plan_id, plan_digest, provider, settings_json, settings_fingerprint,"
+                            + " contract_version, state, concurrency, max_attempts, retry_policy_identity,"
+                            + " memory_revision, glossary_version, profile_digest, context_json, context_digest"
+                            + " FROM translation_run WHERE run_id = ?")) {
+                s.setLong(1, runId);
+                try (ResultSet r = s.executeQuery()) {
+                    if (!r.next() || !"PUBLISHED".equals(r.getString(1))) {
+                        return Optional.<StoredRun>empty();
+                    }
+                    if (!publishedPlanMatches(r.getLong(2), r.getString(3))) {
+                        throw new IllegalStateException("run " + runId
+                                + " is not bound to its published plan");
+                    }
+                    ExecutionContext context = new ExecutionContext(r.getLong(2), r.getString(3),
+                            r.getString(15), r.getString(16));
+                    Run run = new Run(r.getLong(2), r.getString(3), ProviderName.parse(r.getString(4)),
+                            r.getString(5), r.getString(6), r.getString(7), r.getInt(9), r.getInt(10),
+                            r.getString(11), r.getLong(12), r.getInt(13), r.getString(14),
+                            RunState.valueOf(r.getString(8)));
+                    return Optional.of(new StoredRun(runId, run, context));
+                }
+            }
+        });
+    }
+
+    @Override
     public void close() {
         SqliteWorkspace.closeQuietly(connection);
     }
@@ -155,6 +187,21 @@ final class SqliteRunStore implements RunRepository {
 
     /** One write transaction. */
     private <T> T write(String failureMessage, Read<T> step) {
+        try {
+            T result = step.run();
+            connection.commit();
+            return result;
+        } catch (SQLException e) {
+            rollbackQuietly();
+            throw failure(failureMessage, e);
+        } catch (RuntimeException e) {
+            rollbackQuietly();
+            throw e;
+        }
+    }
+
+    /** One read transaction, committing the read snapshot at the end. */
+    private <T> T read(String failureMessage, Read<T> step) {
         try {
             T result = step.run();
             connection.commit();

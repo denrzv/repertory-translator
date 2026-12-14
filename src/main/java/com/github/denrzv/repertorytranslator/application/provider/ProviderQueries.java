@@ -12,4 +12,7 @@ public interface ProviderQueries extends PlanQueries {
 
     /** The plan's {@code PROVIDER} items in position order. */
     List<DispatchItem> providerItems(long planId);
+
+    /** Every stored item of a published plan, in position order, with its route and frozen inputs. */
+    List<StoredPlanItem> planItems(long planId);
 }

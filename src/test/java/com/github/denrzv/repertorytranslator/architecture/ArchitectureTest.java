@@ -145,6 +145,17 @@ class ArchitectureTest {
     }
 
     @Test
+    void onlyTheOrchestratorCreatesExecutionValues() {
+        RULES.onlyOrchestratorCreatesAttempts().check(production);
+        RULES.onlyOrchestratorCreatesCandidates().check(production);
+    }
+
+    @Test
+    void onlyReconcilersWriteAccountingEvents() {
+        RULES.onlyReconcilersWriteAccountingEvents().check(production);
+    }
+
+    @Test
     void httpClientOnlyInProviderAdapters() {
         RULES.httpClientOnlyInProviderAdapters().check(production);
         RULES.mockUsesNoNetwork().check(production);
