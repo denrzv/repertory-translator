@@ -55,3 +55,17 @@ The workspace SHALL record, per entry-set content digest, whether the derived na
 - **WHEN** a later run resolves the same entry set and the provider now answers `201` with a matching glossary
 - **THEN** the glossary is verified and used
 - **AND** two creation requests are recorded across the two runs
+
+### Requirement: Glossary operation attempts
+Every glossary operation — lookup, entry retrieval and creation — SHALL have its own attempt with a persisted identity, and a creation's intent and unresolved claim SHALL be persisted before the external POST, atomically with that attempt's checkpoint. A crash after the POST but before the outcome SHALL leave the claim persisted, so resume reconciles by a lookup and never recreates.
+
+#### Scenario: Creation claim persisted before the POST
+- **GIVEN** a run about to create a DeepL glossary
+- **WHEN** the creation begins
+- **THEN** the claim and the attempt are committed before the first creation byte is sent
+
+#### Scenario: Crash after POST, before outcome, never recreates
+- **GIVEN** a process killed after the creation POST was sent and before its outcome was persisted
+- **WHEN** a later run resolves the same entry set
+- **THEN** no creation request is sent
+- **AND** the claim is reconciled by a lookup under new permits

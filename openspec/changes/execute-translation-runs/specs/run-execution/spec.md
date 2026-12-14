@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Turns one immutable stored plan into a resumable, checkpointed execution run with bounded concurrency, deterministic resume, candidate persistence with complete provenance, and crash recovery that never loses or duplicates work.
+Turns one immutable stored plan into a resumable, checkpointed execution run with bounded concurrency, deterministic and authorized resume, atomic pre- and post-dispatch transactions, candidate persistence with complete provenance, and crash recovery that never loses or duplicates work.
 
 ## ADDED Requirements
 
@@ -20,7 +20,13 @@ A run SHALL execute exactly one published plan, named by its plan ID and expecte
 - **THEN** it is refused with exit code 2 and no run is created
 
 ### Requirement: Run states
-A run SHALL have one persisted state from `ACTIVE`, `COMPLETED`, `UNRESOLVED` and `CANCELLED`. `ACTIVE` means work remains or the run was interrupted. `COMPLETED` means every work item is terminal and no charge is unresolved. `UNRESOLVED` means at least one attempt has an unknown outcome held for reconciliation. `CANCELLED` means the owner stopped it and no further work dispatches. A run SHALL reach `COMPLETED` only when every work item is terminal and every charge is reconciled.
+A run SHALL have one persisted state from `ACTIVE`, `COMPLETED`, `UNRESOLVED` and `CANCELLED`. `ACTIVE` means work remains or the run was interrupted. `COMPLETED` means every work item is terminal and every charge is reconciled; it SHALL NOT imply that every translation succeeded. `UNRESOLVED` means at least one attempt is held for reconciliation. `CANCELLED` means the owner stopped it and no further work dispatches.
+
+#### Scenario: Completed run may contain failures
+- **GIVEN** a run whose work items are all terminal, one `SUCCEEDED` and one `FAILED`
+- **WHEN** the run finishes
+- **THEN** its state is `COMPLETED`
+- **AND** the report counts one failed item, distinct from success
 
 #### Scenario: Run cannot complete with an unresolved attempt
 - **GIVEN** a run with one `SUCCEEDED` work item and one attempt whose outcome is `AMBIGUOUS`
@@ -36,16 +42,30 @@ At run start the executor SHALL build, once, an execution context from the store
 - **THEN** the stored context still lists it, unchanged
 - **AND** a new dispatch of the affected request is refused with reason `GLOSSARY_ENTRY_NOT_APPROVED`
 
+### Requirement: Reproducible effective settings
+The run SHALL persist the complete effective provider settings without credentials, not only their fingerprint, so resume can restore the same requests and re-derive and verify the settings fingerprint. On resume the executor SHALL verify the stored provider contract version, the execution-context digest and the plan's pinned pricing against the restored settings, and SHALL refuse with exit code 3 on any mismatch.
+
+#### Scenario: Settings restored and verified on resume
+- **GIVEN** a run started with DeepL settings S and later resumed with a settings file whose effective settings differ
+- **WHEN** `run resume` runs
+- **THEN** it refuses with exit code 3, naming the mismatch
+- **AND** nothing is dispatched
+
 ### Requirement: Work items from the execution context
-The run SHALL create one work item per provider request and one per `MEMORY` item, in plan order. `UNMATCHED` items of a memory-only plan SHALL be recorded as unmatched and SHALL NOT become work items. A work item SHALL reference the request ID or effective input it covers.
+The run SHALL create one work item per provider request, one per `MEMORY` item, and one per oversized or blocked provider item, in plan order. `UNMATCHED` items of a memory-only plan SHALL be recorded as unmatched. Every scheduled plan item SHALL be accounted for by exactly one work item or an unmatched record. A work item SHALL reference the request ID or effective input it covers.
 
 #### Scenario: Work items in plan order
 - **GIVEN** a plan whose scheduled items are two `PROVIDER` requests and one `MEMORY` item
 - **WHEN** a run starts
 - **THEN** the run has three work items in plan order
 
+#### Scenario: Oversized item becomes a work item
+- **GIVEN** a plan with a provider item that alone exceeds the provider's size limit
+- **WHEN** a run starts
+- **THEN** that item is a work item reported `OVERSIZED`, never silently dropped or truncated
+
 ### Requirement: Bounded concurrency
-The executor SHALL keep at most the configured number of external requests in flight at once, at least 1. Concurrency SHALL bound external HTTP dispatch only; workspace writes SHALL remain serialized short transactions. The bound SHALL be recorded in the run.
+The executor SHALL keep at most the configured number of external requests in flight at once. The bound SHALL be a validated integer, default 4, at most 16, recorded in the run. Concurrency SHALL bound external HTTP only; workspace writes SHALL remain serialized short transactions.
 
 #### Scenario: Concurrency bound honored
 - **GIVEN** a run with concurrency 2 and 10 provider requests
@@ -54,34 +74,41 @@ The executor SHALL keep at most the configured number of external requests in fl
 - **AND** the run records concurrency 2
 
 ### Requirement: Deterministic resume order
-The executor SHALL process work items in plan order and SHALL resume non-terminal items in the same order, skipping `SUCCEEDED` items without re-dispatching them. Re-running a completed run with unchanged inputs SHALL dispatch nothing.
+The executor SHALL process work items in plan order and SHALL resume non-terminal items in the same order, skipping terminal items without re-dispatching them. Re-running a completed run with unchanged inputs SHALL dispatch nothing.
 
 #### Scenario: Completed work skipped on resume
-- **GIVEN** a run with 500 `SUCCEEDED` work items and 10 `PENDING` items, interrupted
+- **GIVEN** a run with 500 terminal work items and 10 `PENDING` items, interrupted
 - **WHEN** the run resumes
 - **THEN** the 500 completed items are not dispatched again
 - **AND** only the 10 pending items are processed, in plan order
 
-### Requirement: Checkpoint before dispatch
-Before any byte of a request is sent, the executor SHALL persist the attempt in a short transaction that records the request ID, the reservation it will consume and the attempt state `IN_FLIGHT`. No HTTP exchange SHALL begin before that transaction commits.
+### Requirement: Atomic transaction boundaries
+For each external operation the executor SHALL write in exactly two short transactions, never spanning an HTTP exchange:
+- a pre-dispatch transaction that atomically consumes the reservation, commits the `IN_FLIGHT` attempt and transitions the work item to `IN_FLIGHT`;
+- a post-response transaction that atomically records the outcome, the usage event, the reservation reconciliation, the candidates and the selection history, and transitions the work item to a terminal state.
 
-#### Scenario: Attempt persisted before the request leaves
+#### Scenario: Pre-dispatch transaction is atomic
 - **GIVEN** a run about to dispatch a request
 - **WHEN** the dispatch begins
-- **THEN** the attempt row is committed before the first request byte is sent
+- **THEN** the reservation, the `IN_FLIGHT` attempt and the work-item transition commit together, before the first request byte is sent
+
+#### Scenario: Post-response transaction is atomic
+- **GIVEN** a successful response
+- **WHEN** its outcome is persisted
+- **THEN** the outcome, usage event, reconciliation, candidates and selection commit together, or none of them does
 
 ### Requirement: Crash recovery on both sides of persistence
 A crash SHALL leave the run recoverable without loss or duplication:
-- before the attempt commits, the work item stays `PENDING` and nothing is sent;
-- after the attempt commits, the attempt is `IN_FLIGHT` and SHALL NOT be re-dispatched on resume;
-- after a successful outcome and its candidates and usage are committed, the work item is `SUCCEEDED` and is skipped on resume.
+- before the pre-dispatch transaction commits, the work item stays `PENDING` and nothing is sent;
+- after it commits, the attempt is `IN_FLIGHT` and SHALL NOT be re-dispatched on resume;
+- after the post-response transaction commits, the work item is terminal and is skipped on resume.
 
-#### Scenario: Crash before the attempt commits
-- **GIVEN** a process killed before persisting the attempt
+#### Scenario: Crash before the pre-dispatch transaction commits
+- **GIVEN** a process killed before committing the pre-dispatch transaction
 - **WHEN** the run resumes
 - **THEN** the work item is still `PENDING` and is dispatched exactly once
 
-#### Scenario: Crash after the attempt commits, before the outcome
+#### Scenario: Crash after the pre-dispatch transaction, before the outcome
 - **GIVEN** a process killed after committing an `IN_FLIGHT` attempt and before any outcome
 - **WHEN** the run resumes
 - **THEN** the attempt is not re-dispatched
@@ -96,6 +123,34 @@ A work item whose attempt is `IN_FLIGHT` or whose outcome is unknown SHALL NOT b
 - **THEN** that request is not sent again
 - **AND** the attempt is held for reconciliation with its request and trace IDs
 
+### Requirement: Retry decision matrix
+Retry SHALL follow the outcome classification, not billing certainty alone. `RATE_LIMITED` (after its `Retry-After`) and transient `NOT_SENT` are retried; `INVALID_OUTPUT` only where policy allows. `REJECTED`, `QUOTA_EXHAUSTED` and permanent `NOT_SENT` refusals from authorization or configuration are never retried. `AMBIGUOUS` is never retried without reconciliation. Retries are bounded, with backoff and jitter.
+
+#### Scenario: Rejected request is not retried
+- **GIVEN** a provider that answers `400`
+- **WHEN** the run processes the request
+- **THEN** exactly one request is sent
+- **AND** the work item is `FAILED` with reason `REJECTED`
+
+#### Scenario: Permanent refusal is not retried
+- **GIVEN** a request refused by the gate with reason `NO_OPT_IN`
+- **WHEN** the run processes it
+- **THEN** no retry is scheduled and the work item is `FAILED` with reason `NO_OPT_IN`
+
+#### Scenario: Transient retry bounded
+- **GIVEN** a provider that answers `429` and a max-attempts of 2
+- **WHEN** the run processes the request
+- **THEN** at most 2 attempts are sent and the work item then records `FAILED`
+
+### Requirement: Retry state persists across restarts
+The executor SHALL persist each attempt's sequence, its retry count, any scheduled retry time, and the retry-policy identity. Resume SHALL continue from the persisted retry state and SHALL never reset the retry limit or resend an ambiguous request.
+
+#### Scenario: Retry limit not reset on resume
+- **GIVEN** a run with max-attempts 2 that used one attempt before a crash
+- **WHEN** the run resumes and the provider still answers `429`
+- **THEN** at most one further attempt is sent
+- **AND** the retry count is not reset
+
 ### Requirement: Candidate persistence and provenance
 Each successful translation SHALL record an immutable candidate carrying its provenance: plan ID and digest, run ID, attempt ID, request ID, provider name and contract version, settings fingerprint, model or model type, effective input ID, unit ID, snapshot and row key, target text, quality state, created time, and for `MEMORY` items the supporting evidence IDs. Candidates SHALL never be edited or deleted.
 
@@ -103,6 +158,15 @@ Each successful translation SHALL record an immutable candidate carrying its pro
 - **GIVEN** a mock provider request that succeeds
 - **WHEN** the outcome is persisted
 - **THEN** a candidate exists with the plan, run, attempt and request IDs, the mock contract version, the settings fingerprint and the effective input ID
+
+### Requirement: Candidate quality states
+A candidate's quality state SHALL follow the established policy: `MACHINE_TRANSLATED` for a provider result, `FAILED` for no valid result, and `STALE` when its inputs are later superseded. A mock result SHALL be recorded and reported as mock output and SHALL never be indistinguishable from a real provider translation.
+
+#### Scenario: Mock output stays distinguishable
+- **GIVEN** a run over the mock provider
+- **WHEN** its candidates are reported
+- **THEN** every candidate states its mock origin
+- **AND** none is reported as a real provider translation
 
 ### Requirement: Active candidate without overwriting supplied labels
 The run SHALL select at most one active candidate per source row and target language, appended to an append-only selection history. Selecting a candidate SHALL NOT change the imported supplied label, which SHALL remain the only stored supplied value.
@@ -113,20 +177,6 @@ The run SHALL select at most one active candidate per source row and target lang
 - **THEN** the supplied label is unchanged
 - **AND** the selection history records the new active candidate
 
-### Requirement: Retry limits
-The executor SHALL retry only transient outcomes — `RATE_LIMITED` after its delay, `NOT_SENT`, and `INVALID_OUTPUT` where policy allows — with backoff and jitter, at most the configured attempt limit. `REJECTED` and `QUOTA_EXHAUSTED` SHALL NOT be retried unchanged. `AMBIGUOUS` SHALL never be retried without reconciliation.
-
-#### Scenario: Rejected request is not retried
-- **GIVEN** a provider that answers `400`
-- **WHEN** the run processes the request
-- **THEN** exactly one request is sent
-- **AND** the work item is `FAILED` with reason `REJECTED`
-
-#### Scenario: Transient retry bounded
-- **GIVEN** a provider that answers `429` and an attempt limit of 2
-- **WHEN** the run processes the request
-- **THEN** at most 2 attempts are sent and the work item then records `FAILED`
-
 ### Requirement: Memory-only isolation
 A run of a memory-only plan SHALL apply `MEMORY` items locally, record `UNMATCHED` items as unmatched, and perform no external dispatch of any kind — translation, glossary or otherwise. It SHALL need no reservation, opt-in or credential, and SHALL disable remote verification and fallback.
 
@@ -136,17 +186,26 @@ A run of a memory-only plan SHALL apply `MEMORY` items locally, record `UNMATCHE
 - **THEN** no HTTP request is made and no reservation is created
 - **AND** the `MEMORY` items produce candidates and the `UNMATCHED` items are recorded
 
-### Requirement: Stale work isolated on resume
-When the memory revision or glossary version recorded in the run differs from the current workspace, resume SHALL not re-dispatch pending work and SHALL report the affected items as stale, without changing completed candidates. A run whose inputs changed SHALL require a new plan or run.
+### Requirement: Memory evidence revalidated before local apply
+Before applying a `MEMORY` item locally, the executor SHALL re-read the current workspace and revalidate that its reused form's supporting evidence is still active, its reuse scope still permits the target dataset, and its quality is still usable. A form whose evidence was rejected or invalidated after planning SHALL NOT be applied; the item SHALL be recorded failed or stale with its reason.
 
-#### Scenario: Glossary change makes resume stale
-- **GIVEN** a run pinned to glossary version 2 and a workspace now at version 3
+#### Scenario: Rejected evidence blocks local apply
+- **GIVEN** a `MEMORY` item whose only supporting evidence was rejected after the plan was stored
+- **WHEN** the run applies it
+- **THEN** no candidate is produced from that form
+- **AND** the item records the reason and the completed candidates are unchanged
+
+### Requirement: Stale work isolated on resume
+Resume SHALL revalidate pending and in-flight work against the current workspace, per item, and SHALL NOT re-dispatch or re-apply an item whose own inputs changed. A completed candidate whose inputs were later superseded SHALL be marked `STALE`, never silently changed or re-dispatched.
+
+#### Scenario: A stale item is blocked, not redone
+- **GIVEN** a pending item whose transmitted glossary entry was retired after the context was built
 - **WHEN** the run resumes
-- **THEN** no request is dispatched
-- **AND** the pending items are reported stale with the version difference
+- **THEN** that item is not dispatched and is reported stale with the reason
+- **AND** items whose inputs did not change are processed normally
 
 ### Requirement: Targeted correction and rollback
-`run rollback` SHALL revert an active candidate to an earlier selected candidate, or to no candidate, by appending to the selection history, without changing the supplied label or any candidate. Targeted correction SHALL be a new run over a filtered plan, leaving unrelated candidates unchanged.
+`run rollback` SHALL revert an active candidate to an earlier selected candidate, or to no candidate, by appending to the selection history, without changing the supplied label or any candidate. It SHALL NOT silently overwrite a candidate selected by a later run. Targeted correction SHALL be a new run over a filtered plan.
 
 #### Scenario: Rollback preserves history
 - **GIVEN** a row with active candidate B selected after candidate A
@@ -154,11 +213,25 @@ When the memory revision or glossary version recorded in the run differs from th
 - **THEN** A becomes active again
 - **AND** both candidates and the selection history are unchanged, and the supplied label is untouched
 
-### Requirement: Uniform rules for every external operation
-The reservation, permit, no-blind-retry, retry-limit and persistence guarantees SHALL apply identically to every external operation of a run — translation and glossary operations in M5. Memory-only isolation SHALL disable them all.
+#### Scenario: Rollback refuses to overwrite a newer run's selection
+- **GIVEN** a row whose active candidate was selected by run 5, and rollback requested on run 4
+- **WHEN** `run rollback --run 4` runs
+- **THEN** it refuses and the run 5 selection is unchanged
 
-#### Scenario: Glossary operation obeys the same rules
+### Requirement: Single-run ownership
+A run SHALL be owned by at most one executing process at a time. Mutating run commands SHALL hold the workspace lock for the run's duration, and a second process SHALL be refused while a run is executing. Resume SHALL require a fresh explicit `--opt-in` for any external execution; an opt-in SHALL never be persisted or implied.
+
+#### Scenario: Concurrent process excluded
+- **GIVEN** a process executing a run and holding the workspace lock
+- **WHEN** a second process tries to resume the same run
+- **THEN** it exits with code 3, stating the workspace is in use
+- **AND** the first process's writes are unchanged
+
+### Requirement: Uniform rules and attempt identity for every external operation
+The reservation, permit, no-blind-retry, retry-limit, transaction-boundary and persistence guarantees SHALL apply identically to every external operation of a run, and every external operation — translation, glossary lookup, entry retrieval and creation — SHALL have its own attempt identity and checkpoint. Memory-only isolation SHALL disable them all.
+
+#### Scenario: Glossary operation has its own attempt
 - **GIVEN** a DeepL run whose glossary creation times out (`GLOSSARY_CREATE_UNCERTAIN`)
 - **WHEN** the run resumes
-- **THEN** the creation is not blindly repeated
+- **THEN** the creation attempt is not blindly repeated
 - **AND** the entry set is reconciled by a later lookup under new permits
