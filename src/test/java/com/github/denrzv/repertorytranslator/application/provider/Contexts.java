@@ -21,6 +21,8 @@ public final class Contexts {
     private EstimateProfile.Role role;
     private long planId = 4;
     private String digest = DIGEST;
+    private String sourceLanguage = "en";
+    private String targetLanguage = "ru";
 
     public static Contexts plan() {
         return new Contexts();
@@ -29,6 +31,12 @@ public final class Contexts {
     public Contexts id(long id, String planDigest) {
         this.planId = id;
         this.digest = planDigest;
+        return this;
+    }
+
+    public Contexts languages(String source, String target) {
+        this.sourceLanguage = source;
+        this.targetLanguage = target;
         return this;
     }
 
@@ -58,7 +66,7 @@ public final class Contexts {
     public Contexts add(List<String> context, String source, List<String> hints, List<EffectiveInput.Term> terms,
             String eligibility, List<Refusal> glossaryProblems, List<Refusal> hintProblems) {
         Strategy strategy = context.isEmpty() ? Strategy.FLAT_PATH : Strategy.TREE_LABEL;
-        TranslationUnit unit = TranslationUnit.of("en", "ru", strategy, context, source);
+        TranslationUnit unit = TranslationUnit.of(sourceLanguage, targetLanguage, strategy, context, source);
         EffectiveInput input = EffectiveInput.of(unit.unitId(), terms, hints);
         int position = items.size() + 1;
         DispatchItem item = new DispatchItem(position, "row" + position, unit, input, eligibility);
@@ -70,7 +78,7 @@ public final class Contexts {
     }
 
     public PlanDispatchContext build() {
-        DispatchPlan plan = new DispatchPlan(planId, digest, "plan@1", "plan", "en", "ru", memoryOnly, 1, 0, null);
+        DispatchPlan plan = new DispatchPlan(planId, digest, "plan@1", "plan", sourceLanguage, targetLanguage, memoryOnly, 1, 0, null);
         return new PlanDispatchContext(plan, right, role, items);
     }
 }

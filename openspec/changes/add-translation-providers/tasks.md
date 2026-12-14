@@ -108,7 +108,7 @@
   - "Rejected request has unknown billing"
   - "Permit for another payload", "Permit for another destination" and "Permit under other settings"
   - "Final body over the limit after glossary resolution" and "Item with hints"
-- [ ] 5.2 Add `GlossaryResolver` and the DeepL glossary client (`deepl-glossary-v2`):
+- [x] 5.2 Add `GlossaryResolver` and the DeepL glossary client (`deepl-glossary-v2`):
   - entry-set validation (`INVALID_TERM` covering empty, whitespace, control characters, line separators and over 1,024 bytes; `DUPLICATE_SOURCE_TERM`; `GLOSSARY_TOO_LARGE`; `LANGUAGE_PAIR_UNSUPPORTED` against the pinned pairs)
   - the content digest and derived name
   - lookup, entry retrieval and creation, each under its own single-use permit
