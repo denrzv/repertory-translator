@@ -78,7 +78,8 @@ public final class Contexts {
     }
 
     public PlanDispatchContext build() {
-        DispatchPlan plan = new DispatchPlan(planId, digest, "plan@1", "plan", sourceLanguage, targetLanguage, memoryOnly, 1, 0, null);
+        DispatchPlan plan = new DispatchPlan(planId, digest, "plan@1", "plan", sourceLanguage, targetLanguage,
+                memoryOnly, 1, 0, null, null);
         return new PlanDispatchContext(plan, right, role, items);
     }
 }

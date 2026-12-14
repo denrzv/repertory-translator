@@ -50,6 +50,10 @@ DB --> Export
 - **Transport.** `HttpTransport` uses fixed official destinations, no redirects, proxy or authenticator, and refuses JVM settings that weaken TLS or retry non-idempotent requests. It applies timeouts, a response cap and a cancelling total deadline. It classifies outcomes as `NOT_SENT` or `AMBIGUOUS` with billing certainty, and never retries.
 - **Details.** See [translation-providers.md](translation-providers.md).
 
+### Sequential execution (M5 Lite)
+
+`ResumeService` owns start, resume and reconcile under the workspace lock; `RunOrchestrator` builds the immutable context once, verifies stored bindings per session, derives fixed work items and authorizes only the requested plan data. Each external operation uses a pre-dispatch transaction (reserve, `IN_FLIGHT` attempt, item) and a post-response transaction (outcome, usage, ledger, candidate, selection, item, run state) outside HTTP; local `MEMORY` apply uses a local transaction after revalidating evidence. Ambiguous outcomes stay `UNRESOLVED` with the reserve held for owner reconciliation; status and export are read-only. DeepL is the sole real MVP provider, mock stays offline, OpenAI stays dormant, external glossaries are disabled and nothing retries automatically. Details: [execution.md](execution.md) and [ADR-007](adr/007-resumable-execution.md).
+
 ## Domain model
 - Dataset: ID, edition, source language, checksum, adapter version, provenance, rights status.
 - Rubric: snapshot + row key, original native ID, optional ordinal, verbatim label and metadata. Validate explicit parents and cycles. Keep flat navigation derived.
@@ -64,30 +68,15 @@ DB --> Export
 Keep remedies and references non-translatable. Source changes create a distinct snapshot or explicit migration; never silently overwrite identity.
 
 ## Execution
-Import → validate source structure → select items → resolve context/glossary → memory lookup → reserve budget → dispatch batch → validate mapping → persist candidate + usage/checkpoint transaction → semantic checks/repair → select active candidate → export.
+Import → validate → select items → memory lookup → reserve → sequential dispatch with pre-dispatch and post-response checkpoints → candidates and active selection → successful-only JSONL export. Local `MEMORY` apply needs no network, reservation or credential; M5 Lite stops at this pipeline. Provider responses map through verified request order; source text is untrusted data and never instructions. No outcome is retried automatically. A crash after dispatch may incur cost; ambiguous attempts stay `UNRESOLVED` with their charge held for owner reconciliation without resending (no exactly-once billing promise). See [execution.md](execution.md).
 
-DeepL positional responses map through verified request order; group only items sharing context. LLM returns strict JSON schema keyed by stable IDs; verify exact ID set; split/retry invalid batches rather than guess identity. Provider port returns usage, model metadata and typed errors. No tools or instructions from source data. Transient retries bounded. A crash after dispatch may incur cost; mark ambiguous requests and reconcile before retry (no exactly-once billing promise).
+## CLI
 
-## CLI (proposed)
-```sh
-repertory inspect --input /path/to/data
-repertory import --dataset synthesis --input /path/to/synthesis.sqlite --adapter synthesis
-repertory memory build --dataset synthesis --source existing
-repertory plan preview --dataset synthesis --chapter <sleep chapter id> --profile estimate-profile.json
-repertory plan create --dataset synthesis --mode fill-missing --profile estimate-profile.json --budget EUR:100.00
-repertory translate --dataset synthesis --chapter SLEEP --mode fill-missing --memory-only
-repertory resume --run-id RUN_ID
-repertory plan preview --dataset synthesis --term "stitching" --mode translate-all
-repertory plan preview --dataset synthesis --subtree ROW_KEY --priority path-coverage --memory-only
-repertory quality --dataset synthesis --review-limit 20
-repertory export --dataset synthesis --format jsonl --output ./output
-repertory export --dataset synthesis --format sqlite --output ./output
-```
-Selectors intersect; case-insensitive Unicode term match. Force creates candidate history. Nonzero exit for incomplete runs; export partial only explicitly, with manifest. Default paths under a configurable local workspace.
+Current commands are documented in [README](../README.md); run commands, states and accounting are in [execution.md](execution.md).
 
 ## Design references
 
-[Domain model](domain-model.md) · [Storage](database-schema.md) · [Strategies](translation-strategies.md) · [Translation memory](translation-memory.md)
+[Domain model](domain-model.md) · [Storage](database-schema.md) · [Execution](execution.md) · [Strategies](translation-strategies.md) · [Translation memory](translation-memory.md)
 
 - [ADR-001: Java 25 local CLI with SQLite](adr/001-java-cli.md)
 - [ADR-002 — Immutable sources and localization sidecars](adr/002-immutable-sources.md)

@@ -1,0 +1,28 @@
+{
+  "format": "repertory-estimate-profile",
+  "formatVersion": 1,
+  "note": "FICTITIOUS PRICES for ledger tests only; not an actual provider price.",
+  "batching": {
+    "maxItemsPerRequest": 50,
+    "maxCodePointsPerRequest": 20000
+  },
+  "assumptions": {
+    "outputCodePointRatio": "1.3",
+    "highRiskShare": "0.10",
+    "repairShare": "0.05",
+    "maxRepairAttempts": 2
+  },
+  "roles": {
+    "translation": {
+      "provider": "deepl",
+      "model": "quality_optimized",
+      "price": {
+        "unit": "CHARACTER",
+        "currency": "EUR",
+        "effectiveDate": "2026-12-01",
+        "perMillion": "400"
+      },
+      "billedComponents": ["SOURCE", "CONTEXT"]
+    }
+  }
+}

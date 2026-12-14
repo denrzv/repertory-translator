@@ -1,5 +1,8 @@
 package com.github.denrzv.repertorytranslator.adapter.in.cli;
 
+import com.github.denrzv.repertorytranslator.application.execution.ResumeService;
+import com.github.denrzv.repertorytranslator.application.execution.RunExportService;
+import com.github.denrzv.repertorytranslator.application.execution.RunStatusService;
 import com.github.denrzv.repertorytranslator.application.glossary.GlossaryCandidateService;
 import com.github.denrzv.repertorytranslator.application.glossary.GlossaryService;
 import com.github.denrzv.repertorytranslator.application.interchange.ExportMemoryService;
@@ -51,4 +54,10 @@ public interface CliServices {
     ProviderCatalog providerCatalog();
 
     ProviderPreviewService providerPreview();
+
+    ResumeService runService();
+
+    RunStatusService runStatus();
+
+    RunExportService runExport();
 }

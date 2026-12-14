@@ -49,16 +49,18 @@ class SqliteWorkspaceTest {
         try (Connection connection = sqlite.openForWrite(workspace)) {
             assertThat(strings(connection, "SELECT name FROM sqlite_schema WHERE type = 'table'"
                     + " AND name NOT LIKE 'sqlite_%' ORDER BY name"))
-                    .containsExactly("dataset", "dataset_snapshot", "effective_input", "glossary_entry",
+                    .containsExactly("accounting_event", "active_translation", "budget_ledger_projection", "budget_reservation", "dataset",
+                            "dataset_snapshot", "effective_input", "glossary_entry", "glossary_resolution",
                             "glossary_retirement", "glossary_version", "import_anomaly", "memory_evidence",
                             "memory_evidence_assessment", "memory_evidence_decision", "memory_evidence_invalidation",
                             "memory_evidence_key", "memory_evidence_policy", "memory_revision", "plan_item",
                             "rubric_path", "schema_migration", "source_chapter", "source_reference_record",
-                            "source_remedy_link", "source_rubric", "translation_plan", "translation_unit");
+                            "source_remedy_link", "source_rubric", "translation_attempt", "translation_candidate",
+                            "translation_plan", "translation_run", "translation_unit", "usage_event", "work_item");
             assertThat(strings(connection, "PRAGMA foreign_key_check")).isEmpty();
             assertThat(strings(connection, "SELECT version || ':' || name || ':' || length(sha256) FROM schema_migration"))
                     .containsExactly("1:source_import:64", "2:translation_memory:64", "3:memory_invalidation:64",
-                            "4:translation_planning:64");
+                            "4:translation_planning:64", "5:execution:64", "6:execution_indexes:64");
             assertThat(strings(connection, "PRAGMA foreign_keys")).containsExactly("1");
             assertThat(strings(connection, "PRAGMA journal_mode")).containsExactly("delete");
         }
@@ -237,7 +239,7 @@ class SqliteWorkspaceTest {
         try (Connection connection = sqlite.openForWrite(workspace)) {
             assertThat(strings(connection, "PRAGMA journal_mode")).containsExactly("delete");
             assertThat(strings(connection, "SELECT version FROM schema_migration")).containsExactly("1", "2",
-                    "3", "4");
+                    "3", "4", "5", "6");
         }
     }
 

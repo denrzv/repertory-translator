@@ -3,6 +3,26 @@
 ## Product and source of truth
 Read README.md, docs/PRD.md, docs/architecture.md, docs/translation-quality.md and the accepted ADRs before implementation. Follow docs/roadmap.md and the current GitHub issue. Use the standard OpenSpec workflow described in docs/development-workflow.md; openspec/config.yaml contains project context. Keep project documentation, code, tests and commit messages in English.
 
+## Product simplicity and YAGNI
+
+The primary goal is a usable Russian repertory localization, not a general-purpose translation platform.
+
+- Prefer the shortest safe path to a working end-to-end result.
+- Implement only requirements classified as MVP for the current milestone.
+- Defer capabilities until a concrete user need or measured limitation justifies them.
+- Prefer sequential batch processing over concurrency unless performance evidence requires it.
+- Reuse existing components. Do not introduce alternative implementations or speculative abstraction layers.
+- Prefer simple indexed SQL queries over additional projections, caches or event-processing mechanisms.
+- Do not introduce a new framework, infrastructure component or generalized subsystem without explicit owner approval.
+- Keep acceptance criteria observable and focused on user outcomes.
+- Do not duplicate requirements across issues, PRD, specifications, design and tasks.
+- Review algorithmic complexity on execution hot paths.
+- Preserve source immutability, rights, budget safety, provenance and crash-recovery guarantees.
+
+Before proposing additional complexity, explain the concrete problem it solves, the simplest alternative and why that alternative is insufficient.
+
+A feature is not required merely because it would be architecturally elegant.
+
 ## Stack and boundaries
 Java 25 LTS, Maven Wrapper, Picocli, Java HttpClient, Jackson, SQLite JDBC, versioned SQL migrations, SLF4J/Logback, JUnit 5, AssertJ, WireMock, ArchUnit. Single Maven module, modular monolith, ports and adapters. No Spring Boot, PostgreSQL, message broker, web server, frontend or extra infrastructure without an accepted ADR. Use explicit constructor injection and short SQLite write transactions; never hold a transaction open during a provider request. Prefer small, composable classes and Java records for immutable value objects. Avoid speculative abstractions.
 

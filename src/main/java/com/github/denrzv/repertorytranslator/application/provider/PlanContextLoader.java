@@ -6,7 +6,6 @@ import com.github.denrzv.repertorytranslator.application.memory.SourceRow;
 import com.github.denrzv.repertorytranslator.application.planning.ProfileReader;
 import com.github.denrzv.repertorytranslator.domain.estimate.EstimateProfile;
 import com.github.denrzv.repertorytranslator.domain.estimate.RoleName;
-import com.github.denrzv.repertorytranslator.domain.glossary.GlossaryEntry;
 import com.github.denrzv.repertorytranslator.domain.memory.MatchResult;
 import com.github.denrzv.repertorytranslator.domain.memory.ReuseDecision;
 import com.github.denrzv.repertorytranslator.domain.planning.DispatchEligibility;
@@ -21,6 +20,7 @@ import com.github.denrzv.repertorytranslator.domain.source.SnapshotRef;
 import com.github.denrzv.repertorytranslator.domain.source.TypedValue;
 import com.github.denrzv.repertorytranslator.domain.source.graph.PathKind;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -45,24 +45,41 @@ public final class PlanContextLoader {
     }
 
     public Optional<PlanDispatchContext> load(ProviderQueries queries, long planId) {
-        return queries.consistent(() -> queries.dispatchPlan(planId).map(plan -> context(queries, plan)));
+        return queries.consistent(() -> queries.dispatchPlan(planId).map(plan -> context(queries, plan, null)));
     }
 
-    private PlanDispatchContext context(ProviderQueries queries, DispatchPlan plan) {
+    /**
+     * Loads the current context evaluating hint evidence only for the given plan positions; other positions keep
+     * no hint problems in this load, so targeted authorization never evaluates another request's hints.
+     */
+    public Optional<PlanDispatchContext> load(ProviderQueries queries, long planId, Collection<Integer> positions) {
+        return queries.consistent(() -> queries.dispatchPlan(planId).map(plan -> context(queries, plan,
+                Set.copyOf(positions))));
+    }
+
+    private PlanDispatchContext context(ProviderQueries queries, DispatchPlan plan, Set<Integer> requested) {
         RightsDecision right = queries.publishedSnapshot(SnapshotRef.parse(plan.snapshotRef()))
                 .map(SnapshotInfo::registration).map(r -> r.rights().externalProcessing())
                 .orElse(RightsDecision.UNKNOWN);
-        List<DispatchItem> items = queries.providerItems(plan.planId());
-        int version = queries.glossaryVersion();
-        Set<String> approved = queries.glossaryEntries(version).stream().filter(e -> e.activeAt(version))
-                .map(GlossaryEntry::entryId).collect(Collectors.toSet());
-        Map<Integer, List<Refusal>> hints = hintProblems(queries, plan, right, items);
+        List<DispatchItem> items = requested == null ? queries.providerItems(plan.planId())
+                : queries.providerItems(plan.planId(), requested);
+        Set<String> approved = approvedEntries(queries, items);
+        Map<Integer, List<Refusal>> hints = hintProblems(queries, plan, right, items, requested);
         List<PlanDispatchContext.ContextItem> context = new ArrayList<>(items.size());
         for (DispatchItem item : items) {
             context.add(new PlanDispatchContext.ContextItem(item, eligibility(item), glossary(item.input(), approved),
                     hints.getOrDefault(item.position(), List.of())));
         }
         return new PlanDispatchContext(plan, right, role(plan), context);
+    }
+
+    private static Set<String> approvedEntries(ProviderQueries queries, List<DispatchItem> items) {
+        Set<String> referenced = items.stream().flatMap(item -> item.input().glossary().stream())
+                .map(EffectiveInput.Term::entryId).collect(Collectors.toCollection(java.util.LinkedHashSet::new));
+        if (referenced.isEmpty()) {
+            return Set.of();
+        }
+        return queries.activeGlossaryEntries(queries.glossaryVersion(), referenced);
     }
 
     private EstimateProfile.Role role(DispatchPlan plan) {
@@ -87,8 +104,9 @@ public final class PlanContextLoader {
     }
 
     private static Map<Integer, List<Refusal>> hintProblems(ProviderQueries queries, DispatchPlan plan,
-            RightsDecision right, List<DispatchItem> items) {
-        List<DispatchItem> hinted = items.stream().filter(i -> !i.input().hints().isEmpty()).toList();
+            RightsDecision right, List<DispatchItem> items, Set<Integer> requested) {
+        List<DispatchItem> hinted = items.stream().filter(i -> !i.input().hints().isEmpty())
+                .filter(i -> requested == null || requested.contains(i.position())).toList();
         Map<Integer, List<Refusal>> problems = new HashMap<>();
         if (hinted.isEmpty()) {
             return problems;

@@ -98,6 +98,20 @@ class JsonProviderSettingsReaderTest {
     }
 
     @Test
+    void canonicalContentResolvesDefaultsRoundTripsAndHasNoCredentials() throws IOException {
+        ProviderSettingsFile settings = read(HEAD + "\"dispatch\":{\"permitTtlSeconds\":30},\"mock\":{},"
+                + DEEPL + "," + OPENAI + "}");
+        String canonical = reader.canonicalJson(settings);
+
+        assertThat(canonical).contains("\"permitTtlSeconds\":30", "\"connectTimeoutSeconds\":10",
+                "\"maxGlossaryCandidates\":3", "\"maxOutputTokens\":2000", "\"serviceTier\":\"default\"",
+                "\"responseCapBytes\":1048576");
+        assertThat(canonical).doesNotContain("apiKey", "api_key", "authorization", "token", "secret");
+        assertThat(reader.canonicalJson(reader.parse(canonical))).isEqualTo(canonical);
+        assertThat(reader.parse(canonical)).isEqualTo(settings);
+    }
+
+    @Test
     void byteOrderMarkAndSizeCapAndMissingFile() throws IOException {
         Path bom = directory.resolve("bom.json");
         byte[] text = (HEAD + "\"mock\":{}}").getBytes(StandardCharsets.UTF_8);

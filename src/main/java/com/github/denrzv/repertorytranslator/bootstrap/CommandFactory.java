@@ -6,13 +6,20 @@ import com.github.denrzv.repertorytranslator.adapter.in.cli.ImportCommand;
 import com.github.denrzv.repertorytranslator.adapter.in.source.jsonl.JsonlSourceReader;
 import com.github.denrzv.repertorytranslator.adapter.in.source.synthesis.SynthesisSourceReader;
 import com.github.denrzv.repertorytranslator.adapter.out.bundle.JsonlMemoryBundles;
+import com.github.denrzv.repertorytranslator.adapter.out.environment.EnvironmentCredentials;
 import com.github.denrzv.repertorytranslator.adapter.out.filesystem.JsonProfileReader;
 import com.github.denrzv.repertorytranslator.adapter.out.filesystem.JsonProviderSettingsReader;
 import com.github.denrzv.repertorytranslator.adapter.out.filesystem.LocalWorkspaceGuard;
+import com.github.denrzv.repertorytranslator.adapter.out.report.JsonExecutionContextCodec;
 import com.github.denrzv.repertorytranslator.adapter.out.report.JsonReportCodec;
+import com.github.denrzv.repertorytranslator.adapter.out.report.JsonlRunExportWriter;
 import com.github.denrzv.repertorytranslator.adapter.out.sqlite.SqliteWorkspaceStorage;
 import com.github.denrzv.repertorytranslator.application.WorkspaceMutation;
 import com.github.denrzv.repertorytranslator.application.coverage.CoverageService;
+import com.github.denrzv.repertorytranslator.application.execution.ResumeService;
+import com.github.denrzv.repertorytranslator.application.execution.RunExportService;
+import com.github.denrzv.repertorytranslator.application.execution.RunOrchestrator;
+import com.github.denrzv.repertorytranslator.application.execution.RunStatusService;
 import com.github.denrzv.repertorytranslator.application.glossary.GlossaryCandidateService;
 import com.github.denrzv.repertorytranslator.application.glossary.GlossaryService;
 import com.github.denrzv.repertorytranslator.application.importing.ImportSnapshotService;
@@ -160,6 +167,25 @@ final class CommandFactory implements IFactory {
         public ProviderPreviewService providerPreview() {
             return new ProviderPreviewService(storage(), new PlanContextLoader(new JsonProfileReader()),
                     new ProviderAdapters(clock));
+        }
+
+        @Override
+        public ResumeService runService() {
+            SqliteWorkspaceStorage storage = storage();
+            RunOrchestrator orchestrator = new RunOrchestrator(storage, storage, storage, new ProviderAdapters(clock),
+                    new JsonProfileReader(), new JsonProviderSettingsReader(), new JsonExecutionContextCodec(),
+                    new EnvironmentCredentials(), clock);
+            return new ResumeService(mutation(), storage, orchestrator);
+        }
+
+        @Override
+        public RunStatusService runStatus() {
+            return new RunStatusService(storage());
+        }
+
+        @Override
+        public RunExportService runExport() {
+            return new RunExportService(storage(), new JsonlRunExportWriter());
         }
     }
 }

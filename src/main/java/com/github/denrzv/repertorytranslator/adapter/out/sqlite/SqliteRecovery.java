@@ -31,6 +31,9 @@ final class SqliteRecovery {
     private static final String STAGING_PLAN_ITEMS = "DELETE FROM plan_item WHERE rowid IN (SELECT i.rowid"
             + " FROM plan_item i JOIN translation_plan p ON p.plan_id = i.plan_id WHERE p.status = 'STAGING' LIMIT "
             + com.github.denrzv.repertorytranslator.application.planning.PlanStore.BATCH_SIZE + ")";
+    private static final String STAGING_RUN_ITEMS = "DELETE FROM work_item WHERE rowid IN (SELECT w.rowid"
+            + " FROM work_item w JOIN translation_run r ON r.run_id = w.run_id WHERE r.status = 'STAGING' LIMIT "
+            + com.github.denrzv.repertorytranslator.application.execution.RunRepository.BATCH_SIZE + ")";
 
     /**
      * Removes the items of every {@code STAGING} plan in batches, then the plan rows (design D8). Each delete checks
@@ -43,6 +46,16 @@ final class SqliteRecovery {
             connection.commit();
         }
         int removed = execute(connection, "DELETE FROM translation_plan WHERE status = 'STAGING'");
+        connection.commit();
+        return removed;
+    }
+
+    /** Removes the work items of every {@code STAGING} run in batches, then the run rows. Returns how many runs. */
+    static int removeStagingRuns(Connection connection) throws SQLException {
+        while (execute(connection, STAGING_RUN_ITEMS) > 0) {
+            connection.commit();
+        }
+        int removed = execute(connection, "DELETE FROM translation_run WHERE status = 'STAGING'");
         connection.commit();
         return removed;
     }

@@ -1,6 +1,6 @@
 # Translation providers
 
-M4 adds provider adapters for DeepL and the OpenAI Responses API, a deterministic mock, a dispatch gate with single-use permits, and the read-only `provider list` and `provider preview` commands. **No CLI command sends anything in M4.** No production code creates an opt-in or a budget reservation ledger, so a live request cannot be made from the CLI. M5 adds runs. The behavior is specified in `openspec/specs/` (`translation-providers`, `dispatch-authorization`, `deepl-provider`, `openai-provider` and the updated `cli-contract`); the change is archived at `openspec/changes/archive/2026-12-14-add-translation-providers`.
+M4 adds provider adapters for DeepL and the OpenAI Responses API, a deterministic mock, a dispatch gate with single-use permits, and the read-only `provider list` and `provider preview` commands. **No CLI command sends anything in M4.** M5 Lite adds sequential `run` commands with the persistent ledger and explicit opt-in; see [execution.md](execution.md). DeepL is the sole real MVP provider, the mock stays offline, the delivered OpenAI adapter remains dormant, external glossaries are disabled and there is no automatic retry. The M4 contracts and tests are retained. The M4 behavior is specified in `openspec/specs/` (`translation-providers`, `dispatch-authorization`, `deepl-provider`, `openai-provider` and the updated `cli-contract`); the change is archived at `openspec/changes/archive/2026-12-14-add-translation-providers`.
 
 ## Verified contracts
 
@@ -42,7 +42,7 @@ A request's transmitted entries form an entry set (`deepl-glossary-v2`): pairs s
 `GlossaryResolver` uses one permit per operation:
 1. **Lookup.** One `GLOSSARY_LOOKUP` request lists glossaries. Candidates are those with the derived name and exactly one dictionary for the pair. More than `maxGlossaryCandidates` gives `GLOSSARY_CONFLICT`.
 2. **Comparison.** One `GLOSSARY_ENTRIES` request per candidate. The retrieved TSV is compared exactly, without trimming or case folding. Exactly one equal candidate is used. None or several give `GLOSSARY_CONFLICT`: the resolver never picks one.
-3. **Creation.** Only when no candidate exists, under its own `GLOSSARY_CREATE` permit. The `201` reply must name the pair and the entry count, otherwise `GLOSSARY_MISMATCH`. A creation whose result cannot be confirmed (timeout, reset, `5xx`, or a successful status with an invalid body) gives `AMBIGUOUS` `GLOSSARY_CREATE_UNCERTAIN`. After any transmitted creation that was not definitively refused (`4xx`, rate limit, glossary limit or refused before sending), a confirmed one included, the derived name stays claimed for the process: later resolutions give `GLOSSARY_CREATE_UNRESOLVED` without posting again. A later lookup may still find and verify the glossary. Persistent reconciliation is M5's.
+3. **Creation.** Only when no candidate exists, under its own `GLOSSARY_CREATE` permit. The `201` reply must name the pair and the entry count, otherwise `GLOSSARY_MISMATCH`. A creation whose result cannot be confirmed (timeout, reset, `5xx`, or a successful status with an invalid body) gives `AMBIGUOUS` `GLOSSARY_CREATE_UNCERTAIN`. After any transmitted creation that was not definitively refused (`4xx`, rate limit, glossary limit or refused before sending), a confirmed one included, the derived name stays claimed for the process: later resolutions give `GLOSSARY_CREATE_UNRESOLVED` without posting again. A later lookup may still find and verify the glossary. M5 Lite execution disables external DeepL glossaries entirely: no `GLOSSARY_*` operation is dispatched, `glossary_resolution` stays inert, a request requiring one is refused rather than sent without it or with changed content, and persistent remote reconciliation is deferred.
 
 Resolutions of the same entry set are serialized in the process, from the lookup through any creation, so concurrent resolutions never create the same glossary twice. A lookup permit that expired while waiting is replaced before anything is sent.
 4. **Unrepresentable sets.** Sets with duplicate source terms, invalid terms (surrounding whitespace, control characters, over 1,024 bytes), over 10 MiB or a pair other than EN→RU and DE→RU are not sent as glossaries. Their entries record `GLOSSARY_NOT_APPLIED` with the cause.
@@ -105,14 +105,14 @@ The shared `HttpTransport`:
 
 Outcomes are typed by what happened, not by billing:
 
-| Outcome | Meaning | Billing certainty | Who retries |
+| Outcome | Meaning | Billing certainty | M5 Lite action |
 |---|---|---|---|
-| `NOT_SENT` | refused before transmission, or no connection carried a byte | `NOT_TRANSMITTED` | M5 may resend under a new permit |
-| `REJECTED` | the provider refused (`4xx` other than `429`, or a redirect) | `UNKNOWN` | nobody, unchanged |
-| `RATE_LIMITED` | temporary refusal, with any `Retry-After` | `UNKNOWN` | M5, after the delay |
-| `QUOTA_EXHAUSTED` | quota, spend or glossary limit (DeepL `456`; OpenAI `429` with `insufficient_quota`, `credit_balance_exhausted`, `project_spend_limit_exceeded` or `organization_spend_limit_exceeded`) | `UNKNOWN` | nobody, until the owner acts |
-| `INVALID_OUTPUT` | the response failed validation | `USAGE_REPORTED` if usage was reported, else `UNKNOWN` | M5 policy |
-| `AMBIGUOUS` | the request may have reached the provider (timeout after sending, reset, `5xx`) | `UNKNOWN` | never silently; M5 reconciles by request ID first |
+| `NOT_SENT` | refused before transmission, or no connection carried a byte | `NOT_TRANSMITTED` | Release reserve, mark work item `FAILED` with the reason; no automatic retry |
+| `REJECTED` | the provider refused (`4xx` other than `429`, or a redirect) | `UNKNOWN` | Mark `FAILED`; unknown cost held for owner reconciliation; no retry |
+| `RATE_LIMITED` | temporary refusal, with any `Retry-After` | `UNKNOWN` | Mark `FAILED`; unknown cost held; no automatic retry |
+| `QUOTA_EXHAUSTED` | quota, spend or glossary limit (DeepL `456`; OpenAI `429` with `insufficient_quota`, `credit_balance_exhausted`, `project_spend_limit_exceeded` or `organization_spend_limit_exceeded`) | `UNKNOWN` | Mark `FAILED`; unknown cost held; nobody retries until the owner acts |
+| `INVALID_OUTPUT` | the response failed validation | `USAGE_REPORTED` if usage was reported, else `UNKNOWN` | Mark `FAILED`; settle reported usage or hold unknown cost; no automatic retry |
+| `AMBIGUOUS` | the request may have reached the provider (timeout after sending, reset, `5xx`) | `UNKNOWN` | Hold reserve and mark attempt/work item `UNRESOLVED` with request/trace IDs; never resend; owner reconciles |
 
 The transport never retries, and a permit stays consumed whatever happens. Diagnostics contain request IDs, statuses, reasons, provider error codes and trace IDs (`X-Trace-ID`, `x-request-id`). They never contain source text, context, glossary terms, hints, translations, model output or provider error bodies.
 
@@ -147,7 +147,7 @@ Arithmetic is checked and rounded up to 6 decimals. The OpenAI estimate assumes:
 - `max_output_tokens` caps visible and reasoning output together
 - the standard tier at the uncached input price
 
-These are documented assumptions, not provider guarantees: the real bill can differ. M5 reconciles reported usage.
+These are documented assumptions, not provider guarantees: the real bill can differ. M5 Lite reconciles reported usage and holds missing usage for owner reconciliation.
 
 The example estimate profile's translation role bills `["SOURCE"]` only, because DeepL does not bill `context` or glossary terms.
 
@@ -180,7 +180,7 @@ Payload text appears only with `--show-payload`. `deepl` and `openai` need `--se
 
 ## The real plan
 
-For the real Synthesis plan, M3 estimated a **hypothetical** workload of at least 22,205 DeepL requests. That figure assumes external processing were permitted. The snapshot's recorded right is `UNKNOWN`, so **its actual M4 eligible request count is 0**, and every provider item is reported with `EXTERNAL_PROCESSING_NOT_PERMITTED`. The hypothetical figure is an estimate and never a dispatchable count. M5 concurrency and the M7 strategy choice address the volume.
+For the real Synthesis plan, M3 estimated a **hypothetical** workload of at least 22,205 DeepL requests. That figure assumes external processing were permitted. The snapshot's recorded right is `UNKNOWN`, so **its actual M4 eligible request count is 0**, and every provider item is reported with `EXTERNAL_PROCESSING_NOT_PERMITTED`. The hypothetical figure is an estimate and never a dispatchable count. M5 Lite remains sequential; the M7 strategy choice addresses the volume.
 
 ## Optional live smoke test
 

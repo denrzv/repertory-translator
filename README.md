@@ -2,7 +2,7 @@
 
 Local-first CLI for Russian localization of English and German historical repertories. The project will preserve original records, reuse permitted translations and export separate JSONL and SQLite localizations.
 
-**Planning baseline approved. Dataset discovery complete. M0 bootstrap complete. M1 offline import complete. M2 translation memory and glossary complete: supplied Russian labels seed contextual, rights-scoped memory evidence with lookup, glossary candidates and approved terms, and versioned bundle export and import. M3 offline translation planning and cost estimation complete: reproducible, path-prioritized plans with memory routes and offline cost estimates from a strict local profile. M4 provider adapters complete: deterministic mock, DeepL and OpenAI adapters behind a dispatch gate with single-use permits, and read-only `provider list` and `provider preview` commands. No CLI command sends anything yet.**
+**Planning baseline approved. Dataset discovery complete. M0 bootstrap complete. M1 offline import complete. M2 translation memory and glossary complete: supplied Russian labels seed contextual, rights-scoped memory evidence with lookup, glossary candidates and approved terms, and versioned bundle export and import. M3 offline translation planning and cost estimation complete: reproducible, path-prioritized plans with memory routes and offline cost estimates from a strict local profile. M4 provider adapters complete: deterministic mock, DeepL and OpenAI adapters behind a dispatch gate with single-use permits, and read-only `provider list` and `provider preview` commands. M5 Lite sequential runs implemented: `run start`, `resume`, `status`, `reconcile` and `export` with atomic checkpoints, a persistent budget ledger, local memory application and deterministic successful-result JSONL export. DeepL is the only real MVP provider; mock is offline and external glossaries, concurrency, automatic retries and rollback stay deferred.**
 
 ## Status and next steps
 
@@ -10,8 +10,9 @@ Local-first CLI for Russian localization of English and German historical repert
 2. **M1 — Import Synthesis and synthetic JSONL offline ([issue #2](https://github.com/denrzv/repertory-translator/issues/2)): complete.** The delivered behavior is specified in [`openspec/specs/`](openspec/specs) (`dataset-registry`, `workspace-storage`, `source-graph-validation`, `synthesis-source-adapter`, `jsonl-source-adapter`, `coverage-reporting`, and the updated `cli-contract`). The change is archived at [`openspec/changes/archive/2026-12-12-import-synthesis`](openspec/changes/archive/2026-12-12-import-synthesis).
 3. **M2 — Build contextual translation memory and glossary ([issue #8](https://github.com/denrzv/repertory-translator/issues/8)): complete.** The delivered behavior is specified in [`openspec/specs/`](openspec/specs) (`translation-memory`, `memory-matching`, `memory-interchange`, `glossary`, and the updated `cli-contract` and `workspace-storage`); the rules are in [docs/translation-memory.md](docs/translation-memory.md). The change is archived at [`openspec/changes/archive/2026-12-13-translation-memory`](openspec/changes/archive/2026-12-13-translation-memory).
 4. **M3 — Plan translation and estimate costs offline ([issue #9](https://github.com/denrzv/repertory-translator/issues/9)): complete.** The delivered behavior is specified in [`openspec/specs/`](openspec/specs) (`translation-planning`, `path-priority`, `cost-estimation`, and the updated `cli-contract`, `glossary` and `workspace-storage`); the rules are in [docs/translation-planning.md](docs/translation-planning.md). The change is archived at [`openspec/changes/archive/2026-12-13-translation-planning`](openspec/changes/archive/2026-12-13-translation-planning).
-5. **M4 — Implement mock, DeepL and OpenAI provider adapters ([issue #3](https://github.com/denrzv/repertory-translator/issues/3)): complete.** The delivered behavior is specified in [`openspec/specs/`](openspec/specs) (`translation-providers`, `dispatch-authorization`, `deepl-provider`, `openai-provider`, and the updated `cli-contract`); the contracts and rules are in [docs/translation-providers.md](docs/translation-providers.md). The change is archived at [`openspec/changes/archive/2026-12-14-add-translation-providers`](openspec/changes/archive/2026-12-14-add-translation-providers). Next: M5 runs, including the M4 technical backlog item in the [roadmap](docs/roadmap.md).
-6. Follow the [roadmap](docs/roadmap.md) in milestone order. GitHub issue numbers reflect creation order.
+5. **M4 — Implement mock, DeepL and OpenAI provider adapters ([issue #3](https://github.com/denrzv/repertory-translator/issues/3)): complete.** The delivered behavior is specified in [`openspec/specs/`](openspec/specs) (`translation-providers`, `dispatch-authorization`, `deepl-provider`, `openai-provider`, and the updated `cli-contract`); the contracts and rules are in [docs/translation-providers.md](docs/translation-providers.md). The change is archived at [`openspec/changes/archive/2026-12-14-add-translation-providers`](openspec/changes/archive/2026-12-14-add-translation-providers).
+6. **M5 Lite — Safe sequential translation pipeline ([issue #4](https://github.com/denrzv/repertory-translator/issues/4)): implemented for review under the active change [`execute-translation-runs`](openspec/changes/execute-translation-runs).** Commands, states, accounting and limits are in [docs/execution.md](docs/execution.md).
+7. Follow the [roadmap](docs/roadmap.md) in milestone order. GitHub issue numbers reflect creation order.
 
 ## Build and run
 
@@ -124,12 +125,16 @@ java -jar $JAR provider preview --plan 1 --provider mock --jsonl
 java -jar $JAR provider preview --plan 1 --provider deepl --settings examples/provider-settings.example.json --json
 ```
 
-- **Nothing is sent.** `provider list` and `provider preview` read no credential, open no connection and write nothing. No CLI command dispatches in M4; runs arrive in M5.
+- **Nothing is sent.** `provider list` and `provider preview` read no credential, open no connection and write nothing. Run commands add dispatch in M5 Lite (see [docs/execution.md](docs/execution.md)).
 - **Settings.** A strict local file (`repertory-provider-settings` v1) holds limits, timeouts and the OpenAI model; it never holds credentials or a base URL. Keys come only from `DEEPL_AUTH_KEY` and `OPENAI_API_KEY`, read only immediately before a send.
 - **Gate.** Every request needs permitted rights and eligible items read at that moment, an explicit opt-in, a credential, a matching price role and an atomically consumed budget reservation. Each send uses a single-use permit bound to the exact payload.
 - **Preview.** Reports the recorded right, eligible requests, sizes, capability gaps (DeepL receives no hints), glossaries needed as `UNRESOLVED`, and reservation estimates, which are not billing bounds. Payload text appears only with `--show-payload`.
 
 Details: [docs/translation-providers.md](docs/translation-providers.md). Settings files are local; never commit a file with real keys (none belong in it anyway).
+
+## Translation runs
+
+M5 Lite runs a stored plan sequentially through `run start`, `resume`, `status`, `reconcile` and `export`, with durable checkpoints, a persistent budget ledger, local memory apply and deterministic successful-result JSONL export. DeepL is the only real MVP provider; mock is offline, OpenAI is dormant, external glossaries are disabled and nothing retries automatically. See [docs/execution.md](docs/execution.md#offline-packaged-jar-example) for the verified offline example, states, crash boundaries, holds, reconciliation, paid preflight and rights.
 
 ## CLI contract
 
@@ -139,8 +144,8 @@ stdout carries command results only: help, version, summaries and reports. With 
 |---|---|
 | 0 | Success |
 | 1 | Unexpected internal failure |
-| 2 | Invalid usage: unknown or missing option, invalid dataset ID or rights, missing input file, unknown or ambiguous snapshot, changed metadata on re-import, unknown row key, evidence, glossary entry or memory revision, an existing export output or one inside the workspace, a duplicate active glossary entry |
-| 3 | Rejected input or workspace: invalid source data or schema drift, a source or bundle that changed during import, an invalid or inconsistent bundle, an export destination that appeared meanwhile, a missing, locked, unsafe or incompatible workspace |
+| 2 | Invalid usage: unknown or missing option, invalid dataset ID or rights, missing input file, unknown or ambiguous snapshot, changed metadata on re-import, unknown row key, evidence, glossary entry or memory revision, unknown run or attempt, invalid run opt-in/budget/amount/reason, an existing export output or one inside the workspace, a duplicate active glossary entry |
+| 3 | Rejected input or workspace: invalid source data or schema drift, a source or bundle that changed during import, an invalid or inconsistent bundle, a non-dispatchable or unpermitted run plan, a mismatched run binding on resume, a corrupt ledger, an export destination that appeared meanwhile, a missing, locked, unsafe or incompatible workspace |
 
 ### Diagnostics and credentials
 
@@ -149,13 +154,13 @@ stdout carries command results only: help, version, summaries and reports. With 
 - Rejected input or workspace (exit codes 2 and 3) prints one line with a reason that never contains label text.
 - Internal failures print one line naming only the exception type. Exception messages, causes and stack traces are never shown by default.
 - Run with `java -Drepertory.log.level=DEBUG -jar …` to see details. Debug output is redacted too.
-- Residual risk: a secret passed as a plain positional argument that does not look like a key (for example `repertory hunter2`) is echoed in the "Unmatched argument" message. Never pass credentials on the command line; later milestones read them from environment variables only.
+- Residual risk: a secret passed as a plain positional argument that does not look like a key (for example `repertory hunter2`) is echoed in the "Unmatched argument" message. Never pass credentials on the command line; credentials are read from environment variables only.
 
 ## Logging
 
 - SLF4J with Logback. The default configuration is [`src/main/resources/logback.xml`](src/main/resources/logback.xml).
 - One console appender writes to stderr. There are no file or network appenders.
-- The default level is `WARN`, so successful commands print nothing to stderr. Set the JVM system property `repertory.log.level` (for example `DEBUG`) to change it.
+- The default level is `WARN`. `run start` writes its early run ID to stderr, while other successful commands keep stderr empty. Set the JVM system property `repertory.log.level` (for example `DEBUG`) to change it.
 - Never log credentials or request and response payloads. Redaction of messages and stack traces is defense in depth, not permission.
 
 ## Secret scanning
@@ -203,7 +208,7 @@ Start with missing Synthesis labels in chapters 2–42. Preserve supplied Russia
 
 - [Requirements](docs/PRD.md) · [Architecture and decisions](docs/architecture.md) · [Domain model](docs/domain-model.md) · [SQLite design](docs/database-schema.md)
 - [Datasets](docs/datasets.md) · [Synthesis](docs/discovery/synthesis.md) · [OOREP](docs/discovery/oorep.md)
-- [Memory](docs/translation-memory.md) · [Strategies](docs/translation-strategies.md) · [Quality](docs/translation-quality.md)
+- [Memory](docs/translation-memory.md) · [Execution](docs/execution.md) · [Strategies](docs/translation-strategies.md) · [Quality](docs/translation-quality.md)
 - [Example configuration](examples/config.yaml) · [Synthetic JSONL](examples/rubrics.jsonl)
 
 Java 25 LTS, Maven Wrapper, Picocli, SQLite JDBC, Java HttpClient and Jackson. Single-module modular monolith. This is a translation utility. Historical content and machine translations have no clinical validation. Keep patient data, real databases, translation memories, outputs and credentials outside Git. External processing requires confirmed permissions, explicit opt-in and a budget.
