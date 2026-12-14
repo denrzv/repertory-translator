@@ -19,14 +19,20 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.locks.ReentrantLock;
 
 /**
  * Resolves a DeepL request's glossary entry set to a content-verified glossary (design D4), each operation under
  * its own single-use permit: one lookup, the candidates' entries compared exactly, and a creation only when no
- * glossary has the derived name. It never trusts a name or an entry count, never picks among conflicting
- * candidates and never creates a glossary again after an ambiguous creation in this process. It is the only
- * creator of {@link VerifiedGlossary}. One resolver serves a process, so its memory of unresolved creations lasts
- * as long as the process.
+ * glossary has the derived name. It never trusts a name or an entry count and never picks among conflicting
+ * candidates. It is the only creator of {@link VerifiedGlossary}.
+ *
+ * <p>Resolutions of the same entry set (the same derived name) are serialized in this process, so two concurrent
+ * resolutions never both create it. Once a creation was transmitted and not definitively refused (it succeeded,
+ * timed out, failed with {@code 5xx} or returned an invalid or mismatching success), the derived name stays
+ * claimed: this process never posts that creation again and refuses later creations with
+ * {@code GLOSSARY_CREATE_UNRESOLVED}; a later lookup that finds a content-equal glossary may still reuse it. One
+ * resolver serves a process, so this memory lasts as long as the process; persistent reconciliation is M5's.
  */
 public final class GlossaryResolver {
 
@@ -64,7 +70,8 @@ public final class GlossaryResolver {
     private final DeepLGlossaries client;
     private final Clock clock;
     private final int maxCandidates;
-    private final Set<String> unresolvedCreations = ConcurrentHashMap.newKeySet();
+    private final Set<String> claimedCreations = ConcurrentHashMap.newKeySet();
+    private final Map<String, ReentrantLock> locks = new ConcurrentHashMap<>();
 
     public GlossaryResolver(DispatchGate gate, DispatchService service, DeepLGlossaries client, Clock clock,
             int maxCandidates) {
@@ -83,6 +90,26 @@ public final class GlossaryResolver {
             return refused(lookup.refusal(), sent);
         }
         GlossaryEntrySet set = lookup.authorized().prepared().request().glossarySet();
+        ReentrantLock lock = locks.computeIfAbsent(set.derivedName(), name -> new ReentrantLock());
+        lock.lock();
+        try {
+            return resolveSerialized(request, fresh(request, lookup), set, sent);
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /** The lookup permit, or a new one when it expired while waiting for another resolution of the same set. */
+    private DispatchGate.Decision fresh(Request request, DispatchGate.Decision lookup) {
+        return lookup.authorized().permit().expiredAt(clock.instant())
+                ? authorize(request, Operation.GLOSSARY_LOOKUP, null) : lookup;
+    }
+
+    private Resolution resolveSerialized(Request request, DispatchGate.Decision lookup, GlossaryEntrySet set,
+            Map<Operation, Integer> sent) {
+        if (!lookup.issued()) {
+            return refused(lookup.refusal(), sent);
+        }
         GlossaryReply listed = send(lookup.authorized(), sent);
         if (!(listed instanceof GlossaryReply.Listed list)) {
             return failed(listed, sent);
@@ -120,7 +147,7 @@ public final class GlossaryResolver {
     }
 
     private Resolution create(Request request, GlossaryEntrySet set, Map<Operation, Integer> sent) {
-        if (unresolvedCreations.contains(set.derivedName())) {
+        if (claimedCreations.contains(set.derivedName())) {
             return unresolved(OutcomeReason.GLOSSARY_CREATE_UNRESOLVED, sent);
         }
         DispatchGate.Decision creation = authorize(request, Operation.GLOSSARY_CREATE, null);
@@ -128,17 +155,33 @@ public final class GlossaryResolver {
             return refused(creation.refusal(), sent);
         }
         GlossaryReply reply = send(creation.authorized(), sent);
+        if (!definitelyNotCreated(reply)) {
+            claimedCreations.add(set.derivedName());
+        }
         if (reply instanceof GlossaryReply.Created created) {
             return matches(created.glossary(), set) ? verified(created.glossary().glossaryId(), set, sent)
                     : unresolved(OutcomeReason.GLOSSARY_MISMATCH, sent);
         }
-        if (reply instanceof GlossaryReply.Failed f && f.failure().kind() == FailureKind.AMBIGUOUS) {
-            unresolvedCreations.add(set.derivedName());
-            ProviderOutcome.Failed uncertain = new ProviderOutcome.Failed(f.failure().meta(), FailureKind.AMBIGUOUS,
+        if (reply instanceof GlossaryReply.Failed f && uncertain(f.failure().kind())) {
+            ProviderOutcome.Failed failure = new ProviderOutcome.Failed(f.failure().meta(), FailureKind.AMBIGUOUS,
                     OutcomeReason.GLOSSARY_CREATE_UNCERTAIN, null, f.failure().usage());
-            return new Resolution(null, uncertain.reason(), null, uncertain, sent);
+            return new Resolution(null, failure.reason(), null, failure, sent);
         }
         return failed(reply, sent);
+    }
+
+    /**
+     * Whether a creation reply proves that no glossary was created: refused before transmission, or refused by the
+     * provider with a client error, a rate limit or a glossary limit. Anything else, a success included, may have
+     * created one.
+     */
+    private static boolean definitelyNotCreated(GlossaryReply reply) {
+        return reply instanceof GlossaryReply.Failed f && !uncertain(f.failure().kind());
+    }
+
+    /** A failure after which the glossary may exist: no answer, a server error or an invalid successful answer. */
+    private static boolean uncertain(FailureKind kind) {
+        return kind == FailureKind.AMBIGUOUS || kind == FailureKind.INVALID_OUTPUT;
     }
 
     private static boolean matches(GlossaryReply.Glossary created, GlossaryEntrySet set) {

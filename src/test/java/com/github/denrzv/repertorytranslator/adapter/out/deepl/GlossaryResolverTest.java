@@ -41,13 +41,19 @@ import com.github.denrzv.repertorytranslator.domain.provider.RefusalReason;
 import com.github.denrzv.repertorytranslator.domain.provider.RequestItem;
 import com.github.denrzv.repertorytranslator.support.InMemoryReservationLedger;
 import com.github.denrzv.repertorytranslator.support.RecordingCredentials;
+import com.github.tomakehurst.wiremock.stubbing.Scenario;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -254,6 +260,81 @@ class GlossaryResolverTest {
         assertThat(requests("POST", DeepLStubs.TRANSLATE)).as("no translation request").isZero();
         assertThat(second.sent()).containsEntry(Operation.GLOSSARY_LOOKUP, 1)
                 .doesNotContainKey(Operation.GLOSSARY_CREATE);
+    }
+
+    @Test
+    void concurrentResolutionsCreateTheGlossaryOnce() throws Exception {
+        String created = "created";
+        stubs.server.stubFor(get(urlEqualTo(GLOSSARIES)).inScenario(created).whenScenarioStateIs(Scenario.STARTED)
+                .willReturn(okJson("{\"glossaries\":[]}")));
+        stubs.server.stubFor(get(urlEqualTo(GLOSSARIES)).inScenario(created).whenScenarioStateIs(created)
+                .willReturn(okJson("{\"glossaries\":[" + glossary(ID, set.derivedName(), "en", "ru", 2) + "]}")));
+        stubs.server.stubFor(post(urlEqualTo(GLOSSARIES)).inScenario(created).willSetStateTo(created)
+                .willReturn(aResponse().withStatus(201).withHeader("Content-Type", "application/json")
+                        .withBody(glossary(ID, set.derivedName(), "en", "ru", 2)).withFixedDelay(300)));
+        entries(ID, set.tsv());
+        CountDownLatch start = new CountDownLatch(1);
+        List<Future<GlossaryResolver.Resolution>> futures = new ArrayList<>();
+        List<GlossaryResolver.Resolution> resolutions = new ArrayList<>();
+        try (ExecutorService pool = Executors.newFixedThreadPool(8)) {
+            for (int i = 0; i < 8; i++) {
+                futures.add(pool.submit(() -> {
+                    start.await();
+                    return resolve(ALL);
+                }));
+            }
+            start.countDown();
+            for (Future<GlossaryResolver.Resolution> future : futures) {
+                resolutions.add(future.get());
+            }
+        }
+
+        assertThat(requests("POST", GLOSSARIES)).as("exactly one creation request").isEqualTo(1);
+        assertThat(resolutions).allSatisfy(r -> {
+            assertThat(r.verified()).as(String.valueOf(r)).isTrue();
+            assertThat(r.glossary().glossaryId()).isEqualTo(ID);
+        });
+    }
+
+    @Test
+    void invalidSuccessfulCreationResponseIsUncertainAndNotRecreated() {
+        list();
+        stubs.server.stubFor(post(urlEqualTo(GLOSSARIES)).willReturn(aResponse().withStatus(201)
+                .withHeader("Content-Type", "application/json").withBody("{\"unexpected\":true}")));
+
+        GlossaryResolver.Resolution first = resolve(ALL);
+        GlossaryResolver.Resolution second = resolve(ALL);
+
+        assertThat(first.failure().kind()).isEqualTo(FailureKind.AMBIGUOUS);
+        assertThat(first.reason()).isEqualTo(OutcomeReason.GLOSSARY_CREATE_UNCERTAIN);
+        assertThat(second.reason()).isEqualTo(OutcomeReason.GLOSSARY_CREATE_UNRESOLVED);
+        assertThat(requests("POST", GLOSSARIES)).as("exactly one creation request").isEqualTo(1);
+    }
+
+    @Test
+    void mismatchingCreatedGlossaryIsNotRecreated() {
+        list();
+        stubs.server.stubFor(post(urlEqualTo(GLOSSARIES)).willReturn(aResponse().withStatus(201)
+                .withHeader("Content-Type", "application/json")
+                .withBody(glossary(ID, set.derivedName(), "en", "ru", 3))));
+
+        assertThat(resolve(ALL).reason()).isEqualTo(OutcomeReason.GLOSSARY_MISMATCH);
+        assertThat(resolve(ALL).reason()).isEqualTo(OutcomeReason.GLOSSARY_CREATE_UNRESOLVED);
+        assertThat(requests("POST", GLOSSARIES)).as("exactly one creation request").isEqualTo(1);
+    }
+
+    @Test
+    void creationRefusedByTheProviderMayBeAttemptedAgain() {
+        list();
+        stubs.server.stubFor(post(urlEqualTo(GLOSSARIES)).willReturn(aResponse().withStatus(400)));
+        assertThat(resolve(ALL).failure().kind()).isEqualTo(FailureKind.REJECTED);
+
+        stubs.server.stubFor(post(urlEqualTo(GLOSSARIES)).willReturn(aResponse().withStatus(201)
+                .withHeader("Content-Type", "application/json")
+                .withBody(glossary(ID, set.derivedName(), "en", "ru", 2))));
+
+        assertThat(resolve(ALL).verified()).isTrue();
+        assertThat(requests("POST", GLOSSARIES)).isEqualTo(2);
     }
 
     @Test
