@@ -15,7 +15,7 @@ Reservations SHALL be persisted in the workspace, scoped to one plan ID and dige
 - **THEN** the reservation still exists with its balances intact
 
 ### Requirement: Ledger balances without double counting
-A reservation SHALL expose four balances — `available`, `outstanding`, `settled` and `unresolved` — related by `available = budget − settled − outstanding − unresolved`. `outstanding`, `settled` and `unresolved` SHALL be non-negative; `available` MAY become negative when settled cost exceeds the seeded budget.
+A reservation SHALL expose four balances — `available`, `outstanding`, `settled` and `unresolved` — related by `available = budget − settled − outstanding − unresolved`. `outstanding`, `settled` and `unresolved` SHALL be non-negative; `available` MAY become negative when settled cost exceeds the seeded budget. All four amounts SHALL share one currency and be exact scale-6 values within signed 64-bit minor units.
 
 #### Scenario: Balances reconcile to the budget
 - **GIVEN** a reservation of 0.100000 USD with 0.020000 settled, 0.010000 outstanding and 0.005000 unresolved
@@ -28,6 +28,11 @@ A reservation SHALL expose four balances — `available`, `outstanding`, `settle
 - **WHEN** the reservation is reported
 - **THEN** `available` is −0.003000
 - **AND** no settled cost is truncated
+
+#### Scenario: Mixed currencies or out-of-range amounts are rejected
+- **GIVEN** balances in two currencies, or a monetary amount whose scale-6 minor units exceed signed 64-bit range
+- **WHEN** a reservation or accounting record is created
+- **THEN** it is rejected and no value is stored
 
 ### Requirement: Reserve before dispatch
 A billable request SHALL reserve its conservative reservation estimate atomically before any byte is sent, in the same transaction as its attempt checkpoint. A reservation with `available` less than the estimate SHALL refuse the request with `RESERVATION_EXHAUSTED`, and the reservation SHALL be unchanged. Concurrent consumptions SHALL never reserve more than `available` in total.

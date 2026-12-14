@@ -1,5 +1,7 @@
 package com.github.denrzv.repertorytranslator.adapter.out.sqlite;
 
+import com.github.denrzv.repertorytranslator.domain.accounting.MoneyRules;
+import com.github.denrzv.repertorytranslator.domain.estimate.Money;
 import com.github.denrzv.repertorytranslator.domain.source.NativeId;
 import com.github.denrzv.repertorytranslator.domain.source.TypedValue;
 import java.sql.PreparedStatement;
@@ -11,6 +13,16 @@ import java.sql.Types;
 final class Values {
 
     private Values() {
+    }
+
+    /** Converts an exact amount to signed 64-bit scale-6 minor units for an {@code INTEGER} column. */
+    static long moneyMinor(Money money) {
+        return MoneyRules.toMinor(money);
+    }
+
+    /** Reconstructs an exact amount from a scale-6 minor-unit {@code INTEGER} column. */
+    static Money money(long minorUnits, String currency) {
+        return MoneyRules.fromMinor(minorUnits, currency);
     }
 
     static void bind(PreparedStatement statement, int index, TypedValue value) throws SQLException {

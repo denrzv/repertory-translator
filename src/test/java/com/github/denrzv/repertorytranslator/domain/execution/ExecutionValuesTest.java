@@ -23,6 +23,11 @@ class ExecutionValuesTest {
                 RunState.ACTIVE);
     }
 
+    private static TranslationCandidate external(CandidateOrigin origin, ProviderName provider) {
+        return new TranslationCandidate(4, DIGEST, 1, 1, origin, 1, "rq-1", provider, "mock-v1", DIGEST, "mock",
+                "ei-1", "u-1", 7, new RowKey("r1"), "Сон", CandidateQuality.MACHINE_TRANSLATED, NOW, List.of());
+    }
+
     @Test
     void runValidatesBounds() {
         assertThat(run().concurrency()).isEqualTo(4);
@@ -31,6 +36,13 @@ class ExecutionValuesTest {
                 0, DIGEST, RunState.ACTIVE)).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new Run(4, DIGEST, ProviderName.MOCK, "{}", DIGEST, "mock-v1", 4, 17, "retry-v1", 0,
                 0, DIGEST, RunState.ACTIVE)).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void mockAndMemoryOnlyRunsMayOmitThePricingProfile() {
+        Run mock = new Run(4, DIGEST, ProviderName.MOCK, "{}", DIGEST, "mock-v1", 4, 3, "retry-v1", 0, 0, null,
+                RunState.ACTIVE);
+        assertThat(mock.profileDigest()).isNull();
     }
 
     @Test
@@ -58,33 +70,65 @@ class ExecutionValuesTest {
     }
 
     @Test
-    void contextNeverShowsItsSerializedBody() {
-        ExecutionContext context = new ExecutionContext(4, DIGEST, "{\"source\":\"Sleep\"}", DIGEST);
-        assertThat(context.toString()).doesNotContain("Sleep").contains("contextDigest");
-        assertThat(context.planId()).isEqualTo(4);
-        assertThatThrownBy(() -> new ExecutionContext(4, "bad", "{}", DIGEST)).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> new ExecutionContext(4, DIGEST, "{}", "bad")).isInstanceOf(IllegalArgumentException.class);
+    void attemptRefIsACompositeIdentity() {
+        AttemptRef ref = new AttemptRef(1, 2, 3, Operation.TRANSLATE);
+        assertThat(ref).isEqualTo(new AttemptRef(1, 2, 3, Operation.TRANSLATE));
+        assertThat(ref).isNotEqualTo(new AttemptRef(1, 2, 4, Operation.TRANSLATE));
+        assertThat(ref).isNotEqualTo(new AttemptRef(1, 2, 3, Operation.GLOSSARY_CREATE));
+        assertThatThrownBy(() -> new AttemptRef(0, 1, 1, Operation.TRANSLATE))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new AttemptRef(1, 1, 1, null)).isInstanceOf(NullPointerException.class);
     }
 
     @Test
-    void candidateRedactsItsTranslation() {
-        TranslationCandidate candidate = new TranslationCandidate(4, DIGEST, 1, 1, 1, "rq-1", ProviderName.MOCK,
-                "mock-v1", DIGEST, "mock", "ei-1", "u-1", 7, new RowKey("r1"), "Сон", CandidateQuality.MACHINE_TRANSLATED,
-                NOW, List.of());
-        assertThat(candidate.toString()).doesNotContain("Сон").contains("<redacted>");
-        assertThat(candidate.quality()).isEqualTo(CandidateQuality.MACHINE_TRANSLATED);
-        assertThat(candidate.evidenceIds()).isEmpty();
-        assertThatThrownBy(() -> new TranslationCandidate(4, DIGEST, 1, 1, 1, "rq-1", ProviderName.MOCK, "mock-v1",
-                DIGEST, "mock", "ei-1", "u-1", 7, new RowKey("r1"), "Сон", CandidateQuality.FAILED, NOW,
-                null)).isInstanceOf(NullPointerException.class);
+    void contextNeverShowsItsSerializedBodyAndVerifiesItsDigest() {
+        String json = "{\"source\":\"Sleep\"}";
+        ExecutionContext context = new ExecutionContext(4, DIGEST, json, ExecutionContext.sha256(json));
+        assertThat(context.toString()).doesNotContain("Sleep").contains("contextDigest");
+        assertThat(context.planId()).isEqualTo(4);
+        assertThatThrownBy(() -> new ExecutionContext(4, DIGEST, json, "b".repeat(64)))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("SHA-256");
+        assertThatThrownBy(() -> new ExecutionContext(4, "bad", json, ExecutionContext.sha256(json)))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void providerAndMockCandidatesRedactTheirTranslation() {
+        TranslationCandidate mock = external(CandidateOrigin.MOCK, ProviderName.MOCK);
+        assertThat(mock.origin()).isEqualTo(CandidateOrigin.MOCK);
+        assertThat(mock.toString()).doesNotContain("Сон").contains("<redacted>");
+        assertThat(mock).isNotEqualTo(external(CandidateOrigin.PROVIDER, ProviderName.DEEPL));
+        assertThatThrownBy(() -> external(CandidateOrigin.MOCK, ProviderName.DEEPL))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> external(CandidateOrigin.PROVIDER, ProviderName.MOCK))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void memoryCandidateCarriesNoFabricatedExternalIdentifiers() {
+        TranslationCandidate memory = new TranslationCandidate(4, DIGEST, 1, 1, CandidateOrigin.MEMORY, null, null,
+                null, null, null, null, "ei-1", "u-1", 7, new RowKey("r1"), "Сон",
+                CandidateQuality.IMPORTED_UNVERIFIED, NOW, List.of("ev-1"));
+        assertThat(memory.origin()).isEqualTo(CandidateOrigin.MEMORY);
+        assertThat(memory.quality()).isEqualTo(CandidateQuality.IMPORTED_UNVERIFIED);
+        assertThat(memory.evidenceIds()).containsExactly("ev-1");
+        assertThatThrownBy(() -> new TranslationCandidate(4, DIGEST, 1, 1, CandidateOrigin.MEMORY, 1, "rq-1", null,
+                null, null, null, "ei-1", "u-1", 7, new RowKey("r1"), "Сон", CandidateQuality.IMPORTED_UNVERIFIED,
+                NOW, List.of("ev-1"))).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new TranslationCandidate(4, DIGEST, 1, 1, CandidateOrigin.MEMORY, null, null, null,
+                null, null, null, "ei-1", "u-1", 7, new RowKey("r1"), "Сон", CandidateQuality.MACHINE_TRANSLATED,
+                NOW, List.of("ev-1"))).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new TranslationCandidate(4, DIGEST, 1, 1, CandidateOrigin.MEMORY, null, null, null,
+                null, null, null, "ei-1", "u-1", 7, new RowKey("r1"), "Сон", CandidateQuality.IMPORTED_UNVERIFIED,
+                NOW, List.of())).isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test
     void selectionAllowsARevertToNone() {
         ActiveSelection selection = new ActiveSelection(7, new RowKey("r1"), "ru", 2, null, 1, NOW);
         assertThat(selection.candidateId()).isNull();
-        assertThat(new ActiveSelection(7, new RowKey("r1"), "ru", 1, "c1", 1, NOW)).isNotEqualTo(selection);
-        assertThatThrownBy(() -> new ActiveSelection(7, new RowKey("r1"), "ru", 0, "c1", 1, NOW))
+        assertThat(new ActiveSelection(7, new RowKey("r1"), "ru", 1, 1L, 1, NOW)).isNotEqualTo(selection);
+        assertThatThrownBy(() -> new ActiveSelection(7, new RowKey("r1"), "ru", 0, 1L, 1, NOW))
                 .isInstanceOf(IllegalArgumentException.class);
     }
 }

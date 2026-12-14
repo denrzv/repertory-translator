@@ -6,7 +6,8 @@ import java.util.Objects;
 /**
  * One resumable execution of one immutable plan (run-execution "Run targets one immutable plan"). The run ID is
  * assigned by the store at stage time. {@code settingsJson} is the complete effective provider settings without
- * credentials, so resume can re-derive and verify the fingerprint.
+ * credentials, so resume can re-derive and verify the fingerprint. {@code profileDigest} is null when the run needs
+ * no pricing profile (a mock run or a memory-only plan).
  */
 public record Run(long planId, String planDigest, ProviderName provider, String settingsJson,
         String settingsFingerprint, String contractVersion, int concurrency, int maxAttempts,
@@ -20,7 +21,6 @@ public record Run(long planId, String planDigest, ProviderName provider, String 
         Objects.requireNonNull(settingsFingerprint, "settingsFingerprint");
         Objects.requireNonNull(contractVersion, "contractVersion");
         Objects.requireNonNull(retryPolicyIdentity, "retryPolicyIdentity");
-        Objects.requireNonNull(profileDigest, "profileDigest");
         Objects.requireNonNull(state, "state");
         if (concurrency < 1 || concurrency > 16) {
             throw new IllegalArgumentException("concurrency must be between 1 and 16");

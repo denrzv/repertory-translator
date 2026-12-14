@@ -42,14 +42,24 @@ At run start the executor SHALL build, once, an execution context from the store
 - **THEN** the stored context still lists it, unchanged
 - **AND** a new dispatch of the affected request is refused with reason `GLOSSARY_ENTRY_NOT_APPROVED`
 
+#### Scenario: Context digest mismatch is rejected
+- **GIVEN** a stored execution context whose digest is not the SHA-256 of its stored JSON or whose plan binding does not match the plan
+- **WHEN** it is staged or loaded
+- **THEN** it is rejected and never used
+
 ### Requirement: Reproducible effective settings
-The run SHALL persist the complete effective provider settings without credentials, not only their fingerprint, so resume can restore the same requests and re-derive and verify the settings fingerprint. On resume the executor SHALL verify the stored provider contract version, the execution-context digest and the plan's pinned pricing against the restored settings, and SHALL refuse with exit code 3 on any mismatch.
+The run SHALL persist the complete effective provider settings without credentials, not only their fingerprint, so resume can restore the same requests and re-derive and verify the settings fingerprint. On resume the executor SHALL verify the stored provider contract version, the execution-context digest and, when the plan pins a pricing profile, its pricing; a mock or memory-only run needs no pricing profile. Any mismatch SHALL refuse with exit code 3.
 
 #### Scenario: Settings restored and verified on resume
 - **GIVEN** a run started with DeepL settings S and later resumed with a settings file whose effective settings differ
 - **WHEN** `run resume` runs
 - **THEN** it refuses with exit code 3, naming the mismatch
 - **AND** nothing is dispatched
+
+#### Scenario: Mock run needs no pricing profile
+- **GIVEN** a mock or memory-only run started with no pricing profile
+- **WHEN** it runs and resumes
+- **THEN** it needs no pricing profile and verifies its settings and context
 
 ### Requirement: Work items from the execution context
 The run SHALL create one work item per provider request, one per `MEMORY` item, and one per oversized or blocked provider item, in plan order. `UNMATCHED` items of a memory-only plan SHALL be recorded as unmatched. Every scheduled plan item SHALL be accounted for by exactly one work item or an unmatched record, in disjoint categories; a provider request covering several plan items SHALL be one work item listing all of them.
@@ -68,6 +78,11 @@ The run SHALL create one work item per provider request, one per `MEMORY` item, 
 - **GIVEN** a plan with a provider item that alone exceeds the provider's size limit
 - **WHEN** a run starts
 - **THEN** that item is a work item reported `OVERSIZED`, never silently dropped or truncated
+
+#### Scenario: Work items are fixed at publication
+- **GIVEN** a published run
+- **WHEN** new work items are written to it
+- **THEN** the write is rejected and the work-item set is unchanged
 
 ### Requirement: Bounded concurrency
 The executor SHALL keep at most the configured number of external requests in flight at once. The bound SHALL be a validated integer, default 4, at most 16, recorded in the run. Concurrency SHALL bound external HTTP only; workspace writes SHALL remain serialized short transactions.
@@ -194,15 +209,20 @@ The executor SHALL persist each attempt's sequence, its retry count, any schedul
 - **AND** the retry count is not reset
 
 ### Requirement: Candidate persistence and provenance
-Each successful translation SHALL record an immutable candidate carrying its provenance: plan ID and digest, run ID, attempt ID, request ID, provider name and contract version, settings fingerprint, model or model type, effective input ID, unit ID, snapshot and row key, target text, quality state, created time, and for `MEMORY` items the supporting evidence IDs. Candidates SHALL never be edited or deleted.
+Each successful translation SHALL record an immutable candidate with plan ID and digest, run ID, work-item position, effective input ID, unit ID, snapshot and row key, target text, quality state and created time. A provider or mock candidate also carries attempt, request ID, provider, contract version, settings fingerprint and model; a `MEMORY` candidate carries its evidence IDs and no fabricated external identifiers. Candidates SHALL never be edited or deleted.
 
 #### Scenario: Candidate provenance recorded
 - **GIVEN** a mock provider request that succeeds
 - **WHEN** the outcome is persisted
 - **THEN** a candidate exists with the plan, run, attempt and request IDs, the mock contract version, the settings fingerprint and the effective input ID
 
+#### Scenario: Memory candidate has no external identifiers
+- **GIVEN** a `MEMORY` item applied locally from reusable evidence
+- **WHEN** its candidate is persisted
+- **THEN** it carries the supporting evidence IDs and no provider, model, request or attempt identifiers
+
 ### Requirement: Candidate quality and immutability
-A candidate SHALL be immutable. Its creation quality state SHALL follow the established policy — `MACHINE_TRANSLATED` for a provider result and `FAILED` for no valid result — and staleness SHALL be a derived status or an append-only status event, never an in-place mutation. Execution states and quality states SHALL be kept separate, and a mock result SHALL be reported as mock output, never indistinguishable from a real translation.
+A candidate SHALL be immutable. Its creation quality state SHALL be `MACHINE_TRANSLATED` for a provider or mock result, `IMPORTED_UNVERIFIED` for a reused `MEMORY` form (preserving the original evidence quality, never promoted), and `FAILED` for no valid result. Staleness SHALL be a derived status or append-only event, never an in-place mutation; execution and quality states stay separate, and a mock result is explicitly marked as mock output.
 
 #### Scenario: Staleness is derived, not a mutation
 - **GIVEN** a completed candidate whose glossary entry is later retired
@@ -215,6 +235,11 @@ A candidate SHALL be immutable. Its creation quality state SHALL follow the esta
 - **WHEN** its candidates are reported
 - **THEN** every candidate states its mock origin
 - **AND** none is reported as a real provider translation
+
+#### Scenario: Memory candidate preserves evidence quality
+- **GIVEN** reusable evidence whose quality is `IMPORTED_UNVERIFIED`
+- **WHEN** a run records a `MEMORY` candidate
+- **THEN** the candidate's quality is `IMPORTED_UNVERIFIED`, not promoted
 
 ### Requirement: Active candidate without overwriting supplied labels
 The run SHALL select at most one active candidate per source row and target language, appended to an append-only selection history. Selecting a candidate SHALL NOT change the imported supplied label, which SHALL remain the only stored supplied value.

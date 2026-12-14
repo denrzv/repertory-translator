@@ -8,14 +8,16 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Types;
 import java.time.Clock;
 import java.util.List;
 
 /**
- * Run writes on the locked connection (execute-translation-runs, design D11). The run and its execution context are
- * staged, its work items are written in batches of at most {@value RunRepository#BATCH_SIZE}, each committed, and
- * the run is published in one short transaction. Candidates, attempts, usage and accounting rows are written by
- * later groups.
+ * Run writes on the locked connection (execute-translation-runs, design D11). Staging requires an existing
+ * published plan whose digest matches the run and an execution context bound to that plan and verified against its
+ * stored digest. Work items may only be added to a staging run. A run is staged, its work items are written in
+ * batches of at most {@value RunRepository#BATCH_SIZE}, each committed, and the run is published in one short
+ * transaction. Candidates, attempts, usage and accounting rows are written by later groups.
  */
 final class SqliteRunStore implements RunRepository {
 
@@ -51,6 +53,10 @@ final class SqliteRunStore implements RunRepository {
             throw new IllegalArgumentException("the execution context is not bound to the run's plan");
         }
         return write("cannot stage the run", () -> {
+            if (!publishedPlanMatches(run.planId(), run.planDigest())) {
+                throw new IllegalStateException("plan " + run.planId()
+                        + " is not a published plan with the run's digest");
+            }
             try (PreparedStatement s = connection.prepareStatement(INSERT_RUN + " RETURNING run_id")) {
                 int i = 1;
                 s.setLong(i++, run.planId());
@@ -64,7 +70,7 @@ final class SqliteRunStore implements RunRepository {
                 s.setString(i++, run.retryPolicyIdentity());
                 s.setLong(i++, run.memoryRevision());
                 s.setLong(i++, run.glossaryVersion());
-                s.setString(i++, run.profileDigest());
+                text(s, i++, run.profileDigest());
                 s.setString(i++, context.contextJson());
                 s.setString(i++, context.contextDigest());
                 s.setString(i, clock.instant().toString());
@@ -82,6 +88,9 @@ final class SqliteRunStore implements RunRepository {
             throw new IllegalArgumentException("a work item batch holds at most " + BATCH_SIZE + " items");
         }
         write("cannot write work items", () -> {
+            if (!isStaging(runId)) {
+                throw new IllegalStateException("work items may only be written to a staging run");
+            }
             try (PreparedStatement s = connection.prepareStatement(INSERT_WORK_ITEM)) {
                 for (WorkItem item : items) {
                     s.setLong(1, runId);
@@ -116,6 +125,34 @@ final class SqliteRunStore implements RunRepository {
         SqliteWorkspace.closeQuietly(connection);
     }
 
+    private boolean publishedPlanMatches(long planId, String planDigest) throws SQLException {
+        try (PreparedStatement s = connection.prepareStatement(
+                "SELECT 1 FROM translation_plan WHERE plan_id = ? AND plan_digest = ? AND status = 'PUBLISHED'")) {
+            s.setLong(1, planId);
+            s.setString(2, planDigest);
+            try (ResultSet r = s.executeQuery()) {
+                return r.next();
+            }
+        }
+    }
+
+    private boolean isStaging(long runId) throws SQLException {
+        try (PreparedStatement s = connection.prepareStatement("SELECT status FROM translation_run WHERE run_id = ?")) {
+            s.setLong(1, runId);
+            try (ResultSet r = s.executeQuery()) {
+                return r.next() && "STAGING".equals(r.getString(1));
+            }
+        }
+    }
+
+    private static void text(PreparedStatement s, int index, String value) throws SQLException {
+        if (value == null) {
+            s.setNull(index, Types.VARCHAR);
+        } else {
+            s.setString(index, value);
+        }
+    }
+
     /** One write transaction. */
     private <T> T write(String failureMessage, Read<T> step) {
         try {
@@ -125,6 +162,9 @@ final class SqliteRunStore implements RunRepository {
         } catch (SQLException e) {
             rollbackQuietly();
             throw failure(failureMessage, e);
+        } catch (RuntimeException e) {
+            rollbackQuietly();
+            throw e;
         }
     }
 

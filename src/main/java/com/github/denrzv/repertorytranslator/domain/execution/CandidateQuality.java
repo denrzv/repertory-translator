@@ -7,6 +7,8 @@ package com.github.denrzv.repertorytranslator.domain.execution;
 public enum CandidateQuality {
     /** A structurally valid provider result. */
     MACHINE_TRANSLATED,
+    /** The original quality of reused memory evidence, preserved unchanged. */
+    IMPORTED_UNVERIFIED,
     /** No valid result. */
     FAILED
 }

@@ -6,10 +6,10 @@ import java.util.Objects;
 
 /**
  * One entry of the append-only active-translation selection history (run-execution "Active candidate without
- * overwriting supplied labels"). {@code candidateId} is null for a revert to no candidate. Selecting a candidate
- * never changes the imported supplied label.
+ * overwriting supplied labels"). {@code candidateId} is null for a revert to no candidate, and is the store's
+ * integer candidate ID otherwise. Selecting a candidate never changes the imported supplied label.
  */
-public record ActiveSelection(long snapshotId, RowKey rowKey, String targetLanguage, long sequence, String candidateId,
+public record ActiveSelection(long snapshotId, RowKey rowKey, String targetLanguage, long sequence, Long candidateId,
         long runId, Instant selectedAt) {
 
     public ActiveSelection {

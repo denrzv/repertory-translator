@@ -17,8 +17,14 @@ import com.github.denrzv.repertorytranslator.domain.execution.WorkItemState;
 import com.github.denrzv.repertorytranslator.domain.provider.ProviderName;
 import com.github.denrzv.repertorytranslator.support.TestImports;
 import com.github.denrzv.repertorytranslator.support.TestMemory;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.sql.Connection;
 import java.sql.SQLException;
+import java.sql.Statement;
+import java.util.HexFormat;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -28,7 +34,9 @@ class SqliteRunStoreTest {
 
     private static final Path TREE = Path.of("src/test/resources/planning/plan-tree.jsonl");
     private static final String PLAN = "plan";
-    private static final String DIGEST = "a".repeat(64);
+    private static final String FINGERPRINT = "a".repeat(64);
+    private static final String CONTEXT_JSON = "{\"requests\":[]}";
+    private static final String CONTEXT_DIGEST = sha256(CONTEXT_JSON);
 
     @TempDir
     Path workspace;
@@ -36,19 +44,41 @@ class SqliteRunStoreTest {
     private final PlanService service = new PlanService(TestMemory.mutation(), TestMemory.STORAGE,
             new JsonProfileReader(), new JsonReportCodec());
 
-    private static Run run(long planId) {
-        return new Run(planId, DIGEST, ProviderName.MOCK, "{}", DIGEST, "mock-v1", 4, 3, "retry-v1", 0, 0, DIGEST,
-                RunState.ACTIVE);
+    private record Plan(long planId, String digest) {
     }
 
-    private static ExecutionContext context(long planId) {
-        return new ExecutionContext(planId, DIGEST, "{\"requests\":[]}", DIGEST);
+    private static String sha256(String text) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                    .digest(text.getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private Plan createPlan() {
+        TestImports.importFile("jsonl", PLAN, TREE, workspace);
+        PlanService.Created created = service.create(request(workspace, PLAN));
+        return new Plan(created.planId(), created.plan().digest());
+    }
+
+    private static Run run(long planId, String planDigest) {
+        return new Run(planId, planDigest, ProviderName.MOCK, "{}", FINGERPRINT, "mock-v1", 4, 3, "retry-v1", 0, 0,
+                FINGERPRINT, RunState.ACTIVE);
+    }
+
+    private static ExecutionContext context(long planId, String planDigest) {
+        return new ExecutionContext(planId, planDigest, CONTEXT_JSON, CONTEXT_DIGEST);
     }
 
     private static PlanRequest request(Path workspace, String dataset) {
         return new PlanRequest(dataset, null, new PlanRequest.Filters(false, List.of(), List.of(), List.of(),
                 List.of(), List.of(), List.of(), List.of(), List.of()), null, false, null, null, null, null, null,
                 null, workspace);
+    }
+
+    private static WorkItem workItem() {
+        return new WorkItem(1, WorkItemKind.DISPATCH, "rq-1", WorkItemState.PENDING);
     }
 
     @Test
@@ -62,13 +92,11 @@ class SqliteRunStoreTest {
 
     @Test
     void stagingRunIsInvisibleAndRecoveredByAnotherMutatingCommand() throws SQLException {
-        TestImports.importFile("jsonl", PLAN, TREE, workspace);
-        long planId = service.create(request(workspace, PLAN)).planId();
+        Plan plan = createPlan();
 
         try (RunRepository runs = TestMemory.STORAGE.openRunForWrite(workspace)) {
-            long runId = runs.stage(run(planId), context(planId));
-            runs.writeWorkItems(runId,
-                    List.of(new WorkItem(1, WorkItemKind.DISPATCH, "rq-1", WorkItemState.PENDING)));
+            long runId = runs.stage(run(plan.planId(), plan.digest()), context(plan.planId(), plan.digest()));
+            runs.writeWorkItems(runId, List.of(workItem()));
             // No publish: this simulates a `run start` killed before publication.
         }
 
@@ -84,9 +112,155 @@ class SqliteRunStoreTest {
 
     @Test
     void stagingARunRejectsAnUnknownPlan() {
-        TestImports.importFile("jsonl", PLAN, TREE, workspace);
+        Plan plan = createPlan();
         try (RunRepository runs = TestMemory.STORAGE.openRunForWrite(workspace)) {
-            assertThatThrownBy(() -> runs.stage(run(999L), context(999L))).isInstanceOf(IllegalStateException.class);
+            assertThatThrownBy(() -> runs.stage(run(999L, plan.digest()), context(999L, plan.digest())))
+                    .isInstanceOf(IllegalStateException.class);
         }
+    }
+
+    @Test
+    void stagingRejectsAMismatchedPlanDigest() throws SQLException {
+        Plan plan = createPlan();
+        String wrong = "b".repeat(64);
+        try (RunRepository runs = TestMemory.STORAGE.openRunForWrite(workspace)) {
+            assertThatThrownBy(() -> runs.stage(run(plan.planId(), wrong), context(plan.planId(), wrong)))
+                    .isInstanceOf(IllegalStateException.class).hasMessageContaining("published");
+        }
+        assertThat(TestImports.rows(workspace, "SELECT count(*) FROM translation_run")).containsExactly("0");
+    }
+
+    @Test
+    void stagingRejectsAStagingPlan() throws SQLException {
+        Plan plan = createPlan();
+        TestImports.execute(workspace, "UPDATE translation_plan SET status = 'STAGING' WHERE plan_id = "
+                + plan.planId());
+        try (RunRepository runs = TestMemory.STORAGE.openRunForWrite(workspace)) {
+            assertThatThrownBy(() -> runs.stage(run(plan.planId(), plan.digest()),
+                    context(plan.planId(), plan.digest()))).isInstanceOf(IllegalStateException.class)
+                    .hasMessageContaining("published");
+        }
+    }
+
+    @Test
+    void writingWorkItemsToAPublishedRunIsRejected() {
+        Plan plan = createPlan();
+        try (RunRepository runs = TestMemory.STORAGE.openRunForWrite(workspace)) {
+            long runId = runs.stage(run(plan.planId(), plan.digest()), context(plan.planId(), plan.digest()));
+            runs.publish(runId);
+            assertThatThrownBy(() -> runs.writeWorkItems(runId, List.of(workItem())))
+                    .isInstanceOf(IllegalStateException.class).hasMessageContaining("staging");
+        }
+    }
+
+    @Test
+    void recoveryPreservesPublishedRuns() throws SQLException {
+        Plan plan = createPlan();
+        long published;
+        try (RunRepository runs = TestMemory.STORAGE.openRunForWrite(workspace)) {
+            published = runs.stage(run(plan.planId(), plan.digest()), context(plan.planId(), plan.digest()));
+            runs.writeWorkItems(published, List.of(workItem()));
+            runs.publish(published);
+            long abandoned = runs.stage(run(plan.planId(), plan.digest()), context(plan.planId(), plan.digest()));
+            runs.writeWorkItems(abandoned, List.of(workItem()));
+            // The second run is left STAGING (killed run start).
+        }
+
+        TestMemory.build(PLAN, workspace);
+
+        assertThat(TestImports.rows(workspace, "SELECT run_id || ':' || status FROM translation_run"))
+                .containsExactly(published + ":PUBLISHED");
+        assertThat(TestImports.rows(workspace, "SELECT count(*) FROM work_item")).containsExactly("1");
+    }
+
+    @Test
+    void publishedWorkItemMembershipIsImmutableAtTheDatabase() throws SQLException {
+        Plan plan = createPlan();
+        long runId;
+        try (RunRepository runs = TestMemory.STORAGE.openRunForWrite(workspace)) {
+            runId = runs.stage(run(plan.planId(), plan.digest()), context(plan.planId(), plan.digest()));
+            runs.writeWorkItems(runId, List.of(workItem()));
+            runs.publish(runId);
+        }
+        assertThatThrownBy(() -> TestImports.execute(workspace, "INSERT INTO work_item (run_id, position, kind,"
+                + " target_id, state) VALUES (" + runId + ", 2, 'DISPATCH', 'rq-2', 'PENDING')"))
+                .isInstanceOf(SQLException.class).hasMessageContaining("staging");
+        assertThatThrownBy(() -> TestImports.execute(workspace, "DELETE FROM work_item WHERE run_id = " + runId))
+                .isInstanceOf(SQLException.class).hasMessageContaining("immutable");
+        assertThat(TestImports.rows(workspace, "SELECT count(*) FROM work_item")).containsExactly("1");
+    }
+
+    @Test
+    void usageAndAccountingRowsRequireAnExistingAttempt() throws SQLException {
+        Plan plan = createPlan();
+        long runId;
+        try (RunRepository runs = TestMemory.STORAGE.openRunForWrite(workspace)) {
+            runId = runs.stage(run(plan.planId(), plan.digest()), context(plan.planId(), plan.digest()));
+            runs.writeWorkItems(runId, List.of(workItem()));
+            runs.publish(runId);
+        }
+        executeWithForeignKeys("INSERT INTO budget_reservation (reservation_id, plan_id, plan_digest, provider,"
+                + " operation, currency, budget_minor, created_at) VALUES ('res-1', " + plan.planId() + ", '"
+                + plan.digest() + "', 'mock', 'TRANSLATE', 'USD', 100000, 'now')");
+
+        String attempt = "INSERT INTO translation_attempt (run_id, position, sequence, state, operation, request_id,"
+                + " billing_certainty, retry_count) VALUES (" + runId + ", 1, 1, 'IN_FLIGHT', 'TRANSLATE', 'rq-1',"
+                + " 'UNKNOWN', 0)";
+        assertForeignKeyViolation("INSERT INTO usage_event (run_id, sequence, request_id, position,"
+                + " attempt_sequence, operation, provider, contract_version, settings_fingerprint,"
+                + " reserved_amount_minor, currency, reported_usage, billing_certainty, recorded_at) VALUES ("
+                + runId + ", 1, 'rq-1', 1, 9, 'TRANSLATE', 'mock', 'mock-v1', '" + FINGERPRINT
+                + "', 0, 'USD', 'UNKNOWN', 'UNKNOWN', 'now')");
+        assertForeignKeyViolation("INSERT INTO accounting_event (reservation_id, sequence, kind, amount_minor,"
+                + " currency, attempt_run_id, attempt_position, attempt_sequence, attempt_operation, recorded_at)"
+                + " VALUES ('res-1', 1, 'RESERVE', 1000, 'USD', " + runId + ", 1, 9, 'TRANSLATE', 'now')");
+
+        executeWithForeignKeys(attempt);
+        executeWithForeignKeys("INSERT INTO usage_event (run_id, sequence, request_id, position, attempt_sequence,"
+                + " operation, provider, contract_version, settings_fingerprint, reserved_amount_minor, currency,"
+                + " reported_usage, billing_certainty, recorded_at) VALUES (" + runId + ", 1, 'rq-1', 1, 1,"
+                + " 'TRANSLATE', 'mock', 'mock-v1', '" + FINGERPRINT + "', 0, 'USD', 'UNKNOWN', 'UNKNOWN', 'now')");
+        executeWithForeignKeys("INSERT INTO accounting_event (reservation_id, sequence, kind, amount_minor,"
+                + " currency, attempt_run_id, attempt_position, attempt_sequence, attempt_operation, recorded_at)"
+                + " VALUES ('res-1', 1, 'RESERVE', 1000, 'USD', " + runId + ", 1, 1, 'TRANSLATE', 'now')");
+        assertThatThrownBy(() -> executeWithForeignKeys(attempt)).isInstanceOf(SQLException.class)
+                .hasMessageContaining("UNIQUE constraint failed");
+    }
+
+    @Test
+    void upgradeFromV004AppliesV005PreservingExistingRows() throws SQLException {
+        Plan plan = createPlan();
+        List<String> before = TestImports.rows(workspace, "SELECT plan_id || ':' || plan_digest || ':' || item_count"
+                + " FROM translation_plan ORDER BY plan_id");
+        TestImports.execute(workspace, "DROP TABLE usage_event");
+        TestImports.execute(workspace, "DROP TABLE accounting_event");
+        TestImports.execute(workspace, "DROP TABLE active_translation");
+        TestImports.execute(workspace, "DROP TABLE translation_candidate");
+        TestImports.execute(workspace, "DROP TABLE translation_attempt");
+        TestImports.execute(workspace, "DROP TABLE work_item");
+        TestImports.execute(workspace, "DROP TABLE translation_run");
+        TestImports.execute(workspace, "DROP TABLE budget_reservation");
+        TestImports.execute(workspace, "DROP TABLE glossary_resolution");
+        TestImports.execute(workspace, "DELETE FROM schema_migration WHERE version = 5");
+
+        TestMemory.STORAGE.openRunForWrite(workspace).close();
+
+        assertThat(TestImports.rows(workspace, "SELECT version || ':' || name || ':' || length(sha256)"
+                + " FROM schema_migration WHERE version = 5")).containsExactly("5:execution:64");
+        assertThat(TestImports.rows(workspace, "PRAGMA foreign_key_check")).isEmpty();
+        assertThat(TestImports.rows(workspace, "SELECT plan_id || ':' || plan_digest || ':' || item_count"
+                + " FROM translation_plan ORDER BY plan_id")).isEqualTo(before);
+    }
+
+    private void executeWithForeignKeys(String sql) throws SQLException {
+        try (Connection connection = new SqliteWorkspace(TestImports.CLOCK).openForWrite(workspace);
+                Statement statement = connection.createStatement()) {
+            statement.execute(sql);
+        }
+    }
+
+    private void assertForeignKeyViolation(String sql) {
+        assertThatThrownBy(() -> executeWithForeignKeys(sql)).isInstanceOf(SQLException.class)
+                .hasMessageContaining("FOREIGN KEY");
     }
 }
