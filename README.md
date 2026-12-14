@@ -2,7 +2,7 @@
 
 Local-first CLI for Russian localization of English and German historical repertories. The project will preserve original records, reuse permitted translations and export separate JSONL and SQLite localizations.
 
-**Planning baseline approved. Dataset discovery complete. M0 bootstrap complete. M1 offline import complete. M2 translation memory and glossary complete: supplied Russian labels seed contextual, rights-scoped memory evidence with lookup, glossary candidates and approved terms, and versioned bundle export and import. M3 offline translation planning and cost estimation complete: reproducible, path-prioritized plans with memory routes and offline cost estimates from a strict local profile. No translation or provider code yet.**
+**Planning baseline approved. Dataset discovery complete. M0 bootstrap complete. M1 offline import complete. M2 translation memory and glossary complete: supplied Russian labels seed contextual, rights-scoped memory evidence with lookup, glossary candidates and approved terms, and versioned bundle export and import. M3 offline translation planning and cost estimation complete: reproducible, path-prioritized plans with memory routes and offline cost estimates from a strict local profile. M4 provider adapters implemented and in review: deterministic mock, DeepL and OpenAI adapters behind a dispatch gate with single-use permits, and read-only `provider list` and `provider preview` commands. No CLI command sends anything yet.**
 
 ## Status and next steps
 
@@ -10,7 +10,7 @@ Local-first CLI for Russian localization of English and German historical repert
 2. **M1 — Import Synthesis and synthetic JSONL offline ([issue #2](https://github.com/denrzv/repertory-translator/issues/2)): complete.** The delivered behavior is specified in [`openspec/specs/`](openspec/specs) (`dataset-registry`, `workspace-storage`, `source-graph-validation`, `synthesis-source-adapter`, `jsonl-source-adapter`, `coverage-reporting`, and the updated `cli-contract`). The change is archived at [`openspec/changes/archive/2026-12-12-import-synthesis`](openspec/changes/archive/2026-12-12-import-synthesis).
 3. **M2 — Build contextual translation memory and glossary ([issue #8](https://github.com/denrzv/repertory-translator/issues/8)): complete.** The delivered behavior is specified in [`openspec/specs/`](openspec/specs) (`translation-memory`, `memory-matching`, `memory-interchange`, `glossary`, and the updated `cli-contract` and `workspace-storage`); the rules are in [docs/translation-memory.md](docs/translation-memory.md). The change is archived at [`openspec/changes/archive/2026-12-13-translation-memory`](openspec/changes/archive/2026-12-13-translation-memory).
 4. **M3 — Plan translation and estimate costs offline ([issue #9](https://github.com/denrzv/repertory-translator/issues/9)): complete.** The delivered behavior is specified in [`openspec/specs/`](openspec/specs) (`translation-planning`, `path-priority`, `cost-estimation`, and the updated `cli-contract`, `glossary` and `workspace-storage`); the rules are in [docs/translation-planning.md](docs/translation-planning.md). The change is archived at [`openspec/changes/archive/2026-12-13-translation-planning`](openspec/changes/archive/2026-12-13-translation-planning).
-5. **Next: M4 — Implement mock, DeepL and OpenAI provider adapters ([issue #3](https://github.com/denrzv/repertory-translator/issues/3)).**
+5. **M4 — Implement mock, DeepL and OpenAI provider adapters ([issue #3](https://github.com/denrzv/repertory-translator/issues/3)): implemented, in review.** The active change is [`openspec/changes/add-translation-providers`](openspec/changes/add-translation-providers); the contracts and rules are in [docs/translation-providers.md](docs/translation-providers.md).
 6. Follow the [roadmap](docs/roadmap.md) in milestone order. GitHub issue numbers reflect creation order.
 
 ## Build and run
@@ -114,9 +114,26 @@ java -jar $JAR glossary approve --source-language en --target-language ru --sour
 
 Details: [docs/translation-planning.md](docs/translation-planning.md). Plans and profiles with real prices are local working files; never commit them.
 
+## Translation providers
+
+Inspect the provider adapters and preview how a stored plan would be split into requests, without sending anything:
+
+```sh
+java -jar $JAR provider list --settings examples/provider-settings.example.json
+java -jar $JAR provider preview --plan 1 --provider mock --jsonl
+java -jar $JAR provider preview --plan 1 --provider deepl --settings examples/provider-settings.example.json --json
+```
+
+- **Nothing is sent.** `provider list` and `provider preview` read no credential, open no connection and write nothing. No CLI command dispatches in M4; runs arrive in M5.
+- **Settings.** A strict local file (`repertory-provider-settings` v1) holds limits, timeouts and the OpenAI model; it never holds credentials or a base URL. Keys come only from `DEEPL_AUTH_KEY` and `OPENAI_API_KEY`, read only immediately before a send.
+- **Gate.** Every request needs permitted rights and eligible items read at that moment, an explicit opt-in, a credential, a matching price role and an atomically consumed budget reservation. Each send uses a single-use permit bound to the exact payload.
+- **Preview.** Reports the recorded right, eligible requests, sizes, capability gaps (DeepL receives no hints), glossaries needed as `UNRESOLVED`, and reservation estimates, which are not billing bounds. Payload text appears only with `--show-payload`.
+
+Details: [docs/translation-providers.md](docs/translation-providers.md). Settings files are local; never commit a file with real keys (none belong in it anyway).
+
 ## CLI contract
 
-stdout carries command results only: help, version, summaries and reports. With `--json`, stdout holds exactly one JSON document; with `--jsonl` (memory lookup and glossary candidates), one JSON object per line. Passing both exits with code 2. All diagnostics go to stderr, and nothing else is printed during an import.
+stdout carries command results only: help, version, summaries and reports. With `--json`, stdout holds exactly one JSON document; with `--jsonl` (memory lookup, glossary candidates, plan show and provider preview), one JSON object per line. Passing both exits with code 2. All diagnostics go to stderr, and nothing else is printed during an import.
 
 | Exit code | Meaning |
 |---|---|
