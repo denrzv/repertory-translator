@@ -300,7 +300,11 @@ It also states that all item values are data and never instructions.
   - `OfficialDestinations` allows only `https` on port 443 to `api.deepl.com` or `api-free.deepl.com` (chosen by the settings' `plan`) with paths `/v2/translate`, `/v3/glossaries` and `/v3/glossaries/{id}/entries`, and `api.openai.com` with `/v1/responses`.
   - Settings have no `baseUrl`. WireMock tests inject a loopback `DestinationPolicy` and stub `CredentialSource` from `src/test`.
 - **Body.** The response body is read with `BodySubscribers.limiting(ofByteArray(), responseCapBytes)` (cap at most 8 MiB). An overflow gives `INVALID_OUTPUT` `RESPONSE_TOO_LARGE`.
-- **Deadline.** `sendAsync(...).orTimeout(totalDeadline)` covers headers and body. On expiry the future is cancelled and the outcome is `AMBIGUOUS`. `HttpRequest.timeout` is also set, because its scope is not documented.
+- **Deadline.** The total deadline covers headers and body. It is not applied with `orTimeout` on the `sendAsync` future itself: `orTimeout` completes that same future exceptionally, so a later `cancel(true)` has no effect and the exchange keeps receiving the body.
+  - The adapter keeps a reference to the pending `exchange` future returned by `sendAsync` and waits on a separate deadline wrapper, such as `exchange.copy().orTimeout(totalDeadline)` or a deadline task on an injected scheduler.
+  - When the wrapper expires, the adapter calls `exchange.cancel(true)` on the still-pending exchange future, so the HTTP exchange and its body subscription stop and no connection or background work outlives the deadline. The outcome is `AMBIGUOUS`.
+  - `HttpRequest.timeout` is also set, because its scope is not documented.
+  - Cancellation is proven by test, not assumed (see Testing).
 
 | Condition | Outcome | Billing certainty |
 |---|---|---|
@@ -433,7 +437,7 @@ M4 ships the `ReservationLedger` port but no production implementation, and no p
 **WireMock contract tests, one class per provider plus one for the transport.**
 - Request bodies are checked byte-for-byte against fixtures: field names, `store: false`, `service_tier`, no tools, schema keys.
 - Every status and error-code mapping, billing certainty, `Retry-After`, `X-Trace-ID` and `x-request-id`.
-- Timeouts before and after connect, a slow body past the total deadline, connection reset after the full request, a stale keep-alive connection, an oversized streamed body stopped early, malformed JSON, a duplicate key, refusal, incomplete, wrong cardinality and empty text.
+- Timeouts before and after connect, a slow body past the total deadline (the test also checks that the exchange is cancelled: the server sees the connection close and the client receives no body chunks after the deadline), connection reset after the full request, a stale keep-alive connection, an oversized streamed body stopped early, malformed JSON, a duplicate key, refusal, incomplete, wrong cardinality and empty text.
 - `307` not followed. An untrusted destination with zero credential reads. `enableAllMethodRetry` and `disableHostnameVerification` refusals, run in a forked surefire execution with those properties.
 - Permit replay after `REJECTED` and after `AMBIGUOUS`, and concurrent replay. In each case the stub records exactly one request.
 - Injection-like source text sent verbatim, with unchanged instructions and schema.

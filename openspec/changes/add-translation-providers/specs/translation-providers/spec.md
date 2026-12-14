@@ -120,6 +120,7 @@ Each failed request SHALL be classified, by what happened and not by billing, as
 - **GIVEN** a provider that sends response headers at once and then the body slower than the total request deadline allows
 - **WHEN** the request is sent
 - **THEN** the outcome is `AMBIGUOUS` when the total deadline passes, with billing certainty `UNKNOWN`
+- **AND** the HTTP exchange is cancelled at the deadline, so no more body is received and the connection is not kept beyond the deadline
 
 #### Scenario: Connection refused
 - **GIVEN** a provider endpoint that refuses the connection

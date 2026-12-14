@@ -153,11 +153,11 @@
   - HTTP/1.1, redirect `NEVER`, `NO_PROXY`, no authenticator, default TLS
   - JVM property guards
   - binding, destination and transport checks before the credential read
-  - the `BodySubscribers.limiting` response cap and the total deadline
+  - the `BodySubscribers.limiting` response cap and the total deadline, enforced by a separate deadline wrapper that cancels the still-pending `sendAsync` future (not `orTimeout` on that future itself)
   - `NOT_SENT` and `AMBIGUOUS` classification with billing certainty, and `Retry-After` parsing
 
   Verify with WireMock tests for:
-  - "Connection refused", "Timeout after sending" and "Slow body after headers"
+  - "Connection refused", "Timeout after sending" and "Slow body after headers" (including that the exchange is cancelled at the deadline, not only the returned outcome)
   - "Connection reset after the request arrived" and "Stale pooled connection"
   - "Oversized body stops early"
   - "Redirect not followed" (second stub records nothing) and "Untrusted destination reads no credential"
