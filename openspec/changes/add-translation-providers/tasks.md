@@ -2,7 +2,7 @@
 
 ## 1. Provider domain
 
-- [ ] 1.1 Add `domain.provider` value types:
+- [x] 1.1 Add `domain.provider` value types:
   - `RequestItem`: key, effective input ID, unit language pair, strategy, source, context, glossary terms, hints, omitted hints, glossary entries not applied with cause
   - `ProviderRequest`: the `rq-id-v1` request ID, provider, items in key order, the key-to-effective-input mapping, and the plan items each request item covers
   - `PreparedRequest`: immutable body bytes, copied on construction and returned as copies; `pp-digest-v1` payload digest; operation; destination; text code points; body byte count
@@ -15,7 +15,7 @@
   - "Same effective input, different providers"
   - billing certainty per failure kind
   - `toString` never containing a source or translation
-- [ ] 1.2 Add the per-provider settings records (`MockSettings`, `DeepLSettings`, `OpenAiSettings`, `DispatchSettings`) and `SettingsFingerprint`.
+- [x] 1.2 Add the per-provider settings records (`MockSettings`, `DeepLSettings`, `OpenAiSettings`, `DispatchSettings`) and `SettingsFingerprint`.
   - Validation per design D8: no `baseUrl`; the DeepL `plan` selects the official host; limits within the provider caps; required `modelType`, OpenAI `model` and `maxOutputTokens`; `serviceTier` only `default`; permit time-to-live 1–300 seconds; response cap at most 8 MiB.
   - `SettingsFingerprint`: `CanonicalEncoder` SHA-256 over provider, contract version, rule versions, prompt digest, resolved destination and every setting, including timeouts, deadline, response cap, candidate limit and permit time-to-live; no credentials.
 
@@ -23,7 +23,7 @@
   - "Changed model changes the fingerprint", "Changed timeout changes the fingerprint" and "Credential does not change the fingerprint"
   - a pinned golden fingerprint per provider
   - every invalid setting, including "Other service tier configured"
-- [ ] 1.3 Add `Operation`, `Destination`, `DispatchPermit`, `ConsumedPermit`, `Authorized`, `OptIn` (provider, plan ID and digest, operations), `BudgetReservation` (scope: plan ID and digest, provider, operation; currency; amount), `VerifiedGlossary` and `GateRefusal` (all failing reasons in a fixed order). Verify with unit tests for equality, binding fields and the refusal ordering.
+- [x] 1.3 Add `Operation`, `Destination`, `DispatchPermit`, `ConsumedPermit`, `Authorized`, `OptIn` (provider, plan ID and digest, operations), `BudgetReservation` (scope: plan ID and digest, provider, operation; currency; amount), `VerifiedGlossary` and `GateRefusal` (all failing reasons in a fixed order). Verify with unit tests for equality, binding fields and the refusal ordering.
 
 ## 2. Request building
 
