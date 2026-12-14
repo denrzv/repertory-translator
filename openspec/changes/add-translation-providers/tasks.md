@@ -87,7 +87,7 @@
 
 ## 4. Mock adapter
 
-- [ ] 4.1 Add `adapter.out.mock.MockProvider`: `mock-v1` output `MOCK[ru]: ` plus the reversed code points, computed usage, no permit needed and no cache. Add test-only fault injection (drop, duplicate, reorder, empty, typed failure, delay). Verify with unit tests for "Repeated mock requests", "No request cache", "Injected cardinality fault" and each fault's outcome.
+- [x] 4.1 Add `adapter.out.mock.MockProvider`: `mock-v1` output `MOCK[ru]: ` plus the reversed code points, computed usage, no permit needed and no cache. Add test-only fault injection (drop, duplicate, reorder, empty, typed failure, delay). Verify with unit tests for "Repeated mock requests", "No request cache", "Injected cardinality fault" and each fault's outcome.
 
 ## 5. DeepL adapter
 
