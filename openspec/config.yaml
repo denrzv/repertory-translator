@@ -22,11 +22,25 @@ context: |
 rules:
   proposal:
     - Reference the GitHub issue and milestone; state scope and non-goals.
+    - Summarize the problem and impact once. List affected capabilities and leave detailed behavior to the delta specs.
   specs:
     - Use testable requirements and Given/When/Then scenarios.
     - Specify observable behavior; preserve source and safety invariants.
+    - Give each behavior one owning capability. Reference related requirements by name. Include the complete updated requirement and all its scenarios for every MODIFIED entry.
   design:
     - Respect accepted ADRs and explain meaningful trade-offs.
+    - Explain new decisions, alternatives and risks. Cite existing ADRs and requirement names instead of repeating their text.
   tasks:
     - Keep tasks small and verifiable; include relevant tests and documentation.
+    - Describe each action and its verification briefly. Link to the relevant requirement or design decision for detailed contracts and edge cases.
+    - Group related tasks into independently verifiable sections, typically 3–5 tasks each. Keep dependencies together when needed.
+    - State each section's prerequisites and the evidence needed to verify it.
     - Include a final Maven verification step when the wrapper exists.
+
+operations:
+  apply:
+    guidance:
+      - Read all required original artifacts on the primary model. Load implementation files only as needed for the current group, starting with relevant symbols and ranges.
+      - Work on one logical group at a time. Honor any explicit task range or stopping point. If a dependency falls outside that range, report it before expanding scope.
+      - Run targeted checks for each group. Mark tasks complete only with evidence. Report verified task IDs, test results, open issues and the next group at each boundary.
+      - Pause at a user-requested boundary and wait for confirmation. Preserve the final change-wide verification and all approval gates.
