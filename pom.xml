@@ -241,7 +241,41 @@
             <architecture.classes.dir>${project.build.outputDirectory}</architecture.classes.dir>
             <project.version>${project.version}</project.version>
           </systemPropertyVariables>
+          <excludes>
+            <!-- Unsafe-JVM transport tests run only in their own forked executions below. -->
+            <exclude>**/*JvmTest.java</exclude>
+          </excludes>
         </configuration>
+        <executions>
+          <!-- add-translation-providers D6: the transport refuses when the JDK could replay a POST. -->
+          <execution>
+            <id>unsafe-jvm-retry</id>
+            <goals>
+              <goal>test</goal>
+            </goals>
+            <configuration>
+              <argLine>${native.access.arg} -Djdk.httpclient.enableAllMethodRetry=true</argLine>
+              <excludes combine.self="override"/>
+              <includes>
+                <include>**/RetryEnabledJvmTest.java</include>
+              </includes>
+            </configuration>
+          </execution>
+          <!-- add-translation-providers D6: the transport refuses when hostname verification is disabled. -->
+          <execution>
+            <id>unsafe-jvm-hostname</id>
+            <goals>
+              <goal>test</goal>
+            </goals>
+            <configuration>
+              <argLine>${native.access.arg} -Djdk.internal.httpclient.disableHostnameVerification</argLine>
+              <excludes combine.self="override"/>
+              <includes>
+                <include>**/HostnameVerificationDisabledJvmTest.java</include>
+              </includes>
+            </configuration>
+          </execution>
+        </executions>
       </plugin>
 
       <plugin>
