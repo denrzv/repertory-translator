@@ -3,8 +3,11 @@ schema: spec-driven
 context: |
   Repertory Translator is a local-first CLI for batch translation of historical
   English and German repertory rubric labels into Russian.
-  Discovery is complete. Follow docs/roadmap.md by milestone, starting with
-  M0 bootstrap-java-cli (#1). No import or translation implementation in M0.
+  Discovery and M0-M4 are complete. Follow docs/roadmap.md in delivery order:
+  M5 Lite, M7 Pilot, M6 Lite, optional M8, then post-MVP M9.
+  DeepL is the sole real MVP translation provider; mock is for offline tests.
+  Retain the delivered OpenAI adapter dormant; no new OpenAI work or live tests.
+  Prefer sequential batch execution and existing commands over new subsystems.
   Later stages fill missing Synthesis labels in chapters 2-42, preserve supplied
   Russian originals, audit separately, defer Old Symptoms, build contextual
   memory and export JSONL and SQLite sidecars. Publicum and Kent DE use flat paths.
@@ -21,6 +24,10 @@ context: |
 
 rules:
   proposal:
+    - Define one concrete user-visible outcome; consider existing commands or a local experiment before proposing production code.
+    - Target 3-5 tasks and at most 30 KB of active change artifacts for new changes. Justify exceptions and stop for owner approval; never omit safety requirements to meet targets.
+    - No new dependency, storage table or generalized subsystem by default; explain why the simplest existing alternative is insufficient.
+    - Separate essential MVP work from deferred improvements. Do not treat hypothetical extensibility as acceptance criteria.
     - Reference the GitHub issue and milestone; state scope and non-goals.
     - Summarize the problem and impact once. List affected capabilities and leave detailed behavior to the delta specs.
   specs:
@@ -31,7 +38,7 @@ rules:
     - Respect accepted ADRs and explain meaningful trade-offs.
     - Explain new decisions, alternatives and risks. Cite existing ADRs and requirement names instead of repeating their text.
   tasks:
-    - Keep tasks small and verifiable; include relevant tests and documentation.
+    - Keep tasks small and verifiable; include relevant tests and documentation. Do not create implementation tasks for experiments that need no new code.
     - Describe each action and its verification briefly. Link to the relevant requirement or design decision for detailed contracts and edge cases.
     - Group related tasks into independently verifiable sections, typically 3–5 tasks each. Keep dependencies together when needed.
     - State each section's prerequisites and the evidence needed to verify it.
