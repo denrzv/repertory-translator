@@ -44,7 +44,7 @@ A billable request SHALL reserve its conservative reservation estimate atomicall
 - **AND** the reservation is unchanged and the work item records `RESERVATION_EXHAUSTED`
 
 ### Requirement: Cost from provider usage
-The settled cost of a usage-reporting outcome SHALL be computed only from the provider's reported usage fields. DeepL uses billed characters at the `CHARACTER` price; OpenAI uses input and output tokens at the `TOKEN` prices, with cached tokens priced as input. The cost SHALL be labeled a conservative pinned-profile estimate, never a bill. A missing or invalid usage field SHALL make the cost `UNKNOWN`, never zero.
+The settled cost of a usage-reporting outcome SHALL be computed only from the provider's reported usage fields. DeepL uses billed characters at the `CHARACTER` price; OpenAI uses input and output tokens at the `TOKEN` prices, with cached tokens priced as input. The cost SHALL be a conservative pinned-profile estimate, never a bill. Missing or invalid usage fields SHALL make the cost `UNKNOWN`, never zero.
 
 #### Scenario: OpenAI cached tokens priced as input
 - **GIVEN** an OpenAI outcome reporting 1,000 input tokens of which 300 are cached, and 200 output tokens
@@ -57,6 +57,19 @@ The settled cost of a usage-reporting outcome SHALL be computed only from the pr
 - **WHEN** its cost is computed
 - **THEN** the cost is `UNKNOWN`
 - **AND** the reservation is held, not settled at zero
+
+### Requirement: Pinned pricing and outcome provenance
+Settlement SHALL use only the pricing role pinned in the published plan's stored profile, bound to the run's persisted profile digest and provider settings model; caller-supplied rates SHALL NOT affect settlement. Before any mutation, the outcome's provider, request ID, contract version and settings fingerprint SHALL match the persisted run/attempt binding. A mismatch SHALL be refused without releasing or settling funds or appending events.
+
+#### Scenario: Outcome provenance mismatch is refused
+- **GIVEN** an attempt bound to a persisted run and plan
+- **WHEN** an outcome has a different provider, request ID, contract version or settings fingerprint
+- **THEN** reconciliation is refused before any release, settlement, usage event or accounting event
+
+#### Scenario: Mismatching pinned pricing is refused
+- **GIVEN** a billable attempt whose plan profile, run profile digest or settings model does not match the pinned pricing binding
+- **WHEN** the outcome is reconciled
+- **THEN** reconciliation is refused and no funds are released or settled at the supplied or mismatched price
 
 ### Requirement: Usage and accounting events
 For every dispatched operation the run SHALL record an immutable usage event after the outcome, carrying the request ID, operation, provider, contract version, settings fingerprint, the reserved estimate, the provider-reported usage or `UNKNOWN`, the billing certainty, the outcome, the currency, and any provider request or trace IDs.
@@ -97,12 +110,27 @@ When a settled cost exceeds its reserve, the excess SHALL reduce `available`, wh
 - **THEN** `available` becomes 0.001500 and dispatch may resume
 
 ### Requirement: Immutable events, projected balances
-Accounting changes SHALL be recorded as immutable append-only events, and the four balances SHALL be a projection of those events. Reconciling an already-reconciled attempt SHALL change nothing: no amount SHALL be moved twice and no second event SHALL be appended for the same outcome.
+Accounting changes SHALL be recorded as immutable append-only events. The four balances SHALL be a transactional materialized projection updated in the same caller-owned transaction as each event append. Reconciling an already-reconciled attempt SHALL change nothing: no amount moves twice and no second event is appended.
 
 #### Scenario: Reconcile twice
 - **GIVEN** an attempt already reconciled with 0.004000 USD released
 - **WHEN** reconciliation runs again
 - **THEN** the balances and the events are unchanged
+
+### Requirement: Bounded ledger reads and recovery replay
+Financial mutations SHALL read the bounded balance projection and indexed attempt-scoped events, never replaying the reservation's full history per operation. Full replay and projection-integrity validation SHALL be available at a recovery or audit boundary and SHALL reject or rebuild a projection that disagrees with the immutable events.
+
+#### Scenario: Projection mismatch is rejected and rebuildable
+- **GIVEN** a materialized balance projection that differs from the immutable accounting events
+- **WHEN** the recovery or audit boundary verifies the projection
+- **THEN** the mismatch is rejected
+- **AND** replaying the events rebuilds the exact balances
+
+#### Scenario: Historical events do not grow mutation cost quadratically
+- **GIVEN** one reservation with a long history of processed attempts
+- **WHEN** another attempt reserves and settles
+- **THEN** the financial operations read only the projection and that attempt's indexed events
+- **AND** the rows processed from historical accounting events remain bounded per operation
 
 ### Requirement: No blind retry of ambiguous operations
 An `AMBIGUOUS` operation SHALL NOT be re-dispatched. It SHALL be reconciled by request ID first: the run records the provider request and trace IDs and, where the provider exposes them, re-checks the outcome. An outcome the provider cannot confirm SHALL stay unresolved and SHALL be reported to the owner with its IDs, never silently resent. Trace IDs SHALL NOT be assumed to make a result retrievable.
@@ -112,6 +140,20 @@ An `AMBIGUOUS` operation SHALL NOT be re-dispatched. It SHALL be reconciled by r
 - **WHEN** the run resumes
 - **THEN** the request is not sent again
 - **AND** the reserved amount stays held and the attempt is reported with its request and trace IDs
+
+### Requirement: Consistent outcome replay
+Identical usage outcome replay SHALL return the recorded usage event and original outcome result and change no accounting state. Conflicting repeated outcomes in outcome, usage, billing certainty, trace identifiers or pricing SHALL be refused without financial changes. Original outcome accounting SHALL remain separate from later owner reconciliation.
+
+#### Scenario: Identical replay returns the persisted result
+- **GIVEN** an outcome already reconciled, optionally after an owner decision on its held charge
+- **WHEN** the same outcome is reconciled again
+- **THEN** the recorded usage event, original outcome action and persisted cost are returned
+- **AND** no usage or accounting event is appended
+
+#### Scenario: Conflicting repeated outcome refused
+- **GIVEN** an attempt with a recorded usage outcome
+- **WHEN** reconciliation is repeated with different outcome, usage, billing certainty, trace or pricing input
+- **THEN** the replay is refused and balances, usage events and accounting events are unchanged
 
 ### Requirement: Owner reconciliation of unresolved charges
 The owner SHALL reconcile each unresolved attempt with an explicit, non-empty reason and a decision to settle an amount or release the hold. Currency, amount and attempt identity SHALL be validated, the operation SHALL be idempotent, and a conflicting repeated decision SHALL be refused. Reconciliation SHALL be a financial settlement only, never a translation result.

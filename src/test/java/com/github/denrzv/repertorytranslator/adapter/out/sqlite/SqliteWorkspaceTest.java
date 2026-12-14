@@ -49,7 +49,7 @@ class SqliteWorkspaceTest {
         try (Connection connection = sqlite.openForWrite(workspace)) {
             assertThat(strings(connection, "SELECT name FROM sqlite_schema WHERE type = 'table'"
                     + " AND name NOT LIKE 'sqlite_%' ORDER BY name"))
-                    .containsExactly("accounting_event", "active_translation", "budget_reservation", "dataset",
+                    .containsExactly("accounting_event", "active_translation", "budget_ledger_projection", "budget_reservation", "dataset",
                             "dataset_snapshot", "effective_input", "glossary_entry", "glossary_resolution",
                             "glossary_retirement", "glossary_version", "import_anomaly", "memory_evidence",
                             "memory_evidence_assessment", "memory_evidence_decision", "memory_evidence_invalidation",

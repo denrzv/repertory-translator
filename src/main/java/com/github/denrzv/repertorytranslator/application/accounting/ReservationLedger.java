@@ -69,4 +69,18 @@ public interface ReservationLedger {
 
     /** All immutable accounting events of one reservation in sequence order. */
     List<AccountingEvent> accountingEvents(String reservationId);
+
+    /**
+     * Full replay integrity check at a recovery or audit boundary, never on every financial mutation: recomputes
+     * the balances from the immutable accounting events and rejects a materialized projection that differs.
+     *
+     * @return the number of accounting events replayed
+     */
+    long verifyProjection(String reservationId);
+
+    /**
+     * Rebuilds the materialized balance projection from the immutable accounting events in the caller's
+     * transaction, for recovery after a detected projection mismatch.
+     */
+    void rebuildProjection(String reservationId);
 }

@@ -293,6 +293,7 @@ class SqliteRunStoreTest {
         TestImports.execute(workspace, "DROP TABLE translation_attempt");
         TestImports.execute(workspace, "DROP TABLE work_item");
         TestImports.execute(workspace, "DROP TABLE translation_run");
+        TestImports.execute(workspace, "DROP TABLE budget_ledger_projection");
         TestImports.execute(workspace, "DROP TABLE budget_reservation");
         TestImports.execute(workspace, "DROP TABLE glossary_resolution");
         TestImports.execute(workspace, "DELETE FROM schema_migration WHERE version = 5");

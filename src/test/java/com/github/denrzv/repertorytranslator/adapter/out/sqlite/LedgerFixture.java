@@ -38,6 +38,10 @@ final class LedgerFixture {
     static final String DATABASE = "workspace.sqlite";
     static final String PLAN = "plan";
     static final Path TREE = Path.of("src/test/resources/planning/plan-tree.jsonl");
+    static final Path DEEPL_400_EUR = Path.of("src/test/resources/ledger/profile-deepl-400-eur.json");
+    static final Path DEEPL_100_EUR = Path.of("src/test/resources/ledger/profile-deepl-100-eur.json");
+    static final Path DEEPL_100_USD = Path.of("src/test/resources/ledger/profile-deepl-100-usd.json");
+    static final Path OPENAI_1_4_USD = Path.of("src/test/resources/ledger/profile-openai-1-4-usd.json");
     private static final String FINGERPRINT = "a".repeat(64);
     private static final String CONTEXT_JSON = "{\"requests\":[]}";
 
@@ -60,17 +64,24 @@ final class LedgerFixture {
     }
 
     static Seed seed(Path workspace, ProviderName provider, List<String> requestIds) throws SQLException {
+        return seed(workspace, provider, requestIds, defaultProfile(provider));
+    }
+
+    static Seed seed(Path workspace, ProviderName provider, List<String> requestIds, Path profile)
+            throws SQLException {
         TestImports.importFile("jsonl", PLAN, TREE, workspace);
         PlanService service = new PlanService(TestMemory.mutation(), TestMemory.STORAGE, new JsonProfileReader(),
                 new JsonReportCodec());
         PlanService.Created created = service.create(new PlanRequest(PLAN, null, new PlanRequest.Filters(false,
                 List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of()), null,
-                false, null, null, null, null, null, null, workspace));
+                false, null, null, null, null, profile, null, workspace));
         long planId = created.planId();
         String digest = created.plan().digest();
+        String profileDigest = profile == null ? null
+                : new JsonProfileReader().read(profile).sha256();
         try (RunRepository runs = TestMemory.STORAGE.openRunForWrite(workspace)) {
-            long runId = runs.stage(new Run(planId, digest, provider, "{}", FINGERPRINT, provider.id() + "-v1", 4, 3,
-                    "retry-v1", 0, 0, provider == ProviderName.MOCK ? null : FINGERPRINT, RunState.ACTIVE),
+            long runId = runs.stage(new Run(planId, digest, provider, settingsJson(provider), FINGERPRINT,
+                    provider.id() + "-v1", 4, 3, "retry-v1", 0, 0, profileDigest, RunState.ACTIVE),
                     new ExecutionContext(planId, digest, CONTEXT_JSON, sha256(CONTEXT_JSON)));
             List<WorkItem> items = new ArrayList<>();
             for (int i = 0; i < requestIds.size(); i++) {
@@ -80,6 +91,24 @@ final class LedgerFixture {
             runs.publish(runId);
             return new Seed(planId, digest, runId, requestIds);
         }
+    }
+
+    private static Path defaultProfile(ProviderName provider) {
+        return switch (provider) {
+            case DEEPL -> DEEPL_400_EUR;
+            case OPENAI -> OPENAI_1_4_USD;
+            case MOCK -> null;
+        };
+    }
+
+    private static String settingsJson(ProviderName provider) {
+        return switch (provider) {
+            case DEEPL -> "{\"format\":\"repertory-provider-settings\",\"formatVersion\":1,"
+                    + "\"deepl\":{\"plan\":\"PRO\",\"modelType\":\"quality_optimized\"}}";
+            case OPENAI -> "{\"format\":\"repertory-provider-settings\",\"formatVersion\":1,"
+                    + "\"openai\":{\"model\":\"example-model\",\"maxOutputTokens\":1000}}";
+            case MOCK -> "{}";
+        };
     }
 
     static void addAttempt(Path workspace, long runId, int position, int sequence, Operation operation,
@@ -100,6 +129,24 @@ final class LedgerFixture {
                 s.setLong(7, reservedMinor);
             }
             s.executeUpdate();
+        }
+    }
+
+    static void addAttempts(Path workspace, long runId, List<String> requestIds, long reservedMinor)
+            throws SQLException {
+        try (Connection connection = new SqliteWorkspace(TestImports.CLOCK).openForWrite(workspace);
+                PreparedStatement s = connection.prepareStatement("INSERT INTO translation_attempt (run_id, position,"
+                        + " sequence, state, operation, request_id, reservation_id, reserved_amount_minor,"
+                        + " billing_certainty, retry_count) VALUES (?, ?, 1, 'IN_FLIGHT', 'TRANSLATE', ?, 'res-1', ?,"
+                        + " 'UNKNOWN', 0)")) {
+            for (int i = 0; i < requestIds.size(); i++) {
+                s.setLong(1, runId);
+                s.setInt(2, i + 1);
+                s.setString(3, requestIds.get(i));
+                s.setLong(4, reservedMinor);
+                s.addBatch();
+            }
+            s.executeBatch();
         }
     }
 

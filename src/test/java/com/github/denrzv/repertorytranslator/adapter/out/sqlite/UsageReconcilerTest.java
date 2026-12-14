@@ -3,7 +3,10 @@ package com.github.denrzv.repertorytranslator.adapter.out.sqlite;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.github.denrzv.repertorytranslator.adapter.out.filesystem.JsonProfileReader;
+import com.github.denrzv.repertorytranslator.adapter.out.filesystem.JsonProviderSettingsReader;
 import com.github.denrzv.repertorytranslator.application.accounting.UsageReconciler;
+import com.github.denrzv.repertorytranslator.application.execution.ReconcileService;
 import com.github.denrzv.repertorytranslator.domain.accounting.AccountingEvent;
 import com.github.denrzv.repertorytranslator.domain.accounting.BudgetReservationView;
 import com.github.denrzv.repertorytranslator.domain.accounting.UsageEvent;
@@ -34,24 +37,14 @@ class UsageReconcilerTest {
     private static final String RESERVATION = "res-1";
     private static final String USD = "USD";
     private static final String EUR = "EUR";
-    private static final String FINGERPRINT = "f".repeat(64);
+    private static final String FINGERPRINT = "a".repeat(64);
 
     @TempDir
     Path workspace;
 
-    private final UsageReconciler reconciler = new UsageReconciler(TestImports.CLOCK);
+    private final UsageReconciler reconciler = new UsageReconciler(TestImports.CLOCK, new JsonProfileReader(),
+            new JsonProviderSettingsReader());
 
-    private static EstimateProfile.Role deeplRole(String perMillion) {
-        EstimateProfile.Price price = new EstimateProfile.Price(PriceUnit.CHARACTER, EUR,
-                LocalDate.of(2026, 12, 1), new BigDecimal(perMillion), null, null);
-        return new EstimateProfile.Role("deepl", "quality_optimized", price, null, null);
-    }
-
-    private static EstimateProfile.Role openAiRole() {
-        EstimateProfile.Price price = new EstimateProfile.Price(PriceUnit.TOKEN, USD, LocalDate.of(2026, 12, 1),
-                null, new BigDecimal("1.00"), new BigDecimal("4.00"));
-        return new EstimateProfile.Role("openai", "example-model", price, null, null);
-    }
 
     private static ProviderOutcome.Meta meta(String requestId, ProviderName provider) {
         return new ProviderOutcome.Meta(requestId, provider, provider.id() + "-v1", FINGERPRINT, "p".repeat(64));
@@ -100,9 +93,9 @@ class UsageReconcilerTest {
     }
 
     private UsageReconciler.Result reconcile(AttemptRef ref, String reservedAmount, String currency,
-            ProviderOutcome outcome, EstimateProfile.Role role) {
+            ProviderOutcome outcome) {
         return LedgerFixture.tx(TestMemory.STORAGE, workspace, ledger -> reconciler.reconcile(ledger,
-                new UsageReconciler.Request(ref, LedgerFixture.money(reservedAmount, currency), outcome, role)));
+                new UsageReconciler.Request(ref, LedgerFixture.money(reservedAmount, currency), outcome)));
     }
 
     private BudgetReservationView balances() {
@@ -123,7 +116,7 @@ class UsageReconcilerTest {
         ProviderOutcome.Failed notSent = ProviderOutcome.Failed.notSent(meta("rq-1", ProviderName.DEEPL),
                 "NO_OPT_IN");
 
-        UsageReconciler.Result result = reconcile(ref, "0.007050", EUR, notSent, deeplRole("400"));
+        UsageReconciler.Result result = reconcile(ref, "0.007050", EUR, notSent);
 
         assertThat(result.action()).isEqualTo(UsageReconciler.Action.RELEASE);
         assertThat(result.usageEvent().billingCertainty()).isEqualTo(BillingCertainty.NOT_TRANSMITTED);
@@ -145,7 +138,7 @@ class UsageReconcilerTest {
         ProviderOutcome.Translated translated = new ProviderOutcome.Translated(meta("rq-1", ProviderName.DEEPL),
                 Map.of(), usage(46L, null, null, null, "prov-1", "trace-1"), List.of());
 
-        UsageReconciler.Result result = reconcile(ref, "0.010000", EUR, translated, deeplRole("400"));
+        UsageReconciler.Result result = reconcile(ref, "0.010000", EUR, translated);
 
         assertThat(result.action()).isEqualTo(UsageReconciler.Action.SETTLE);
         assertThat(result.usageEvent().providerRequestId()).isEqualTo("prov-1");
@@ -173,7 +166,7 @@ class UsageReconcilerTest {
         ProviderOutcome.Translated translated = new ProviderOutcome.Translated(meta("rq-1", ProviderName.DEEPL),
                 Map.of(), usage(15L, null, null, null, null, null), List.of());
 
-        reconcile(ref, "0.010000", EUR, translated, deeplRole("400"));
+        reconcile(ref, "0.010000", EUR, translated);
 
         BudgetReservationView view = balances();
         assertThat(view.settled().text()).isEqualTo("0.006000");
@@ -185,13 +178,14 @@ class UsageReconcilerTest {
 
     @Test
     void overageDrivesAvailableNegativeAndBlocksDispatch() throws SQLException {
-        LedgerFixture.Seed seed = seedDeepL();
+        LedgerFixture.Seed seed = LedgerFixture.seed(workspace, ProviderName.DEEPL, List.of("rq-1"),
+                LedgerFixture.DEEPL_100_EUR);
         AttemptRef ref = seed.ref(1, 1);
         createAndReserve(seed, ref, "deepl", 2_000L, "0.003000", EUR);
         ProviderOutcome.Translated translated = new ProviderOutcome.Translated(meta("rq-1", ProviderName.DEEPL),
                 Map.of(), usage(35L, null, null, null, null, null), List.of());
 
-        reconcile(ref, "0.002000", EUR, translated, deeplRole("100"));
+        reconcile(ref, "0.002000", EUR, translated);
 
         BudgetReservationView view = balances();
         assertThat(view.settled().text()).isEqualTo("0.003500");
@@ -217,13 +211,19 @@ class UsageReconcilerTest {
         ProviderOutcome.Translated translated = new ProviderOutcome.Translated(meta("rq-1", ProviderName.DEEPL),
                 Map.of(), usage(15L, null, null, null, null, null), List.of());
 
-        reconcile(ref, "0.010000", EUR, translated, deeplRole("400"));
+        UsageReconciler.Result first = reconcile(ref, "0.010000", EUR, translated);
         List<String> before = TestImports.rows(workspace, "SELECT kind || ':' || amount_minor FROM accounting_event"
                 + " ORDER BY sequence");
         BudgetReservationView balancesBefore = balances();
-        UsageReconciler.Result second = reconcile(ref, "0.010000", EUR, translated, deeplRole("400"));
+        UsageReconciler.Result second = reconcile(ref, "0.010000", EUR, translated);
 
+        assertThat(first.alreadyReconciled()).isFalse();
+        assertThat(first.cost().known()).isTrue();
         assertThat(second.alreadyReconciled()).isTrue();
+        assertThat(second.action()).isEqualTo(first.action());
+        assertThat(second.cost()).isEqualTo(first.cost());
+        assertThat(second.cost().amount().text()).isEqualTo("0.006000");
+        assertThat(second.usageEvent()).isEqualTo(first.usageEvent());
         assertThat(balances()).isEqualTo(balancesBefore);
         assertThat(TestImports.rows(workspace, "SELECT kind || ':' || amount_minor FROM accounting_event"
                 + " ORDER BY sequence")).isEqualTo(before);
@@ -237,7 +237,7 @@ class UsageReconcilerTest {
         createAndReserve(seed, ref, "deepl", 10_000L, "0.010000", EUR);
         ProviderOutcome.Translated translated = new ProviderOutcome.Translated(meta("rq-1", ProviderName.DEEPL),
                 Map.of(), usage(15L, null, null, null, null, null), List.of());
-        reconcile(ref, "0.010000", EUR, translated, deeplRole("400"));
+        reconcile(ref, "0.010000", EUR, translated);
         int eventsBefore = events().size();
 
         LedgerFixture.tx(TestMemory.STORAGE, workspace, ledger -> {
@@ -278,7 +278,7 @@ class UsageReconcilerTest {
         ProviderOutcome.Translated translated = new ProviderOutcome.Translated(meta("rq-1", ProviderName.OPENAI),
                 Map.of(), usage, List.of());
 
-        UsageReconciler.Result result = reconcile(ref, "0.003000", USD, translated, openAiRole());
+        UsageReconciler.Result result = reconcile(ref, "0.003000", USD, translated);
 
         assertThat(result.action()).isEqualTo(UsageReconciler.Action.SETTLE);
         assertThat(result.usageEvent().reportedUsage()).contains("\"inputTokens\":1000", "\"cachedTokens\":300",
@@ -296,7 +296,7 @@ class UsageReconcilerTest {
         ProviderOutcome.Translated missing = new ProviderOutcome.Translated(meta("rq-1", ProviderName.DEEPL),
                 Map.of(), ProviderUsage.ids("prov-1", "trace-1"), List.of());
 
-        UsageReconciler.Result missingResult = reconcile(first, "0.007050", EUR, missing, deeplRole("400"));
+        UsageReconciler.Result missingResult = reconcile(first, "0.007050", EUR, missing);
 
         assertThat(missingResult.action()).isEqualTo(UsageReconciler.Action.HOLD);
         assertThat(missingResult.usageEvent().reportedUsage()).isEqualTo("UNKNOWN");
@@ -310,7 +310,7 @@ class UsageReconcilerTest {
         addAndReserveExisting(seed, second, 7_050L, EUR);
         ProviderOutcome.Translated invalid = new ProviderOutcome.Translated(meta("rq-2", ProviderName.DEEPL),
                 Map.of(), usage(46L, 1L, null, null, null, null), List.of());
-        UsageReconciler.Result invalidResult = reconcile(second, "0.007050", EUR, invalid, deeplRole("400"));
+        UsageReconciler.Result invalidResult = reconcile(second, "0.007050", EUR, invalid);
         assertThat(invalidResult.action()).isEqualTo(UsageReconciler.Action.HOLD);
         BudgetReservationView afterInvalid = balances();
         assertThat(afterInvalid.unresolved().text()).isEqualTo("0.014100");
@@ -326,7 +326,7 @@ class UsageReconcilerTest {
         ProviderOutcome.Translated translated = new ProviderOutcome.Translated(meta("rq-1", ProviderName.OPENAI),
                 Map.of(), partial, List.of());
 
-        UsageReconciler.Result result = reconcile(ref, "0.003000", USD, translated, openAiRole());
+        UsageReconciler.Result result = reconcile(ref, "0.003000", USD, translated);
 
         assertThat(result.action()).isEqualTo(UsageReconciler.Action.HOLD);
         assertThat(result.usageEvent().billingCertainty()).isEqualTo(BillingCertainty.USAGE_REPORTED);
@@ -351,7 +351,7 @@ class UsageReconcilerTest {
 
         UsageReconciler.Result result = LedgerFixture.tx(TestMemory.STORAGE, workspace,
                 ledger -> reconciler.reconcile(ledger, new UsageReconciler.Request(ref,
-                        LedgerFixture.money("0.010000", EUR), uncertain, null)));
+                        LedgerFixture.money("0.010000", EUR), uncertain)));
 
         assertThat(result.action()).isEqualTo(UsageReconciler.Action.NONE);
         assertThat(result.usageEvent().reservedEstimate().text()).isEqualTo("0.000000");
@@ -365,6 +365,198 @@ class UsageReconcilerTest {
     }
 
     @Test
+    void outcomeProvenanceMismatchIsRejectedBeforeAnyFinancialChange() throws SQLException {
+        LedgerFixture.Seed seed = seedDeepL();
+        AttemptRef ref = seed.ref(1, 1);
+        createAndReserve(seed, ref, "deepl", 10_000L, "0.010000", EUR);
+        ProviderOutcome.Meta meta = meta("rq-1", ProviderName.DEEPL);
+        ProviderUsage usage = usage(15L, null, null, null, "prov-1", "trace-1");
+
+        assertThatThrownBy(() -> reconcile(ref, "0.010000", EUR, translated(new ProviderOutcome.Meta("rq-1",
+                ProviderName.DEEPL, "wrong-contract", FINGERPRINT, "p".repeat(64)), usage)))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("contract version");
+        assertThatThrownBy(() -> reconcile(ref, "0.010000", EUR, translated(new ProviderOutcome.Meta("rq-1",
+                ProviderName.DEEPL, "deepl-v1", "b".repeat(64), "p".repeat(64)), usage)))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("settings fingerprint");
+        assertThatThrownBy(() -> reconcile(ref, "0.010000", EUR, translated(new ProviderOutcome.Meta("rq-other",
+                ProviderName.DEEPL, "deepl-v1", FINGERPRINT, "p".repeat(64)), usage)))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("request ID");
+        assertThatThrownBy(() -> reconcile(ref, "0.010000", EUR, translated(new ProviderOutcome.Meta("rq-1",
+                ProviderName.OPENAI, "openai-v1", FINGERPRINT, "p".repeat(64)), usage)))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("provider");
+        ProviderOutcome.Failed notSent = ProviderOutcome.Failed.notSent(new ProviderOutcome.Meta("rq-1",
+                ProviderName.DEEPL, "deepl-v1", "b".repeat(64), "p".repeat(64)), "NO_OPT_IN");
+        assertThatThrownBy(() -> reconcile(ref, "0.010000", EUR, notSent))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("settings fingerprint");
+
+        assertThat(events()).extracting(AccountingEvent::kind).containsExactly(AccountingEvent.Kind.RESERVE);
+        assertThat(TestImports.rows(workspace, "SELECT count(*) FROM usage_event")).containsExactly("0");
+        BudgetReservationView view = balances();
+        assertThat(view.outstanding().text()).isEqualTo("0.010000");
+        assertThat(view.available().text()).isEqualTo("0.000000");
+    }
+
+    @Test
+    void pricingProfileDigestMismatchIsRejectedBeforeSettlement() throws SQLException {
+        LedgerFixture.Seed seed = seedDeepL();
+        AttemptRef ref = seed.ref(1, 1);
+        createAndReserve(seed, ref, "deepl", 10_000L, "0.010000", EUR);
+        ProviderOutcome.Translated outcome = translated(meta("rq-1", ProviderName.DEEPL),
+                usage(15L, null, null, null, null, null));
+        TestImports.execute(workspace, "UPDATE translation_run SET profile_digest = '" + "b".repeat(64)
+                + "' WHERE run_id = " + seed.runId());
+
+        assertThatThrownBy(() -> reconcile(ref, "0.010000", EUR, outcome))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("pricing profile digest");
+
+        assertThat(events()).extracting(AccountingEvent::kind).containsExactly(AccountingEvent.Kind.RESERVE);
+        assertThat(TestImports.rows(workspace, "SELECT count(*) FROM usage_event")).containsExactly("0");
+        assertThat(balances().settled().text()).isEqualTo("0.000000");
+
+        TestImports.execute(workspace, "UPDATE translation_run SET profile_digest = NULL WHERE run_id = "
+                + seed.runId());
+        assertThatThrownBy(() -> reconcile(ref, "0.010000", EUR, outcome))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("no pinned pricing profile");
+        assertThat(events()).extracting(AccountingEvent::kind).containsExactly(AccountingEvent.Kind.RESERVE);
+    }
+
+    @Test
+    void pricingModelMismatchIsRejectedBeforeSettlement() throws SQLException {
+        LedgerFixture.Seed seed = seedDeepL();
+        AttemptRef ref = seed.ref(1, 1);
+        createAndReserve(seed, ref, "deepl", 10_000L, "0.010000", EUR);
+        TestImports.execute(workspace, "UPDATE translation_run SET settings_json = '{\"format\":\"repertory-provider-"
+                + "settings\",\"formatVersion\":1,\"deepl\":{\"plan\":\"PRO\",\"modelType\":"
+                + "\"prefer_quality_optimized\"}}' WHERE run_id = " + seed.runId());
+
+        assertThatThrownBy(() -> reconcile(ref, "0.010000", EUR, translated(meta("rq-1", ProviderName.DEEPL),
+                usage(15L, null, null, null, null, null))))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("model");
+
+        assertThat(events()).extracting(AccountingEvent::kind).containsExactly(AccountingEvent.Kind.RESERVE);
+        assertThat(TestImports.rows(workspace, "SELECT count(*) FROM usage_event")).containsExactly("0");
+        assertThat(balances().settled().text()).isEqualTo("0.000000");
+    }
+
+    @Test
+    void mismatchedPinnedPriceCurrencyIsRejectedBeforeFundsMove() throws SQLException {
+        LedgerFixture.Seed seed = seedDeepL();
+        AttemptRef ref = seed.ref(1, 1);
+        createAndReserve(seed, ref, "deepl", 10_000L, "0.010000", EUR);
+        String usdProfile = "{\"format\":\"repertory-estimate-profile\",\"formatVersion\":1,"
+                + "\"roles\":{\"translation\":{\"provider\":\"deepl\",\"model\":\"quality_optimized\","
+                + "\"price\":{\"unit\":\"CHARACTER\",\"currency\":\"USD\",\"effectiveDate\":\"2026-12-01\","
+                + "\"perMillion\":\"400\"},\"billedComponents\":[\"SOURCE\",\"CONTEXT\"]}}}";
+        TestImports.execute(workspace, "UPDATE translation_plan SET profile_json = '" + usdProfile
+                + "' WHERE plan_id = " + seed.planId());
+
+        assertThatThrownBy(() -> reconcile(ref, "0.010000", EUR, translated(meta("rq-1", ProviderName.DEEPL),
+                usage(15L, null, null, null, null, null))))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("currency");
+
+        assertThat(events()).extracting(AccountingEvent::kind).containsExactly(AccountingEvent.Kind.RESERVE);
+        assertThat(TestImports.rows(workspace, "SELECT count(*) FROM usage_event")).containsExactly("0");
+        BudgetReservationView view = balances();
+        assertThat(view.outstanding().text()).isEqualTo("0.010000");
+        assertThat(view.settled().text()).isEqualTo("0.000000");
+    }
+
+    @Test
+    void conflictingRepeatedOutcomeIsRefusedWithoutFinancialChanges() throws SQLException {
+        LedgerFixture.Seed seed = seedDeepL();
+        AttemptRef ref = seed.ref(1, 1);
+        createAndReserve(seed, ref, "deepl", 10_000L, "0.010000", EUR);
+        ProviderOutcome.Meta meta = meta("rq-1", ProviderName.DEEPL);
+        reconcile(ref, "0.010000", EUR, translated(meta, usage(15L, null, null, null, "prov-1", "trace-1")));
+        List<AccountingEvent> eventsBefore = events();
+        BudgetReservationView balancesBefore = balances();
+        List<String> usageBefore = TestImports.rows(workspace, "SELECT * FROM usage_event");
+
+        assertThatThrownBy(() -> reconcile(ref, "0.010000", EUR, translated(meta,
+                usage(20L, null, null, null, "prov-1", "trace-1"))))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("conflicting");
+        assertThatThrownBy(() -> reconcile(ref, "0.010000", EUR, translated(meta,
+                usage(15L, null, null, null, "prov-1", "trace-2"))))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("conflicting");
+        ProviderOutcome.Failed failed = new ProviderOutcome.Failed(meta, FailureKind.INVALID_OUTPUT,
+                "MALFORMED_JSON", null, usage(15L, null, null, null, "prov-1", "trace-1"));
+        assertThatThrownBy(() -> reconcile(ref, "0.010000", EUR, failed))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("conflicting");
+        ProviderOutcome.Failed unknown = new ProviderOutcome.Failed(meta, FailureKind.AMBIGUOUS, "TIMEOUT", null,
+                ProviderUsage.UNKNOWN);
+        assertThatThrownBy(() -> reconcile(ref, "0.010000", EUR, unknown))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("conflicting");
+
+        assertThat(events()).isEqualTo(eventsBefore);
+        assertThat(balances()).isEqualTo(balancesBefore);
+        assertThat(TestImports.rows(workspace, "SELECT * FROM usage_event")).isEqualTo(usageBefore);
+    }
+
+    @Test
+    void conflictingPricingInputIsRefusedOnReplay() throws SQLException {
+        LedgerFixture.Seed seed = seedDeepL();
+        AttemptRef ref = seed.ref(1, 1);
+        createAndReserve(seed, ref, "deepl", 10_000L, "0.010000", EUR);
+        ProviderOutcome.Translated outcome = translated(meta("rq-1", ProviderName.DEEPL),
+                usage(15L, null, null, null, null, null));
+        reconcile(ref, "0.010000", EUR, outcome);
+        List<AccountingEvent> eventsBefore = events();
+        BudgetReservationView balancesBefore = balances();
+        String changedPrice = "{\"format\":\"repertory-estimate-profile\",\"formatVersion\":1,"
+                + "\"roles\":{\"translation\":{\"provider\":\"deepl\",\"model\":\"quality_optimized\","
+                + "\"price\":{\"unit\":\"CHARACTER\",\"currency\":\"EUR\",\"effectiveDate\":\"2026-12-01\","
+                + "\"perMillion\":\"500\"},\"billedComponents\":[\"SOURCE\",\"CONTEXT\"]}}}";
+        TestImports.execute(workspace, "UPDATE translation_plan SET profile_json = '" + changedPrice
+                + "' WHERE plan_id = " + seed.planId());
+
+        assertThatThrownBy(() -> reconcile(ref, "0.010000", EUR, outcome))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("conflicting");
+
+        assertThat(events()).isEqualTo(eventsBefore);
+        assertThat(balances()).isEqualTo(balancesBefore);
+        assertThat(TestImports.rows(workspace, "SELECT count(*) FROM usage_event")).containsExactly("1");
+    }
+
+    @Test
+    void identicalReplayAfterOwnerReconciliationReturnsOriginalOutcomeResult() throws SQLException {
+        LedgerFixture.Seed seed = seedDeepL();
+        AttemptRef ref = seed.ref(1, 1);
+        createAndReserve(seed, ref, "deepl", 10_000L, "0.010000", EUR);
+        ProviderOutcome.Meta meta = meta("rq-1", ProviderName.DEEPL);
+        ProviderOutcome.Failed ambiguous = new ProviderOutcome.Failed(meta, FailureKind.AMBIGUOUS, "TIMEOUT", null,
+                ProviderUsage.UNKNOWN);
+        UsageReconciler.Result first = reconcile(ref, "0.010000", EUR, ambiguous);
+        assertThat(first.action()).isEqualTo(UsageReconciler.Action.HOLD);
+        ReconcileService owner = new ReconcileService();
+        LedgerFixture.tx(TestMemory.STORAGE, workspace, ledger -> owner.reconcile(ledger,
+                new ReconcileService.Request(ref, ReconcileService.Decision.SETTLE, "EUR:0.006000", "invoice")));
+        List<AccountingEvent> eventsBefore = events();
+        BudgetReservationView balancesBefore = balances();
+        assertThat(balancesBefore.settled().text()).isEqualTo("0.006000");
+        assertThat(balancesBefore.unresolved().text()).isEqualTo("0.000000");
+
+        UsageReconciler.Result replay = reconcile(ref, "0.010000", EUR, ambiguous);
+
+        assertThat(replay.alreadyReconciled()).isTrue();
+        assertThat(replay.action()).isEqualTo(UsageReconciler.Action.HOLD);
+        assertThat(replay.cost().known()).isFalse();
+        assertThat(replay.usageEvent()).isEqualTo(first.usageEvent());
+        assertThat(events()).isEqualTo(eventsBefore);
+        assertThat(balances()).isEqualTo(balancesBefore);
+
+        ProviderOutcome.Failed conflicting = new ProviderOutcome.Failed(meta, FailureKind.REJECTED, "HTTP_400", null,
+                ProviderUsage.UNKNOWN);
+        assertThatThrownBy(() -> reconcile(ref, "0.010000", EUR, conflicting))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("conflicting");
+        assertThat(events()).isEqualTo(eventsBefore);
+        assertThat(balances()).isEqualTo(balancesBefore);
+    }
+
+    private static ProviderOutcome.Translated translated(ProviderOutcome.Meta meta, ProviderUsage usage) {
+        return new ProviderOutcome.Translated(meta, Map.of(), usage, List.of());
+    }
+
+    @Test
     void reservedEstimateMismatchIsRejectedBeforeAnyMutation() throws SQLException {
         LedgerFixture.Seed seed = seedDeepL();
         AttemptRef ref = seed.ref(1, 1);
@@ -372,7 +564,7 @@ class UsageReconcilerTest {
         ProviderOutcome.Translated translated = new ProviderOutcome.Translated(meta("rq-1", ProviderName.DEEPL),
                 Map.of(), usage(15L, null, null, null, null, null), List.of());
 
-        assertThatThrownBy(() -> reconcile(ref, "0.009000", EUR, translated, deeplRole("400")))
+        assertThatThrownBy(() -> reconcile(ref, "0.009000", EUR, translated))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("reserved estimate");
 
         assertThat(events()).hasSize(1);

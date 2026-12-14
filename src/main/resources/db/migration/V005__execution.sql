@@ -162,6 +162,17 @@ CREATE TABLE budget_reservation (
     created_at TEXT NOT NULL
 );
 
+-- Transactional projection of the immutable accounting_event ledger. Events remain the source of truth; the
+-- projection is updated in the same caller-owned transaction as each append and can be replayed or audited from
+-- the events at a recovery boundary.
+CREATE TABLE budget_ledger_projection (
+    reservation_id TEXT PRIMARY KEY NOT NULL REFERENCES budget_reservation (reservation_id),
+    outstanding_minor INTEGER NOT NULL CHECK (outstanding_minor >= 0),
+    settled_minor INTEGER NOT NULL CHECK (settled_minor >= 0),
+    unresolved_minor INTEGER NOT NULL CHECK (unresolved_minor >= 0),
+    last_sequence INTEGER NOT NULL CHECK (last_sequence >= 0)
+);
+
 CREATE TABLE accounting_event (
     reservation_id TEXT NOT NULL REFERENCES budget_reservation (reservation_id),
     sequence INTEGER NOT NULL CHECK (sequence >= 1),

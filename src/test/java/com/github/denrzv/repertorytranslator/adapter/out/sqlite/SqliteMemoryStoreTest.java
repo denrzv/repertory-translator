@@ -247,7 +247,7 @@ class SqliteMemoryStoreTest {
                 Statement statement = connection.createStatement()) {
             for (String table : List.of("usage_event", "accounting_event", "active_translation",
                     "translation_candidate", "translation_attempt", "work_item", "translation_run",
-                    "budget_reservation", "glossary_resolution",
+                    "budget_ledger_projection", "budget_reservation", "glossary_resolution",
                     "plan_item", "effective_input", "translation_unit", "translation_plan",
                     "memory_evidence_invalidation", "glossary_retirement", "glossary_entry",
                     "glossary_version",

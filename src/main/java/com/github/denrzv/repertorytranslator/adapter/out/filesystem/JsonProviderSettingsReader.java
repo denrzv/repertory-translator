@@ -75,7 +75,15 @@ public final class JsonProviderSettingsReader implements ProviderSettingsReader 
     @Override
     public ProviderSettingsFile read(Path file) {
         String name = String.valueOf(file.getFileName());
-        byte[] bytes = bytes(file, name);
+        return parse(bytes(file, name), name);
+    }
+
+    @Override
+    public ProviderSettingsFile parse(String canonicalJson) {
+        return parse(canonicalJson.getBytes(java.nio.charset.StandardCharsets.UTF_8), "pinned with the run");
+    }
+
+    private ProviderSettingsFile parse(byte[] bytes, String name) {
         if (bytes.length >= 3 && (bytes[0] & 0xFF) == 0xEF && (bytes[1] & 0xFF) == 0xBB && (bytes[2] & 0xFF) == 0xBF) {
             throw invalid(name, "starts with a byte-order mark");
         }

@@ -3,6 +3,8 @@ package com.github.denrzv.repertorytranslator.adapter.out.sqlite;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.github.denrzv.repertorytranslator.adapter.out.filesystem.JsonProfileReader;
+import com.github.denrzv.repertorytranslator.adapter.out.filesystem.JsonProviderSettingsReader;
 import com.github.denrzv.repertorytranslator.application.accounting.UsageReconciler;
 import com.github.denrzv.repertorytranslator.application.execution.ReconcileService;
 import com.github.denrzv.repertorytranslator.domain.accounting.AccountingEvent;
@@ -207,7 +209,8 @@ class ReconcileServiceTest {
 
     @Test
     void aLaterOwnerReleaseRestoresAvailableAfterOverages() throws SQLException {
-        LedgerFixture.Seed seed = LedgerFixture.seed(workspace, ProviderName.DEEPL, List.of("rq-1", "rq-2", "rq-3"));
+        LedgerFixture.Seed seed = LedgerFixture.seed(workspace, ProviderName.DEEPL, List.of("rq-1", "rq-2", "rq-3"),
+                LedgerFixture.DEEPL_100_USD);
         LedgerFixture.addAttempt(workspace, seed.runId(), 1, 1, Operation.TRANSLATE, "rq-1", RESERVATION, 2_000L);
         LedgerFixture.addAttempt(workspace, seed.runId(), 2, 1, Operation.TRANSLATE, "rq-2", RESERVATION, 2_000L);
         LedgerFixture.addAttempt(workspace, seed.runId(), 3, 1, Operation.TRANSLATE, "rq-3", RESERVATION, 1_000L);
@@ -219,15 +222,13 @@ class ReconcileServiceTest {
             ledger.reconcileHeld(seed.ref(2, 1), RESERVATION, "UNKNOWN");
             return null;
         });
-        EstimateProfile.Price price = new EstimateProfile.Price(PriceUnit.CHARACTER, USD, LocalDate.of(2026, 12, 1),
-                new BigDecimal("100"), null, null);
-        EstimateProfile.Role role = new EstimateProfile.Role("deepl", "quality_optimized", price, null, null);
         ProviderUsage usage = new ProviderUsage(35L, null, null, null, null, null, null, null, null, List.of());
         ProviderOutcome.Translated translated = new ProviderOutcome.Translated(new ProviderOutcome.Meta("rq-1",
-                ProviderName.DEEPL, "deepl-v1", "f".repeat(64), "p".repeat(64)), Map.of(), usage, List.of());
-        UsageReconciler reconciler = new UsageReconciler(TestImports.CLOCK);
+                ProviderName.DEEPL, "deepl-v1", "a".repeat(64), "p".repeat(64)), Map.of(), usage, List.of());
+        UsageReconciler reconciler = new UsageReconciler(TestImports.CLOCK, new JsonProfileReader(),
+                new JsonProviderSettingsReader());
         LedgerFixture.tx(TestMemory.STORAGE, workspace, ledger -> reconciler.reconcile(ledger,
-                new UsageReconciler.Request(seed.ref(1, 1), LedgerFixture.money("0.002000", USD), translated, role)));
+                new UsageReconciler.Request(seed.ref(1, 1), LedgerFixture.money("0.002000", USD), translated)));
         assertThat(balances().available().text()).isEqualTo("-0.000500");
         var refused = LedgerFixture.tx(TestMemory.STORAGE, workspace,
                 ledger -> ledger.consume(seed.ref(3, 1), RESERVATION, scope, LedgerFixture.money("0.001000", USD)));

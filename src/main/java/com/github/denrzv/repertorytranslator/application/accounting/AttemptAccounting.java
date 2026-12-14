@@ -3,16 +3,15 @@ package com.github.denrzv.repertorytranslator.application.accounting;
 import com.github.denrzv.repertorytranslator.domain.estimate.Money;
 import com.github.denrzv.repertorytranslator.domain.execution.AttemptRef;
 import com.github.denrzv.repertorytranslator.domain.provider.Operation;
-import com.github.denrzv.repertorytranslator.domain.provider.ProviderName;
 import java.util.Objects;
 
 /**
- * The persisted accounting state of one attempt, derived from its immutable accounting events together with its
- * persisted run and attempt binding.
+ * The persisted accounting state of one attempt, derived from its attempt-scoped immutable accounting events
+ * together with its persisted run and attempt binding.
  */
-public record AttemptAccounting(AttemptRef attemptRef, String requestId, Operation operation, ProviderName provider,
-        long planId, String planDigest, String reservationId, Money reservedAmount, String reservationCurrency,
-        Phase phase, Money settledCost, Money heldAmount, boolean ownerSettled) {
+public record AttemptAccounting(AttemptRef attemptRef, String requestId, Operation operation, RunBinding runBinding,
+        String reservationId, Money reservedAmount, String reservationCurrency, Phase phase, Money settledCost,
+        Money heldAmount, boolean ownerSettled) {
 
     /** The accounting lifecycle of an attempt, derived from its events rather than stored redundantly. */
     public enum Phase {
@@ -34,8 +33,7 @@ public record AttemptAccounting(AttemptRef attemptRef, String requestId, Operati
         Objects.requireNonNull(attemptRef, "attemptRef");
         Objects.requireNonNull(requestId, "requestId");
         Objects.requireNonNull(operation, "operation");
-        Objects.requireNonNull(provider, "provider");
-        Objects.requireNonNull(planDigest, "planDigest");
+        Objects.requireNonNull(runBinding, "runBinding");
         Objects.requireNonNull(phase, "phase");
     }
 }

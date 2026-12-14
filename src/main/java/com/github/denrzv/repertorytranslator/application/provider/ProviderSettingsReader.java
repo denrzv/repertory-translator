@@ -7,4 +7,11 @@ import java.nio.file.Path;
 public interface ProviderSettingsReader {
 
     ProviderSettingsFile read(Path file);
+
+    /**
+     * Parses the redacted provider settings pinned with a run, with the same strict rules.
+     *
+     * @throws com.github.denrzv.repertorytranslator.application.importing.InputRejected when it is malformed
+     */
+    ProviderSettingsFile parse(String canonicalJson);
 }

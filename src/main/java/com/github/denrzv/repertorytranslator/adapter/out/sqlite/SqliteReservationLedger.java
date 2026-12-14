@@ -3,6 +3,7 @@ package com.github.denrzv.repertorytranslator.adapter.out.sqlite;
 import com.github.denrzv.repertorytranslator.application.accounting.AttemptAccounting;
 import com.github.denrzv.repertorytranslator.application.accounting.AttemptAccounting.Phase;
 import com.github.denrzv.repertorytranslator.application.accounting.ReservationLedger;
+import com.github.denrzv.repertorytranslator.application.accounting.RunBinding;
 import com.github.denrzv.repertorytranslator.domain.accounting.AccountingEvent;
 import com.github.denrzv.repertorytranslator.domain.accounting.AccountingEvent.Kind;
 import com.github.denrzv.repertorytranslator.domain.accounting.BudgetReservationView;
@@ -33,11 +34,12 @@ import java.util.Objects;
 import java.util.Optional;
 
 /**
- * The persistent SQLite reservation ledger (execute-translation-runs, design D6/D11). All reads and writes run on
- * the caller's connection inside the caller's transaction: this class never commits or rolls back, so the ledger
- * can compose with the run's pre-dispatch and post-response transactions. The four balances are recomputed from
- * immutable {@code accounting_event} rows on every operation; empty or negative application state is never
- * trusted, and aggregate overflow is rejected before any financial row is inserted.
+ * The persistent SQLite reservation ledger (execute-translation-runs, design D6/D11). Immutable
+ * {@code accounting_event} rows are the source of truth; the four balances are materialized transactionally in
+ * {@code budget_ledger_projection} and updated in the same caller-owned transaction as every event append. Each
+ * financial operation reads only the reservation's projection and the indexed attempt-scoped events, so cost does
+ * not grow with the reservation's historical event count. Full replay and projection-integrity validation run
+ * only at an explicit recovery or audit boundary. This class never commits or rolls back.
  */
 final class SqliteReservationLedger implements ReservationLedger {
 
@@ -51,12 +53,20 @@ final class SqliteReservationLedger implements ReservationLedger {
             + " trace_id, recorded_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
     private static final String SELECT_RESERVATION = "SELECT reservation_id, plan_id, plan_digest, provider,"
             + " operation, currency, budget_minor FROM budget_reservation WHERE reservation_id = ?";
-    private static final String SELECT_EVENTS = "SELECT sequence, kind, amount_minor, currency, attempt_run_id,"
+    private static final String SELECT_PROJECTION = "SELECT outstanding_minor, settled_minor, unresolved_minor,"
+            + " last_sequence FROM budget_ledger_projection WHERE reservation_id = ?";
+    private static final String SELECT_ALL_EVENTS = "SELECT sequence, kind, amount_minor, currency, attempt_run_id,"
             + " attempt_position, attempt_sequence, attempt_operation, reason, recorded_at FROM accounting_event"
             + " WHERE reservation_id = ? ORDER BY sequence";
+    private static final String SELECT_ATTEMPT_EVENTS = "SELECT sequence, kind, amount_minor, currency,"
+            + " attempt_run_id, attempt_position, attempt_sequence, attempt_operation, reason, recorded_at"
+            + " FROM accounting_event WHERE attempt_run_id = ? AND attempt_position = ? AND attempt_sequence = ?"
+            + " AND attempt_operation = ? AND reservation_id = ? ORDER BY sequence";
     private static final String SELECT_ATTEMPT = "SELECT a.request_id, a.operation, a.reservation_id,"
-            + " a.reserved_amount_minor, r.plan_id, r.plan_digest, r.provider FROM translation_attempt a"
-            + " JOIN translation_run r ON r.run_id = a.run_id WHERE a.run_id = ? AND a.position = ?"
+            + " a.reserved_amount_minor, r.plan_id, r.plan_digest, r.provider, r.contract_version,"
+            + " r.settings_fingerprint, r.settings_json, r.profile_digest, p.plan_digest, p.profile_sha256,"
+            + " p.profile_json, p.status FROM translation_attempt a JOIN translation_run r ON r.run_id = a.run_id"
+            + " JOIN translation_plan p ON p.plan_id = r.plan_id WHERE a.run_id = ? AND a.position = ?"
             + " AND a.sequence = ? AND a.operation = ?";
     private static final String SELECT_USAGE = "SELECT sequence, request_id, provider, contract_version,"
             + " settings_fingerprint, reserved_amount_minor, currency, reported_usage, billing_certainty,"
@@ -76,8 +86,13 @@ final class SqliteReservationLedger implements ReservationLedger {
             long budgetMinor) {
     }
 
+    private record ProjectionRow(long outstandingMinor, long settledMinor, long unresolvedMinor,
+            long lastSequence) {
+    }
+
     private record AttemptRow(String requestId, Operation operation, String reservationId, Long reservedAmountMinor,
-            long planId, String planDigest, String provider) {
+            long planId, String planDigest, String provider, String contractVersion, String settingsFingerprint,
+            String settingsJson, String profileDigest, String planProfileSha256, String planProfileJson) {
 
         ProviderName providerName() {
             return ProviderName.parse(provider);
@@ -94,24 +109,7 @@ final class SqliteReservationLedger implements ReservationLedger {
             List<AccountingEvent> events, PhaseData phase) {
     }
 
-    private static final class Projection {
-
-        private final long outstanding;
-        private final long settled;
-        private final long unresolved;
-        private final BigInteger available;
-
-        private Projection(long budget, long outstanding, long settled, long unresolved) {
-            this.outstanding = outstanding;
-            this.settled = settled;
-            this.unresolved = unresolved;
-            this.available = BigInteger.valueOf(budget).subtract(BigInteger.valueOf(settled))
-                    .subtract(BigInteger.valueOf(outstanding)).subtract(BigInteger.valueOf(unresolved));
-            if (available.compareTo(BigInteger.valueOf(Long.MIN_VALUE)) < 0
-                    || available.compareTo(BigInteger.valueOf(Long.MAX_VALUE)) > 0) {
-                throw new IllegalArgumentException("monetary overflow in ledger projection");
-            }
-        }
+    private record Change(ProjectionRow projection, List<AccountingEvent> created) {
     }
 
     @Override
@@ -137,6 +135,12 @@ final class SqliteReservationLedger implements ReservationLedger {
             s.setLong(7, MoneyRules.toMinor(budget));
             s.setString(8, clock.instant().toString());
             s.executeUpdate();
+            try (PreparedStatement p = connection.prepareStatement("INSERT INTO budget_ledger_projection"
+                    + " (reservation_id, outstanding_minor, settled_minor, unresolved_minor, last_sequence)"
+                    + " VALUES (?, 0, 0, 0, 0)")) {
+                p.setString(1, reservationId);
+                p.executeUpdate();
+            }
         } catch (SQLException e) {
             throw new IllegalStateException("cannot create reservation " + reservationId, e);
         }
@@ -148,13 +152,13 @@ final class SqliteReservationLedger implements ReservationLedger {
         if (reservation == null) {
             return Optional.empty();
         }
-        List<AccountingEvent> events = loadEvents(reservationId);
-        Projection projection = project(reservation, events);
+        ProjectionRow projection = requireProjection(reservation);
+        checkAvailableRange(reservation, projection);
         BudgetReservationView view = new BudgetReservationView(reservationId, reservation.scope(),
                 MoneyRules.fromMinor(reservation.budgetMinor(), reservation.currency()),
-                MoneyRules.fromMinor(projection.outstanding, reservation.currency()),
-                MoneyRules.fromMinor(projection.settled, reservation.currency()),
-                MoneyRules.fromMinor(projection.unresolved, reservation.currency()));
+                MoneyRules.fromMinor(projection.outstandingMinor(), reservation.currency()),
+                MoneyRules.fromMinor(projection.settledMinor(), reservation.currency()),
+                MoneyRules.fromMinor(projection.unresolvedMinor(), reservation.currency()));
         view.available();
         return Optional.of(view);
     }
@@ -171,8 +175,7 @@ final class SqliteReservationLedger implements ReservationLedger {
         if (mismatch.isPresent()) {
             return mismatch;
         }
-        Projection projection = project(reservation, loadEvents(reservationId));
-        return exhausted(projection, MoneyRules.toMinor(amount));
+        return exhausted(reservation, requireProjection(reservation), MoneyRules.toMinor(amount));
     }
 
     @Override
@@ -193,16 +196,17 @@ final class SqliteReservationLedger implements ReservationLedger {
         requireBound(attempt, reservationId, reservation);
         long amountMinor = MoneyRules.toMinor(amount);
         requireReservedAmount(attempt, amountMinor);
-        List<AccountingEvent> events = loadEvents(reservationId);
-        if (events.stream().anyMatch(event -> event.attemptRef().equals(attemptRef))) {
+        List<AccountingEvent> attemptEvents = loadAttemptEvents(attemptRef, reservationId);
+        if (!attemptEvents.isEmpty()) {
             throw new IllegalStateException("attempt " + attemptRef + " already has an accounting transition");
         }
-        Projection projection = project(reservation, events);
-        Optional<Refusal> exhausted = exhausted(projection, amountMinor);
+        ProjectionRow projection = requireProjection(reservation);
+        Optional<Refusal> exhausted = exhausted(reservation, projection, amountMinor);
         if (exhausted.isPresent()) {
             return exhausted;
         }
-        appendEvents(reservation, attemptRef, events, List.of(new Pending(Kind.RESERVE, amountMinor, RESERVE_REASON)));
+        appendEvents(reservation, attemptRef, attemptEvents, projection,
+                List.of(new Pending(Kind.RESERVE, amountMinor, RESERVE_REASON)));
         return Optional.empty();
     }
 
@@ -210,15 +214,15 @@ final class SqliteReservationLedger implements ReservationLedger {
     public AttemptAccounting accounting(AttemptRef attemptRef) {
         Objects.requireNonNull(attemptRef, "attemptRef");
         AttemptRow attempt = attempt(attemptRef);
-        if (attempt.reservationId() == null) {
+        String reservationId = attempt.reservationId();
+        if (reservationId == null) {
             if (attempt.reservedAmountMinor() != null) {
                 throw new IllegalStateException("attempt " + attemptRef + " has an amount without a reservation");
             }
-            return new AttemptAccounting(attemptRef, attempt.requestId(), attempt.operation(), attempt.providerName(),
-                    attempt.planId(), attempt.planDigest(), null, null, null, Phase.NONE, null, null, false);
+            return new AttemptAccounting(attemptRef, attempt.requestId(), attempt.operation(), runBinding(attempt),
+                    null, null, null, Phase.NONE, null, null, false);
         }
-        Transition transition = transition(attemptRef, attempt.reservationId());
-        return toAccounting(attemptRef, transition);
+        return toAccounting(attemptRef, transition(attemptRef, reservationId, attempt));
     }
 
     @Override
@@ -281,8 +285,7 @@ final class SqliteReservationLedger implements ReservationLedger {
         }
         requirePhase(transition, Phase.RESERVED);
         long reserve = reserveMinor(transition);
-        appendEvents(transition.reservation(), attemptRef, transition.events(),
-                List.of(new Pending(Kind.RELEASE, reserve, reason)));
+        appendEvents(transition, List.of(new Pending(Kind.RELEASE, reserve, reason)));
     }
 
     @Override
@@ -306,7 +309,7 @@ final class SqliteReservationLedger implements ReservationLedger {
             pending.add(new Pending(Kind.RELEASE, reserve - costMinor, reason));
         }
         pending.add(new Pending(Kind.SETTLE, costMinor, reason));
-        appendEvents(transition.reservation(), attemptRef, transition.events(), pending);
+        appendEvents(transition, pending);
     }
 
     @Override
@@ -317,8 +320,7 @@ final class SqliteReservationLedger implements ReservationLedger {
             return;
         }
         requirePhase(transition, Phase.RESERVED);
-        appendEvents(transition.reservation(), attemptRef, transition.events(),
-                List.of(new Pending(Kind.HOLD, reserveMinor(transition), reason)));
+        appendEvents(transition, List.of(new Pending(Kind.HOLD, reserveMinor(transition), reason)));
     }
 
     @Override
@@ -337,8 +339,7 @@ final class SqliteReservationLedger implements ReservationLedger {
         }
         requirePhase(transition, Phase.HELD);
         long heldMinor = MoneyRules.toMinor(transition.phase().heldAmount());
-        appendEvents(transition.reservation(), attemptRef, transition.events(), List.of(
-                new Pending(Kind.RESOLVE, heldMinor, reason),
+        appendEvents(transition, List.of(new Pending(Kind.RESOLVE, heldMinor, reason),
                 new Pending(Kind.SETTLE, amountMinor, reason)));
     }
 
@@ -354,8 +355,7 @@ final class SqliteReservationLedger implements ReservationLedger {
         }
         requirePhase(transition, Phase.HELD);
         long heldMinor = MoneyRules.toMinor(transition.phase().heldAmount());
-        appendEvents(transition.reservation(), attemptRef, transition.events(),
-                List.of(new Pending(Kind.RESOLVE, heldMinor, reason)));
+        appendEvents(transition, List.of(new Pending(Kind.RESOLVE, heldMinor, reason)));
     }
 
     @Override
@@ -364,18 +364,50 @@ final class SqliteReservationLedger implements ReservationLedger {
         if (reservation == null) {
             return List.of();
         }
-        List<AccountingEvent> events = loadEvents(reservationId);
-        project(reservation, events);
-        return List.copyOf(events);
+        return List.copyOf(loadAllEvents(reservationId));
+    }
+
+    @Override
+    public long verifyProjection(String reservationId) {
+        ReservationRow reservation = requireReservation(reservationId);
+        List<AccountingEvent> events = loadAllEvents(reservationId);
+        ProjectionRow expected = replayProjection(reservation, events);
+        ProjectionRow stored = requireProjection(reservation);
+        if (!expected.equals(stored)) {
+            throw new IllegalStateException("ledger projection for reservation " + reservationId
+                    + " does not match its accounting events");
+        }
+        return events.size();
+    }
+
+    @Override
+    public void rebuildProjection(String reservationId) {
+        ReservationRow reservation = requireReservation(reservationId);
+        List<AccountingEvent> events = loadAllEvents(reservationId);
+        ProjectionRow expected = replayProjection(reservation, events);
+        try (PreparedStatement s = connection.prepareStatement("INSERT INTO budget_ledger_projection"
+                + " (reservation_id, outstanding_minor, settled_minor, unresolved_minor, last_sequence)"
+                + " VALUES (?, ?, ?, ?, ?) ON CONFLICT(reservation_id) DO UPDATE SET"
+                + " outstanding_minor = excluded.outstanding_minor, settled_minor = excluded.settled_minor,"
+                + " unresolved_minor = excluded.unresolved_minor, last_sequence = excluded.last_sequence")) {
+            s.setString(1, reservationId);
+            s.setLong(2, expected.outstandingMinor());
+            s.setLong(3, expected.settledMinor());
+            s.setLong(4, expected.unresolvedMinor());
+            s.setLong(5, expected.lastSequence());
+            s.executeUpdate();
+        } catch (SQLException e) {
+            throw new IllegalStateException("cannot rebuild the ledger projection of reservation " + reservationId, e);
+        }
     }
 
     private AttemptAccounting toAccounting(AttemptRef ref, Transition transition) {
         ReservationRow reservation = transition.reservation();
-        Money reserved = transition.attempt().reservedAmountMinor() == null ? null
-                : MoneyRules.fromMinor(transition.attempt().reservedAmountMinor(), reservation.currency());
+        AttemptRow attempt = transition.attempt();
+        Money reserved = attempt.reservedAmountMinor() == null ? null
+                : MoneyRules.fromMinor(attempt.reservedAmountMinor(), reservation.currency());
         PhaseData phase = transition.phase();
-        return new AttemptAccounting(ref, transition.attempt().requestId(), ref.operation(),
-                transition.attempt().providerName(), transition.attempt().planId(), transition.attempt().planDigest(),
+        return new AttemptAccounting(ref, attempt.requestId(), ref.operation(), runBinding(attempt),
                 reservation.reservationId(), reserved, reservation.currency(), phase.phase(), phase.settledCost(),
                 phase.heldAmount(), phase.ownerSettled());
     }
@@ -383,16 +415,20 @@ final class SqliteReservationLedger implements ReservationLedger {
     private Transition transition(AttemptRef attemptRef, String reservationId) {
         Objects.requireNonNull(attemptRef, "attemptRef");
         requireText(reservationId, "reservationId");
-        ReservationRow reservation = reservation(reservationId);
-        if (reservation == null) {
-            throw new IllegalStateException("unknown reservation " + reservationId);
-        }
-        AttemptRow attempt = attempt(attemptRef);
+        return transition(attemptRef, reservationId, attempt(attemptRef));
+    }
+
+    private Transition transition(AttemptRef attemptRef, String reservationId, AttemptRow attempt) {
+        ReservationRow reservation = requireReservation(reservationId);
         requireBound(attempt, reservationId, reservation);
-        List<AccountingEvent> events = loadEvents(reservationId);
-        project(reservation, events);
-        PhaseData phase = phase(events, attemptRef, reservation.currency());
-        return new Transition(attemptRef, attempt, reservation, events, phase);
+        List<AccountingEvent> events = loadAttemptEvents(attemptRef, reservationId);
+        for (AccountingEvent event : events) {
+            if (!event.amount().currency().equals(reservation.currency())) {
+                throw new IllegalStateException("accounting event currency does not match its reservation");
+            }
+        }
+        return new Transition(attemptRef, attempt, reservation, events,
+                phase(events, attemptRef, reservation.currency()));
     }
 
     private PhaseData phase(List<AccountingEvent> events, AttemptRef attemptRef, String currency) {
@@ -477,63 +513,140 @@ final class SqliteReservationLedger implements ReservationLedger {
         return reserved;
     }
 
-    private void requireBound(AttemptRow attempt, String reservationId, ReservationRow reservation) {
-        if (attempt.reservationId() == null || !attempt.reservationId().equals(reservationId)) {
-            throw new IllegalArgumentException("attempt is not bound to reservation " + reservationId);
-        }
-        BudgetReservation.Scope scope = reservation.scope();
-        if (attempt.operation() != scope.operation()) {
-            throw new IllegalArgumentException("attempt operation does not match the reservation scope");
-        }
-        if (attempt.planId() != scope.planId() || !attempt.planDigest().equals(scope.planDigest())
-                || !attempt.providerName().equals(scope.provider())) {
-            throw new IllegalArgumentException("attempt run does not match the reservation scope");
-        }
+    private void appendEvents(Transition transition, List<Pending> pending) {
+        ProjectionRow current = requireProjection(transition.reservation());
+        appendEvents(transition.reservation(), transition.attemptRef(), transition.events(), current, pending);
     }
 
-    private static void requireReservedAmount(AttemptRow attempt, long amountMinor) {
-        if (attempt.reservedAmountMinor() == null || attempt.reservedAmountMinor() != amountMinor) {
-            throw new IllegalArgumentException("the reserved amount does not match the attempt binding");
-        }
-    }
-
-    private void validateUsageReservation(AttemptRow attempt, UsageEvent usage) {
-        if (attempt.reservationId() == null) {
-            if (attempt.reservedAmountMinor() != null || usage.reservedEstimate().amount().signum() != 0) {
-                throw new IllegalArgumentException("a non-billable usage event must have a zero reserved estimate");
+    private void appendEvents(ReservationRow reservation, AttemptRef attemptRef,
+            List<AccountingEvent> attemptEvents, ProjectionRow current, List<Pending> pending) {
+        Change change = applyPending(reservation, current, attemptEvents, attemptRef, pending);
+        try (PreparedStatement update = connection.prepareStatement("UPDATE budget_ledger_projection SET"
+                + " outstanding_minor = ?, settled_minor = ?, unresolved_minor = ?, last_sequence = ?"
+                + " WHERE reservation_id = ? AND last_sequence = ?")) {
+            update.setLong(1, change.projection().outstandingMinor());
+            update.setLong(2, change.projection().settledMinor());
+            update.setLong(3, change.projection().unresolvedMinor());
+            update.setLong(4, change.projection().lastSequence());
+            update.setString(5, reservation.reservationId());
+            update.setLong(6, current.lastSequence());
+            if (update.executeUpdate() != 1) {
+                throw new IllegalStateException("ledger projection changed concurrently for reservation "
+                        + reservation.reservationId());
             }
-            return;
+            try (PreparedStatement insert = connection.prepareStatement(INSERT_EVENT)) {
+                for (AccountingEvent event : change.created()) {
+                    bindEvent(insert, event);
+                    insert.addBatch();
+                }
+                insert.executeBatch();
+            }
+        } catch (SQLException e) {
+            throw new IllegalStateException("cannot append accounting events", e);
         }
-        ReservationRow reservation = reservation(attempt.reservationId());
-        if (reservation == null) {
-            throw new IllegalStateException("attempt is bound to unknown reservation " + attempt.reservationId());
-        }
-        requireBound(attempt, attempt.reservationId(), reservation);
-        requireReservedAmount(attempt, MoneyRules.toMinor(usage.reservedEstimate()));
-        requireCurrency(reservation, usage.reservedEstimate());
     }
 
-    private void appendEvents(ReservationRow reservation, AttemptRef attemptRef, List<AccountingEvent> current,
-            List<Pending> pending) {
-        long next = current.stream().mapToLong(AccountingEvent::sequence).max().orElse(0L);
+    private Change applyPending(ReservationRow reservation, ProjectionRow current,
+            List<AccountingEvent> attemptEvents, AttemptRef attemptRef, List<Pending> pending) {
+        AttemptBalance attempt = AttemptBalance.from(attemptEvents, attemptRef);
+        long outstanding = current.outstandingMinor();
+        long settled = current.settledMinor();
+        long unresolved = current.unresolvedMinor();
+        long sequence = current.lastSequence();
         Instant now = clock.instant();
         List<AccountingEvent> created = new ArrayList<>();
         for (Pending entry : pending) {
-            next = Math.addExact(next, 1);
-            created.add(new AccountingEvent(reservation.reservationId(), next, entry.kind(),
-                    MoneyRules.fromMinor(entry.amountMinor(), reservation.currency()), attemptRef, entry.reason(), now));
-        }
-        List<AccountingEvent> combined = new ArrayList<>(current);
-        combined.addAll(created);
-        project(reservation, combined);
-        try (PreparedStatement s = connection.prepareStatement(INSERT_EVENT)) {
-            for (AccountingEvent event : created) {
-                bindEvent(s, event);
-                s.addBatch();
+            long amount = entry.amountMinor();
+            sequence = Math.addExact(sequence, 1);
+            switch (entry.kind()) {
+                case RESERVE -> {
+                    outstanding = add(outstanding, amount);
+                    attempt.reserve(amount);
+                }
+                case RELEASE -> {
+                    attempt.release(amount);
+                    outstanding = subtract(outstanding, amount);
+                }
+                case HOLD -> {
+                    attempt.hold(amount);
+                    outstanding = subtract(outstanding, amount);
+                    unresolved = add(unresolved, amount);
+                }
+                case SETTLE -> {
+                    long consumed = attempt.settle(amount);
+                    outstanding = subtract(outstanding, consumed);
+                    settled = add(settled, amount);
+                }
+                case RESOLVE -> {
+                    attempt.resolve(amount);
+                    unresolved = subtract(unresolved, amount);
+                }
             }
-            s.executeBatch();
-        } catch (SQLException e) {
-            throw new IllegalStateException("cannot append accounting events", e);
+            if (outstanding < 0 || settled < 0 || unresolved < 0) {
+                throw new IllegalStateException("ledger balances must not be negative");
+            }
+            created.add(new AccountingEvent(reservation.reservationId(), sequence, entry.kind(),
+                    MoneyRules.fromMinor(amount, reservation.currency()), attemptRef, entry.reason(), now));
+        }
+        ProjectionRow next = new ProjectionRow(outstanding, settled, unresolved, sequence);
+        checkAvailableRange(reservation, next);
+        return new Change(next, created);
+    }
+
+    /** The attempt-scoped outstanding and unresolved remainders, replayed only from its own bounded events. */
+    private static final class AttemptBalance {
+
+        private long outstanding;
+        private long unresolved;
+
+        private static AttemptBalance from(List<AccountingEvent> events, AttemptRef attemptRef) {
+            AttemptBalance balance = new AttemptBalance();
+            for (AccountingEvent event : events) {
+                if (!event.attemptRef().equals(attemptRef)) {
+                    continue;
+                }
+                long amount = MoneyRules.toMinor(event.amount());
+                switch (event.kind()) {
+                    case RESERVE -> balance.reserve(amount);
+                    case RELEASE -> balance.release(amount);
+                    case HOLD -> balance.hold(amount);
+                    case SETTLE -> balance.settle(amount);
+                    case RESOLVE -> balance.resolve(amount);
+                }
+            }
+            return balance;
+        }
+
+        private void reserve(long amount) {
+            outstanding = add(outstanding, amount);
+        }
+
+        private void release(long amount) {
+            if (outstanding < amount) {
+                throw new IllegalStateException("release exceeds the attempt's outstanding reservation");
+            }
+            outstanding -= amount;
+        }
+
+        private void hold(long amount) {
+            if (outstanding < amount) {
+                throw new IllegalStateException("hold exceeds the attempt's outstanding reservation");
+            }
+            outstanding -= amount;
+            unresolved = add(unresolved, amount);
+        }
+
+        private long settle(long amount) {
+            long consumed = Math.min(outstanding, amount);
+            outstanding -= consumed;
+            return consumed;
+        }
+
+        private void resolve(long amount) {
+            if (unresolved < amount) {
+                throw new IllegalStateException("resolve exceeds the attempt's unresolved charge");
+            }
+            unresolved -= amount;
         }
     }
 
@@ -616,12 +729,25 @@ final class SqliteReservationLedger implements ReservationLedger {
                 if (!r.next()) {
                     throw new IllegalArgumentException("unknown attempt " + ref);
                 }
+                String runPlanDigest = r.getString(6);
+                String planDigest = r.getString(12);
+                String planStatus = r.getString(15);
+                if (!runPlanDigest.equals(planDigest) || !"PUBLISHED".equals(planStatus)) {
+                    throw new IllegalStateException("attempt run is not bound to its published plan");
+                }
                 return new AttemptRow(r.getString(1), Operation.valueOf(r.getString(2)), r.getString(3),
-                        Values.readLong(r, 4), r.getLong(5), r.getString(6), r.getString(7));
+                        Values.readLong(r, 4), r.getLong(5), runPlanDigest, r.getString(7), r.getString(8),
+                        r.getString(9), r.getString(10), r.getString(11), r.getString(13), r.getString(14));
             }
         } catch (SQLException e) {
             throw new IllegalStateException("cannot read attempt " + ref, e);
         }
+    }
+
+    private static RunBinding runBinding(AttemptRow attempt) {
+        return new RunBinding(attempt.planId(), attempt.planDigest(), attempt.providerName(),
+                attempt.contractVersion(), attempt.settingsFingerprint(), attempt.settingsJson(),
+                attempt.profileDigest(), attempt.planProfileSha256(), attempt.planProfileJson());
     }
 
     private ReservationRow reservation(String reservationId) {
@@ -643,6 +769,35 @@ final class SqliteReservationLedger implements ReservationLedger {
         }
     }
 
+    private ReservationRow requireReservation(String reservationId) {
+        ReservationRow reservation = reservation(reservationId);
+        if (reservation == null) {
+            throw new IllegalStateException("unknown reservation " + reservationId);
+        }
+        return reservation;
+    }
+
+    private ProjectionRow requireProjection(ReservationRow reservation) {
+        try (PreparedStatement s = connection.prepareStatement(SELECT_PROJECTION)) {
+            s.setString(1, reservation.reservationId());
+            try (ResultSet r = s.executeQuery()) {
+                if (!r.next()) {
+                    throw new IllegalStateException("reservation " + reservation.reservationId()
+                            + " has no balance projection");
+                }
+                ProjectionRow projection = new ProjectionRow(r.getLong(1), r.getLong(2), r.getLong(3), r.getLong(4));
+                if (projection.outstandingMinor() < 0 || projection.settledMinor() < 0
+                        || projection.unresolvedMinor() < 0 || projection.lastSequence() < 0) {
+                    throw new IllegalStateException("ledger projection balances must not be negative");
+                }
+                return projection;
+            }
+        } catch (SQLException e) {
+            throw new IllegalStateException("cannot read the ledger projection of reservation "
+                    + reservation.reservationId(), e);
+        }
+    }
+
     private void requirePublishedPlan(BudgetReservation.Scope scope) {
         try (PreparedStatement s = connection.prepareStatement(
                 "SELECT 1 FROM translation_plan WHERE plan_id = ? AND plan_digest = ? AND status = 'PUBLISHED'")) {
@@ -659,17 +814,33 @@ final class SqliteReservationLedger implements ReservationLedger {
         }
     }
 
-    private List<AccountingEvent> loadEvents(String reservationId) {
+    private List<AccountingEvent> loadAttemptEvents(AttemptRef ref, String reservationId) {
         List<AccountingEvent> events = new ArrayList<>();
-        try (PreparedStatement s = connection.prepareStatement(SELECT_EVENTS)) {
+        try (PreparedStatement s = connection.prepareStatement(SELECT_ATTEMPT_EVENTS)) {
+            int i = 1;
+            s.setLong(i++, ref.runId());
+            s.setInt(i++, ref.workItemPosition());
+            s.setInt(i++, ref.sequence());
+            s.setString(i++, ref.operation().name());
+            s.setString(i, reservationId);
+            try (ResultSet r = s.executeQuery()) {
+                while (r.next()) {
+                    events.add(readEvent(reservationId, r));
+                }
+            }
+        } catch (SQLException e) {
+            throw new IllegalStateException("cannot read accounting events of attempt " + ref, e);
+        }
+        return events;
+    }
+
+    private List<AccountingEvent> loadAllEvents(String reservationId) {
+        List<AccountingEvent> events = new ArrayList<>();
+        try (PreparedStatement s = connection.prepareStatement(SELECT_ALL_EVENTS)) {
             s.setString(1, reservationId);
             try (ResultSet r = s.executeQuery()) {
                 while (r.next()) {
-                    AttemptRef ref = new AttemptRef(r.getLong(5), r.getInt(6), r.getInt(7),
-                            Operation.valueOf(r.getString(8)));
-                    events.add(new AccountingEvent(reservationId, r.getLong(1), Kind.valueOf(r.getString(2)),
-                            MoneyRules.fromMinor(r.getLong(3), r.getString(4)), ref, r.getString(9),
-                            Instant.parse(r.getString(10))));
+                    events.add(readEvent(reservationId, r));
                 }
             }
         } catch (SQLException e) {
@@ -678,63 +849,129 @@ final class SqliteReservationLedger implements ReservationLedger {
         return events;
     }
 
-    private static Projection project(ReservationRow reservation, List<AccountingEvent> events) {
-        Map<AttemptRef, Long> outstandingByAttempt = new HashMap<>();
-        Map<AttemptRef, Long> unresolvedByAttempt = new HashMap<>();
+    private static AccountingEvent readEvent(String reservationId, ResultSet r) throws SQLException {
+        AttemptRef ref = new AttemptRef(r.getLong(5), r.getInt(6), r.getInt(7), Operation.valueOf(r.getString(8)));
+        return new AccountingEvent(reservationId, r.getLong(1), Kind.valueOf(r.getString(2)),
+                MoneyRules.fromMinor(r.getLong(3), r.getString(4)), ref, r.getString(9),
+                Instant.parse(r.getString(10)));
+    }
+
+    /** Full replay of one reservation from immutable events; used only by audit/recovery boundaries. */
+    private static ProjectionRow replayProjection(ReservationRow reservation, List<AccountingEvent> events) {
+        Map<AttemptRef, AttemptBalance> attempts = new HashMap<>();
         long outstanding = 0;
         long settled = 0;
         long unresolved = 0;
+        long sequence = 0;
         for (AccountingEvent event : events) {
             if (!event.reservationId().equals(reservation.reservationId())
                     || !event.amount().currency().equals(reservation.currency())) {
                 throw new IllegalStateException("accounting event does not match its reservation");
             }
             long amount = MoneyRules.toMinor(event.amount());
-            AttemptRef ref = event.attemptRef();
+            AttemptBalance attempt = attempts.computeIfAbsent(event.attemptRef(), key -> new AttemptBalance());
             switch (event.kind()) {
                 case RESERVE -> {
                     outstanding = add(outstanding, amount);
-                    outstandingByAttempt.merge(ref, amount, SqliteReservationLedger::add);
+                    attempt.reserve(amount);
                 }
                 case RELEASE -> {
-                    long current = outstandingByAttempt.getOrDefault(ref, 0L);
-                    if (current < amount) {
-                        throw new IllegalStateException("release exceeds the attempt's outstanding reservation");
-                    }
-                    outstandingByAttempt.put(ref, current - amount);
+                    attempt.release(amount);
                     outstanding = subtract(outstanding, amount);
                 }
                 case HOLD -> {
-                    long current = outstandingByAttempt.getOrDefault(ref, 0L);
-                    if (current < amount) {
-                        throw new IllegalStateException("hold exceeds the attempt's outstanding reservation");
-                    }
-                    outstandingByAttempt.put(ref, current - amount);
+                    attempt.hold(amount);
                     outstanding = subtract(outstanding, amount);
-                    unresolvedByAttempt.merge(ref, amount, SqliteReservationLedger::add);
                     unresolved = add(unresolved, amount);
                 }
                 case SETTLE -> {
-                    long current = outstandingByAttempt.getOrDefault(ref, 0L);
-                    long consumed = Math.min(current, amount);
-                    outstandingByAttempt.put(ref, current - consumed);
+                    long consumed = attempt.settle(amount);
                     outstanding = subtract(outstanding, consumed);
                     settled = add(settled, amount);
                 }
                 case RESOLVE -> {
-                    long current = unresolvedByAttempt.getOrDefault(ref, 0L);
-                    if (current < amount) {
-                        throw new IllegalStateException("resolve exceeds the attempt's unresolved charge");
-                    }
-                    unresolvedByAttempt.put(ref, current - amount);
+                    attempt.resolve(amount);
                     unresolved = subtract(unresolved, amount);
                 }
             }
             if (outstanding < 0 || settled < 0 || unresolved < 0) {
                 throw new IllegalStateException("ledger balances must not be negative");
             }
+            sequence = Math.max(sequence, event.sequence());
         }
-        return new Projection(reservation.budgetMinor(), outstanding, settled, unresolved);
+        ProjectionRow projection = new ProjectionRow(outstanding, settled, unresolved, sequence);
+        checkAvailableRange(reservation, projection);
+        return projection;
+    }
+
+    private void requireBound(AttemptRow attempt, String reservationId, ReservationRow reservation) {
+        if (attempt.reservationId() == null || !attempt.reservationId().equals(reservationId)) {
+            throw new IllegalArgumentException("attempt is not bound to reservation " + reservationId);
+        }
+        BudgetReservation.Scope scope = reservation.scope();
+        if (attempt.operation() != scope.operation()) {
+            throw new IllegalArgumentException("attempt operation does not match the reservation scope");
+        }
+        if (attempt.planId() != scope.planId() || !attempt.planDigest().equals(scope.planDigest())
+                || !attempt.providerName().equals(scope.provider())) {
+            throw new IllegalArgumentException("attempt run does not match the reservation scope");
+        }
+    }
+
+    private static void requireReservedAmount(AttemptRow attempt, long amountMinor) {
+        if (attempt.reservedAmountMinor() == null || attempt.reservedAmountMinor() != amountMinor) {
+            throw new IllegalArgumentException("the reserved amount does not match the attempt binding");
+        }
+    }
+
+    private void validateUsageReservation(AttemptRow attempt, UsageEvent usage) {
+        if (attempt.reservationId() == null) {
+            if (attempt.reservedAmountMinor() != null || usage.reservedEstimate().amount().signum() != 0) {
+                throw new IllegalArgumentException("a non-billable usage event must have a zero reserved estimate");
+            }
+            return;
+        }
+        ReservationRow reservation = requireReservation(attempt.reservationId());
+        requireBound(attempt, attempt.reservationId(), reservation);
+        requireReservedAmount(attempt, MoneyRules.toMinor(usage.reservedEstimate()));
+        requireCurrency(reservation, usage.reservedEstimate());
+    }
+
+    private static Optional<Refusal> scopeAndCurrency(ReservationRow reservation, BudgetReservation.Scope scope,
+            String currency) {
+        if (!reservation.scope().equals(scope)) {
+            return Optional.of(Refusal.of(RefusalReason.RESERVATION_SCOPE_MISMATCH));
+        }
+        if (!reservation.currency().equals(currency)) {
+            return Optional.of(new Refusal(RefusalReason.CURRENCY_MISMATCH,
+                    reservation.currency() + " / " + currency));
+        }
+        return Optional.empty();
+    }
+
+    private static Optional<Refusal> exhausted(ReservationRow reservation, ProjectionRow projection,
+            long amountMinor) {
+        BigInteger available = availableMinor(reservation, projection.outstandingMinor(),
+                projection.settledMinor(), projection.unresolvedMinor());
+        if (available.compareTo(BigInteger.valueOf(amountMinor)) < 0) {
+            return Optional.of(Refusal.of(RefusalReason.RESERVATION_EXHAUSTED));
+        }
+        return Optional.empty();
+    }
+
+    private static BigInteger availableMinor(ReservationRow reservation, long outstanding, long settled,
+            long unresolved) {
+        return BigInteger.valueOf(reservation.budgetMinor()).subtract(BigInteger.valueOf(settled))
+                .subtract(BigInteger.valueOf(outstanding)).subtract(BigInteger.valueOf(unresolved));
+    }
+
+    private static void checkAvailableRange(ReservationRow reservation, ProjectionRow projection) {
+        BigInteger available = availableMinor(reservation, projection.outstandingMinor(), projection.settledMinor(),
+                projection.unresolvedMinor());
+        if (available.compareTo(BigInteger.valueOf(Long.MIN_VALUE)) < 0
+                || available.compareTo(BigInteger.valueOf(Long.MAX_VALUE)) > 0) {
+            throw new IllegalArgumentException("monetary overflow in ledger projection");
+        }
     }
 
     private static long add(long left, long right) {
@@ -751,25 +988,6 @@ final class SqliteReservationLedger implements ReservationLedger {
         } catch (ArithmeticException e) {
             throw new IllegalArgumentException("monetary overflow in ledger projection", e);
         }
-    }
-
-    private static Optional<Refusal> scopeAndCurrency(ReservationRow reservation, BudgetReservation.Scope scope,
-            String currency) {
-        if (!reservation.scope().equals(scope)) {
-            return Optional.of(Refusal.of(RefusalReason.RESERVATION_SCOPE_MISMATCH));
-        }
-        if (!reservation.currency().equals(currency)) {
-            return Optional.of(new Refusal(RefusalReason.CURRENCY_MISMATCH,
-                    reservation.currency() + " / " + currency));
-        }
-        return Optional.empty();
-    }
-
-    private static Optional<Refusal> exhausted(Projection projection, long amountMinor) {
-        if (projection.available.compareTo(BigInteger.valueOf(amountMinor)) < 0) {
-            return Optional.of(Refusal.of(RefusalReason.RESERVATION_EXHAUSTED));
-        }
-        return Optional.empty();
     }
 
     private static void requireAmount(Money amount) {

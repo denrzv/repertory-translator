@@ -16,7 +16,9 @@ import com.github.denrzv.repertorytranslator.domain.provider.RefusalReason;
 import com.github.denrzv.repertorytranslator.support.TestImports;
 import com.github.denrzv.repertorytranslator.support.TestMemory;
 import java.nio.file.Path;
+import java.sql.Connection;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -269,6 +271,70 @@ class SqliteReservationLedgerTest {
         List<AccountingEvent> stored = LedgerFixture.tx(storage, workspace,
                 ledger -> ledger.accountingEvents(RESERVATION));
         assertThat(stored).filteredOn(e -> e.kind() == AccountingEvent.Kind.RESERVE).hasSize(10);
+    }
+
+    @Test
+    void projectionAuditDetectsMismatchAndRebuildRestoresIt() throws SQLException {
+        LedgerFixture.Seed seed = LedgerFixture.seed(workspace, ProviderName.DEEPL, List.of("rq-1"));
+        LedgerFixture.addAttempt(workspace, seed.runId(), 1, 1, Operation.TRANSLATE, "rq-1", RESERVATION, 10_000L);
+        var scope = LedgerFixture.scope(seed, ProviderName.DEEPL, Operation.TRANSLATE);
+        LedgerFixture.tx(TestMemory.STORAGE, workspace, ledger -> {
+            ledger.create(RESERVATION, scope, usd("0.010000"));
+            ledger.consume(seed.ref(1, 1), RESERVATION, scope, usd("0.010000"));
+            ledger.reconcileSettled(seed.ref(1, 1), RESERVATION, usd("0.006000"), "USAGE_REPORTED");
+            assertThat(ledger.verifyProjection(RESERVATION)).isEqualTo(3L);
+            return null;
+        });
+        TestImports.execute(workspace, "UPDATE budget_ledger_projection SET settled_minor = 5000,"
+                + " outstanding_minor = 0 WHERE reservation_id = 'res-1'");
+
+        assertThatThrownBy(() -> LedgerFixture.tx(TestMemory.STORAGE, workspace, ledger -> {
+            ledger.verifyProjection(RESERVATION);
+            return null;
+        })).isInstanceOf(IllegalStateException.class).hasMessageContaining("does not match");
+
+        LedgerFixture.run(TestMemory.STORAGE, workspace, ledger -> ledger.rebuildProjection(RESERVATION));
+        long verified = LedgerFixture.tx(TestMemory.STORAGE, workspace,
+                ledger -> ledger.verifyProjection(RESERVATION));
+        assertThat(verified).isEqualTo(3L);
+        assertThat(balances(RESERVATION).orElseThrow().settled().text()).isEqualTo("0.006000");
+    }
+
+    @Test
+    void historicalEventProcessingStaysLinearAndBounded() throws Exception {
+        int count = 200;
+        List<String> requests = new ArrayList<>();
+        for (int i = 0; i < count; i++) {
+            requests.add("rq-" + (i + 1));
+        }
+        LedgerFixture.Seed seed = LedgerFixture.seed(workspace, ProviderName.DEEPL, requests);
+        LedgerFixture.addAttempts(workspace, seed.runId(), requests, 1_000L);
+        var scope = LedgerFixture.scope(seed, ProviderName.DEEPL, Operation.TRANSLATE);
+
+        try (Connection connection = new SqliteWorkspace(TestImports.CLOCK).openForWrite(workspace)) {
+            try (Statement statement = connection.createStatement()) {
+                statement.execute("BEGIN IMMEDIATE");
+            }
+            CountingJdbcConnection counting = new CountingJdbcConnection(connection);
+            SqliteReservationLedger ledger = new SqliteReservationLedger(counting.proxy(), TestImports.CLOCK);
+            ledger.create(RESERVATION, scope, usd("0.200000"));
+            for (int i = 0; i < count; i++) {
+                AttemptRef ref = seed.ref(i + 1, 1);
+                ledger.consume(ref, RESERVATION, scope, usd("0.001000"));
+                ledger.reconcileSettled(ref, RESERVATION, usd("0.000800"), "USAGE_REPORTED");
+            }
+            try (Statement statement = connection.createStatement()) {
+                statement.execute("COMMIT");
+            }
+
+            assertThat(counting.accountingEventRows()).isBetween((long) count, 2L * count);
+            assertThat(counting.maxRowsInOneAccountingQuery()).isLessThanOrEqualTo(3L);
+            assertThat(counting.accountingEventQueries()).isBetween((long) count, 4L * count);
+        }
+        long verified = LedgerFixture.tx(TestMemory.STORAGE, workspace,
+                ledger -> ledger.verifyProjection(RESERVATION));
+        assertThat(verified).isEqualTo(3L * count);
+        assertThat(balances(RESERVATION).orElseThrow().settled().text()).isEqualTo("0.160000");
     }
 
     @Test
