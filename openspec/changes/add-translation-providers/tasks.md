@@ -126,7 +126,7 @@
 
 ## 6. OpenAI adapter
 
-- [ ] 6.1 Add the `oa-translate-v1` instructions resource (contract of `docs/translation-quality.md`, data-only framing) and `adapter.out.openai` `prepare` (`openai-responses-v1`):
+- [x] 6.1 Add the `oa-translate-v1` instructions resource (contract of `docs/translation-quality.md`, data-only framing) and `adapter.out.openai` `prepare` (`openai-responses-v1`):
   - the official host
   - `store` `false`, `service_tier` `default`, no `tools`
   - `max_output_tokens`
@@ -135,7 +135,7 @@
   - `X-Client-Request-Id`
 
   Verify with WireMock body fixtures for "Request body", "Glossary and hints transmitted", "Schema lists exactly the keys", "No configured model" and "Other service tier configured".
-- [ ] 6.2 Add OpenAI `send` and response validation:
+- [x] 6.2 Add OpenAI `send` and response validation:
   - `completed` status; `reasoning` items ignored; exactly one message
   - refusal, `incomplete`, strict duplicate-key parsing, exact key set and non-empty values
   - usage with cached and reasoning tokens, response `id`, `model`, `service_tier` and `x-request-id`

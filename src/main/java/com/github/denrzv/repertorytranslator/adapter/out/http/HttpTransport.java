@@ -50,12 +50,12 @@ public final class HttpTransport implements AutoCloseable {
     private static final int REDIRECTION = 3;
     private static final Logger LOG = LoggerFactory.getLogger(HttpTransport.class);
 
-    /** The credential header of a provider. */
+    /** The request headers of a provider, including its credential header. */
     @FunctionalInterface
     public interface Authorization {
 
-        /** The header name and value for a credential, as {@code {name, value}}. */
-        String[] header(Credential credential);
+        /** Header names and values for a credential, as {@code {name1, value1, name2, value2, …}}. */
+        String[] headers(Credential credential);
     }
 
     private final DestinationPolicy policy;
@@ -97,7 +97,7 @@ public final class HttpTransport implements AutoCloseable {
         if (credential.isEmpty()) {
             return notSent(prepared, OutcomeReason.NO_CREDENTIAL);
         }
-        return transmit(prepared, request(prepared, authorization.header(credential.get())));
+        return transmit(prepared, request(prepared, authorization.headers(credential.get())));
     }
 
     private Optional<String> refusal(PreparedRequest prepared, ConsumedPermit permit, String fingerprint) {
@@ -119,10 +119,12 @@ public final class HttpTransport implements AutoCloseable {
         return Optional.empty();
     }
 
-    private HttpRequest request(PreparedRequest prepared, String[] header) {
+    private HttpRequest request(PreparedRequest prepared, String[] headers) {
         HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(prepared.destination().text()))
-                .timeout(limits.requestTimeout())
-                .header(header[0], header[1]);
+                .timeout(limits.requestTimeout());
+        for (int i = 0; i + 1 < headers.length; i += 2) {
+            builder.header(headers[i], headers[i + 1]);
+        }
         if (PreparedRequest.POST.equals(prepared.method())) {
             builder.header(CONTENT_TYPE, JSON).POST(HttpRequest.BodyPublishers.ofByteArray(prepared.body()));
         } else {
