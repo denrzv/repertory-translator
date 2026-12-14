@@ -1,0 +1,2 @@
+{"datasetId": "provider-smoke-de", "rowKey": "d", "rubricId": "1", "parentId": null, "ordinal": 0, "level": 1, "chapterId": 5, "structure": "EXPLICIT_PARENT", "sourceLanguage": "de", "sourceText": "Schlaf"}
+{"datasetId": "provider-smoke-de", "rowKey": "d1", "rubricId": "2", "parentId": "1", "ordinal": 0, "level": 2, "chapterId": 5, "structure": "EXPLICIT_PARENT", "sourceLanguage": "de", "sourceText": "frühes Erwachen"}

@@ -70,22 +70,30 @@ public final class JsonProfileReader implements ProfileReader {
 
     @Override
     public LoadedProfile read(Path file) {
-        byte[] bytes = bytes(file);
+        return parse(bytes(file), String.valueOf(file.getFileName()));
+    }
+
+    @Override
+    public LoadedProfile parse(String canonicalJson) {
+        return parse(canonicalJson.getBytes(java.nio.charset.StandardCharsets.UTF_8), "pinned with the plan");
+    }
+
+    private LoadedProfile parse(byte[] bytes, String name) {
         String sha256 = CanonicalEncoder.hex(CanonicalEncoder.newSha256().digest(bytes));
         if (bytes.length >= 3 && (bytes[0] & 0xFF) == 0xEF && (bytes[1] & 0xFF) == 0xBB && (bytes[2] & 0xFF) == 0xBF) {
-            throw invalid(file, "starts with a byte-order mark");
+            throw invalid(name, "starts with a byte-order mark");
         }
         JsonNode root;
         try {
             root = mapper.readTree(bytes);
         } catch (JacksonException e) {
-            throw invalid(file, "is not valid JSON or has a duplicate field");
+            throw invalid(name, "is not valid JSON or has a duplicate field");
         }
         try {
             EstimateProfile profile = profile(root).validate();
             return new LoadedProfile(profile, sha256, mapper.writeValueAsString(root));
         } catch (IllegalArgumentException e) {
-            throw invalid(file, e.getMessage());
+            throw invalid(name, e.getMessage());
         }
     }
 
@@ -93,7 +101,7 @@ public final class JsonProfileReader implements ProfileReader {
         try (InputStream in = Files.newInputStream(file, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {
             byte[] bytes = in.readNBytes(MAX_BYTES + 1);
             if (bytes.length > MAX_BYTES) {
-                throw invalid(file, "is larger than 1 MiB");
+                throw invalid(String.valueOf(file.getFileName()), "is larger than 1 MiB");
             }
             return bytes;
         } catch (NoSuchFileException e) {
@@ -103,8 +111,8 @@ public final class JsonProfileReader implements ProfileReader {
         }
     }
 
-    private static InputRejected invalid(Path file, String problem) {
-        return new InputRejected("invalid estimate profile " + file.getFileName() + ": " + problem);
+    private static InputRejected invalid(String name, String problem) {
+        return new InputRejected("invalid estimate profile " + name + ": " + problem);
     }
 
     private static EstimateProfile profile(JsonNode root) {

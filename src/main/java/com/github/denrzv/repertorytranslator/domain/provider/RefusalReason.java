@@ -1,0 +1,26 @@
+package com.github.denrzv.repertorytranslator.domain.provider;
+
+/** Why the dispatch gate refused a permit, in the fixed order refusals are reported. */
+public enum RefusalReason {
+    UNKNOWN_PLAN,
+    PLAN_DIGEST_MISMATCH,
+    UNKNOWN_REQUEST,
+    PAYLOAD_PROVENANCE_MISMATCH,
+    REQUEST_TOO_LARGE,
+    GLOSSARY_NOT_VERIFIED,
+    MEMORY_ONLY,
+    EXTERNAL_PROCESSING_NOT_PERMITTED,
+    ITEM_NOT_ELIGIBLE,
+    HINT_EVIDENCE_NOT_ACTIVE,
+    HINT_EVIDENCE_NOT_PERMITTED,
+    GLOSSARY_ENTRY_NOT_APPROVED,
+    NO_OPT_IN,
+    NO_CREDENTIAL,
+    PRICE_PROFILE_MISMATCH,
+    COST_UNKNOWN,
+    COST_OVERFLOW,
+    NO_RESERVATION,
+    RESERVATION_SCOPE_MISMATCH,
+    CURRENCY_MISMATCH,
+    RESERVATION_EXHAUSTED
+}

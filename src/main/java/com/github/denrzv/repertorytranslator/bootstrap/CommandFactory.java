@@ -1,15 +1,23 @@
 package com.github.denrzv.repertorytranslator.bootstrap;
 
-import com.github.denrzv.repertorytranslator.adapter.out.filesystem.JsonProfileReader;
-import com.github.denrzv.repertorytranslator.adapter.out.report.JsonReportCodec;
-import com.github.denrzv.repertorytranslator.application.planning.GlossaryPreviewService;
-import com.github.denrzv.repertorytranslator.application.planning.PlanQueryService;
-import com.github.denrzv.repertorytranslator.application.planning.PlanService;
 import com.github.denrzv.repertorytranslator.adapter.in.cli.CliServices;
+import com.github.denrzv.repertorytranslator.adapter.in.cli.CoverageCommand;
+import com.github.denrzv.repertorytranslator.adapter.in.cli.ImportCommand;
+import com.github.denrzv.repertorytranslator.adapter.in.source.jsonl.JsonlSourceReader;
+import com.github.denrzv.repertorytranslator.adapter.in.source.synthesis.SynthesisSourceReader;
 import com.github.denrzv.repertorytranslator.adapter.out.bundle.JsonlMemoryBundles;
+import com.github.denrzv.repertorytranslator.adapter.out.filesystem.JsonProfileReader;
+import com.github.denrzv.repertorytranslator.adapter.out.filesystem.JsonProviderSettingsReader;
+import com.github.denrzv.repertorytranslator.adapter.out.filesystem.LocalWorkspaceGuard;
+import com.github.denrzv.repertorytranslator.adapter.out.report.JsonReportCodec;
+import com.github.denrzv.repertorytranslator.adapter.out.sqlite.SqliteWorkspaceStorage;
 import com.github.denrzv.repertorytranslator.application.WorkspaceMutation;
+import com.github.denrzv.repertorytranslator.application.coverage.CoverageService;
 import com.github.denrzv.repertorytranslator.application.glossary.GlossaryCandidateService;
 import com.github.denrzv.repertorytranslator.application.glossary.GlossaryService;
+import com.github.denrzv.repertorytranslator.application.importing.ImportSnapshotService;
+import com.github.denrzv.repertorytranslator.application.importing.InputFingerprinter;
+import com.github.denrzv.repertorytranslator.application.importing.SourceReaders;
 import com.github.denrzv.repertorytranslator.application.interchange.ExportMemoryService;
 import com.github.denrzv.repertorytranslator.application.interchange.ImportMemoryService;
 import com.github.denrzv.repertorytranslator.application.memory.BuildMemoryService;
@@ -17,21 +25,18 @@ import com.github.denrzv.repertorytranslator.application.memory.EvidenceDecision
 import com.github.denrzv.repertorytranslator.application.memory.EvidencePolicyService;
 import com.github.denrzv.repertorytranslator.application.memory.LookupService;
 import com.github.denrzv.repertorytranslator.application.memory.MemoryStatusService;
+import com.github.denrzv.repertorytranslator.application.planning.GlossaryPreviewService;
+import com.github.denrzv.repertorytranslator.application.planning.PlanQueryService;
+import com.github.denrzv.repertorytranslator.application.planning.PlanService;
+import com.github.denrzv.repertorytranslator.application.provider.PlanContextLoader;
+import com.github.denrzv.repertorytranslator.application.provider.ProviderCatalog;
+import com.github.denrzv.repertorytranslator.application.provider.ProviderPreviewService;
+import com.github.denrzv.repertorytranslator.application.provider.ProviderSettingsReader;
 import com.github.denrzv.repertorytranslator.domain.memory.EvidenceFlagger;
-import com.github.denrzv.repertorytranslator.adapter.in.cli.CoverageCommand;
-import com.github.denrzv.repertorytranslator.adapter.in.cli.ImportCommand;
-import com.github.denrzv.repertorytranslator.adapter.in.source.jsonl.JsonlSourceReader;
-import com.github.denrzv.repertorytranslator.adapter.in.source.synthesis.SynthesisSourceReader;
-import com.github.denrzv.repertorytranslator.adapter.out.filesystem.LocalWorkspaceGuard;
-import com.github.denrzv.repertorytranslator.adapter.out.sqlite.SqliteWorkspaceStorage;
-import com.github.denrzv.repertorytranslator.application.coverage.CoverageService;
-import com.github.denrzv.repertorytranslator.application.importing.ImportSnapshotService;
-import com.github.denrzv.repertorytranslator.application.importing.InputFingerprinter;
-import com.github.denrzv.repertorytranslator.application.importing.SourceReaders;
 import java.time.Clock;
 import java.util.List;
-import picocli.CommandLine;
 import picocli.CommandLine.IFactory;
+import picocli.CommandLine;
 
 /**
  * Creates commands with their dependencies through explicit constructor injection. Services are built only when a
@@ -139,6 +144,22 @@ final class CommandFactory implements IFactory {
         @Override
         public GlossaryPreviewService glossaryPreview() {
             return new GlossaryPreviewService(storage());
+        }
+
+        @Override
+        public ProviderSettingsReader providerSettings() {
+            return new JsonProviderSettingsReader();
+        }
+
+        @Override
+        public ProviderCatalog providerCatalog() {
+            return ProviderAdapters.catalog(clock);
+        }
+
+        @Override
+        public ProviderPreviewService providerPreview() {
+            return new ProviderPreviewService(storage(), new PlanContextLoader(new JsonProfileReader()),
+                    new ProviderAdapters(clock));
         }
     }
 }

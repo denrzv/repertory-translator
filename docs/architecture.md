@@ -42,6 +42,14 @@ DB --> Export
 ## Packages (proposed)
 `com.github.denrzv.repertorytranslator`: domain, application, adapter.in.cli, adapter.in.source, adapter.out.deepl, adapter.out.openai, adapter.out.sqlite, adapter.out.export, bootstrap. Domain depends on no adapter/framework. Use ports for source reader, provider, verifier, repositories and export. Start single Maven module; ArchUnit enforces direction.
 
+### Provider dispatch (M4)
+
+- **Packages.** `application.provider` holds the ports and the gate. The adapters are `adapter.out.mock`, `adapter.out.deepl`, `adapter.out.openai` and the shared `adapter.out.http` transport. `adapter.out.environment` supplies credentials and `adapter.out.filesystem` reads settings. ArchUnit restricts who may construct permits, verified glossaries and outcomes, and keeps network APIs out of the domain and the mock.
+- **Two-phase provider port.** `TranslationProvider.prepare(request, glossary)` is deterministic and offline. It yields a `PreparedRequest` with its payload digest. `send(prepared, consumedPermit)` is the only network step. Preview and the gate use `prepare` only.
+- **Gate and permits.** `DispatchGate` rebuilds the request from the stored plan, re-reads rights, evidence and glossary approval, checks opt-in, credential presence and price role, and consumes the budget reservation last. It issues a permit bound to the exact payload. `PermitRegistry` makes each permit single-use with compare-and-set. `DispatchService` rejects expired permits and revalidates before the adapter reads its credential.
+- **Transport.** `HttpTransport` uses fixed official destinations, no redirects, proxy or authenticator, and refuses JVM settings that weaken TLS or retry non-idempotent requests. It applies timeouts, a response cap and a cancelling total deadline. It classifies outcomes as `NOT_SENT` or `AMBIGUOUS` with billing certainty, and never retries.
+- **Details.** See [translation-providers.md](translation-providers.md).
+
 ## Domain model
 - Dataset: ID, edition, source language, checksum, adapter version, provenance, rights status.
 - Rubric: snapshot + row key, original native ID, optional ordinal, verbatim label and metadata. Validate explicit parents and cycles. Keep flat navigation derived.

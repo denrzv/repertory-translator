@@ -18,6 +18,18 @@ import fixtures.arch.application.ApplicationWritesStreams;
 import fixtures.arch.domain.DomainUsesAdapter;
 import fixtures.arch.domain.DomainUsesCliLibrary;
 import fixtures.arch.unknown.StrayClass;
+import fixtures.arch.adapter.out.alpha.ForgesGateValues;
+import fixtures.arch.adapter.out.alpha.LoopbackPolicy;
+import fixtures.arch.adapter.out.alpha.ReadsEnvironment;
+import fixtures.arch.adapter.out.deepl.DeepLUsesTransport;
+import fixtures.arch.adapter.out.http.TrustsEverything;
+import fixtures.arch.adapter.out.mock.MockUsesNetwork;
+import fixtures.arch.application.provider.CredentialSource;
+import fixtures.arch.application.provider.DestinationPolicy;
+import fixtures.arch.domain.provider.Authorized;
+import fixtures.arch.domain.provider.ConsumedPermit;
+import fixtures.arch.domain.provider.DispatchPermit;
+import fixtures.arch.domain.provider.VerifiedGlossary;
 import misplaced.fixture.MisplacedClass;
 import org.junit.jupiter.api.Test;
 
@@ -108,5 +120,58 @@ class ArchitectureRulesNonVacuityTest {
         JavaClasses classes = fixtures(ApplicationWritesStreams.class);
         assertViolates(FIXTURE_RULES.protectedDiagnosticChannel(), classes, "System.err");
         assertViolates(FIXTURE_RULES.protectedDiagnosticChannel(), classes, "printStackTrace");
+    }
+
+    @Test
+    void sharedHttpTransportIsAnAllowedOutboundDependency() {
+        assertThat(FIXTURE_RULES.outboundAdaptersIndependent().evaluate(fixtures(DeepLUsesTransport.class,
+                TrustsEverything.class)).hasViolation()).isFalse();
+    }
+
+    @Test
+    void creationRulesDetectForgedGateValues() {
+        JavaClasses classes = fixtures(ForgesGateValues.class, DispatchPermit.class, Authorized.class,
+                ConsumedPermit.class, VerifiedGlossary.class);
+        assertViolates(FIXTURE_RULES.onlyGateCreatesPermits(), classes, DispatchPermit.class.getName());
+        assertViolates(FIXTURE_RULES.onlyGateCreatesAuthorized(), classes, Authorized.class.getName());
+        assertViolates(FIXTURE_RULES.onlyRegistryConsumesPermits(), classes, ConsumedPermit.class.getName());
+        assertViolates(FIXTURE_RULES.onlyResolverVerifiesGlossaries(), classes, VerifiedGlossary.class.getName());
+    }
+
+    @Test
+    void httpRuleDetectsClientOutsideProviderAdapters() {
+        assertViolates(FIXTURE_RULES.httpClientOnlyInProviderAdapters(), fixtures(ReadsEnvironment.class),
+                ReadsEnvironment.class.getName());
+        assertThat(FIXTURE_RULES.httpClientOnlyInProviderAdapters().evaluate(fixtures(TrustsEverything.class))
+                .hasViolation()).as("adapter.out.http may use the client").isFalse();
+    }
+
+    @Test
+    void mockRuleDetectsNetworkApi() {
+        assertViolates(FIXTURE_RULES.mockUsesNoNetwork(), fixtures(MockUsesNetwork.class),
+                MockUsesNetwork.class.getName());
+    }
+
+    @Test
+    void environmentRuleDetectsGetenvOutsideEnvironmentAdapter() {
+        assertViolates(FIXTURE_RULES.environmentOnlyInEnvironmentAdapter(), fixtures(ReadsEnvironment.class),
+                "getenv");
+    }
+
+    @Test
+    void productionCodeHasNoLoopbackPolicy() {
+        assertViolates(FIXTURE_RULES.onlyOfficialDestinationPolicy(), fixtures(LoopbackPolicy.class,
+                DestinationPolicy.class), LoopbackPolicy.class.getName());
+        assertViolates(FIXTURE_RULES.onlyEnvironmentCredentials(), fixtures(ReadsEnvironment.class,
+                CredentialSource.class), ReadsEnvironment.class.getName());
+    }
+
+    @Test
+    void tlsRuleDetectsCustomTrust() {
+        JavaClasses classes = fixtures(TrustsEverything.class);
+        assertViolates(FIXTURE_RULES.noCustomTls(), classes, "TrustManager");
+        assertViolates(FIXTURE_RULES.noCustomTls(), classes, "HostnameVerifier");
+        assertViolates(FIXTURE_RULES.noCustomTls(), classes, "SSLContext.init");
+        assertViolates(FIXTURE_RULES.noCustomTls(), classes, "sslContext");
     }
 }

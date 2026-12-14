@@ -95,7 +95,7 @@ class CliCommandsTest {
         Run run = run("--help");
 
         assertThat(run.exit()).isZero();
-        assertThat(run.out()).contains("import", "coverage", "3 rejected");
+        assertThat(run.out()).contains("import", "coverage", "memory", "glossary", "plan", "provider", "3 rejected");
     }
 
     @Test

@@ -35,6 +35,12 @@ class CliJarIT {
     private static final String DATASET = "--dataset";
     private static final String JSON = "--json";
     private static final String HELP = "--help";
+    private static final String PROVIDER = "provider";
+    private static final String CREDENTIAL_SENTINEL = "credential-sentinel-never-printed";
+    /** Any socket the JVM opens through the default proxy selector fails: there is no proxy on that port. */
+    private static final List<String> NO_NETWORK = List.of("-DsocksProxyHost=127.0.0.1", "-DsocksProxyPort=9",
+            "-Dhttp.proxyHost=127.0.0.1", "-Dhttp.proxyPort=9", "-Dhttps.proxyHost=127.0.0.1",
+            "-Dhttps.proxyPort=9");
 
     @TempDir
     Path workDir;
@@ -48,7 +54,15 @@ class CliJarIT {
     }
 
     private Result run(String... args) throws IOException, InterruptedException {
-        List<String> command = new ArrayList<>(List.of(JAVA, "-jar", JAR.toAbsolutePath().toString()));
+        return run(Map.of(), List.of(), args);
+    }
+
+    /** Runs with extra environment variables and JVM options added to the reduced environment. */
+    private Result run(Map<String, String> extraEnv, List<String> jvmOptions, String... args)
+            throws IOException, InterruptedException {
+        List<String> command = new ArrayList<>(List.of(JAVA));
+        command.addAll(jvmOptions);
+        command.addAll(List.of("-jar", JAR.toAbsolutePath().toString()));
         command.addAll(List.of(args));
         Path outFile = Files.createTempFile("cli-out", ".txt");
         Path errFile = Files.createTempFile("cli-err", ".txt");
@@ -67,6 +81,7 @@ class CliJarIT {
             }
             env.clear();
             env.putAll(kept);
+            env.putAll(extraEnv);
             Process process = builder.start();
             assertThat(process.waitFor(60, TimeUnit.SECONDS)).as("CLI finished in time").isTrue();
             return new Result(process.exitValue(),
@@ -149,7 +164,7 @@ class CliJarIT {
 
     @Test
     void subcommandHelpCreatesNothing() throws Exception {
-        for (String subcommand : List.of(IMPORT, COVERAGE)) {
+        for (String subcommand : List.of(IMPORT, COVERAGE, PROVIDER)) {
             Result result = run(subcommand, HELP);
 
             assertThat(result.exitCode()).as(subcommand).isZero();
@@ -251,6 +266,41 @@ class CliJarIT {
         JsonNode summary = MAPPER.readTree(created.out());
         assertThat(summary.get("status").stringValue()).isEqualTo("CREATED");
         assertThat(summary.get("plan").get("planDigest")).isEqualTo(plan.get("planDigest"));
+    }
+
+    @Test
+    void providerPreviewHelpCreatesNothing() throws Exception {
+        Result result = run(PROVIDER, "preview", HELP);
+
+        assertThat(result.exitCode()).isZero();
+        assertThat(result.out()).startsWith("Usage: repertory provider preview");
+        assertThat(result.err()).isEmpty();
+        assertWorkDirEmpty();
+    }
+
+    @Test
+    void providerCommandsRunOfflineAndReadNoCredential(@TempDir Path data) throws Exception {
+        Path input = SynthesisFixture.base().buildIn(data);
+        String workspace = workDir.resolve("ws").toString();
+        String settings = Path.of("examples/provider-settings.example.json").toAbsolutePath().toString();
+        assertThat(run(IMPORT, "--adapter", "synthesis", DATASET, "synthesis", "--input", input.toString(),
+                "--workspace", workspace, "--rights", "external-processing=permitted").exitCode()).isZero();
+        assertThat(run("plan", "create", DATASET, "synthesis", "--workspace", workspace, JSON).exitCode()).isZero();
+        Map<String, String> sentinels = Map.of("DEEPL_AUTH_KEY", CREDENTIAL_SENTINEL, "OPENAI_API_KEY",
+                CREDENTIAL_SENTINEL);
+
+        Result list = run(sentinels, NO_NETWORK, PROVIDER, "list", "--settings", settings);
+        Result json = run(sentinels, NO_NETWORK, PROVIDER, "list", "--settings", settings, JSON);
+        Result preview = run(sentinels, NO_NETWORK, PROVIDER, "preview", "--plan", "1", "--provider", "deepl",
+                "--settings", settings, "--workspace", workspace, "--show-payload");
+
+        for (Result result : List.of(list, json, preview)) {
+            assertThat(result.exitCode()).as(result.err()).isZero();
+            assertThat(result.err()).isEmpty();
+            assertThat(result.out() + result.err()).doesNotContain(CREDENTIAL_SENTINEL);
+        }
+        assertThat(MAPPER.readTree(json.out()).get("providers")).hasSize(3);
+        assertThat(preview.out()).contains("Requests: ", "payload: ");
     }
 
     @Test

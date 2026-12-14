@@ -6,6 +6,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.github.denrzv.repertorytranslator.application.importing.InputRejected;
 import com.github.denrzv.repertorytranslator.application.importing.InvalidRequest;
 import com.github.denrzv.repertorytranslator.application.planning.ProfileReader;
+import com.github.denrzv.repertorytranslator.domain.estimate.Component;
+import com.github.denrzv.repertorytranslator.domain.estimate.EstimateProfile;
 import com.github.denrzv.repertorytranslator.domain.estimate.RoleName;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -42,7 +44,17 @@ class JsonProfileReaderTest {
                 .digest(before)));
         assertThat(Files.readAllBytes(EXAMPLE)).as("input unchanged").isEqualTo(before);
         var full = reader.read(FULL).profile();
-        assertThat(full.roles()).isEqualTo(loaded.profile().roles());
+        var example = loaded.profile().roles();
+        assertThat(example.get(RoleName.TRANSLATION).billedComponents())
+                .as("DeepL bills source text only, not context or glossary terms").containsExactly(Component.SOURCE);
+        assertThat(full.roles().get(RoleName.TRANSLATION).billedComponents())
+                .containsExactlyInAnyOrder(Component.SOURCE, Component.CONTEXT);
+        var translation = full.roles().get(RoleName.TRANSLATION);
+        assertThat(example.get(RoleName.TRANSLATION)).isEqualTo(new EstimateProfile.Role(translation.provider(),
+                translation.model(), translation.price(), java.util.EnumSet.of(Component.SOURCE),
+                translation.tokens()));
+        assertThat(example.get(RoleName.VERIFICATION)).isEqualTo(full.roles().get(RoleName.VERIFICATION));
+        assertThat(example.get(RoleName.REPAIR)).isEqualTo(full.roles().get(RoleName.REPAIR));
         assertThat(full.assumptions()).isEqualTo(loaded.profile().assumptions());
         assertThat(full.batching()).isEqualTo(loaded.profile().batching());
     }
