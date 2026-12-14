@@ -217,7 +217,7 @@
   - With the owner's opt-in, `provider preview --provider deepl` read-only against the real Synthesis plan workspace. It must report the recorded right `UNKNOWN`, 0 eligible requests and every item `EXTERNAL_PROCESSING_NOT_PERMITTED`. Record the hypothetical M3 workload (at least 22,205 DeepL requests) separately as an estimate.
 
   Print counts only and record them in the PR.
-- [ ] 10.3 Run `openspec validate add-translation-providers --strict`, `./mvnw -B -ntp clean verify` and `gitleaks git --redact .`. Confirm with `git ls-files` that no real data, workspace, settings file with keys or live output is tracked. Record the commands and results.
+- [x] 10.3 Run `openspec validate add-translation-providers --strict`, `./mvnw -B -ntp clean verify` and `gitleaks git --redact .`. Confirm with `git ls-files` that no real data, workspace, settings file with keys or live output is tracked. Record the commands and results.
 
 ## Workflow follow-up
 
