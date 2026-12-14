@@ -173,6 +173,18 @@ class DeepLProviderTest {
     }
 
     @Test
+    void reportedUsageKeptWhenATranslationFieldIsInvalid() {
+        reply(200, "{\"translations\":[{\"text\":null,\"billed_characters\":5}]}");
+
+        ProviderOutcome.Failed failed = failed(send(DeepLStubs.request(DeepLStubs.SLEEP_WAKING, "early")));
+
+        assertThat(failed.kind()).isEqualTo(FailureKind.INVALID_OUTPUT);
+        assertThat(failed.reason()).isEqualTo(OutcomeReason.MALFORMED_RESPONSE);
+        assertThat(failed.usage().billedCharacters()).as("reported usage is kept").isEqualTo(5);
+        assertThat(failed.billingCertainty()).isEqualTo(BillingCertainty.USAGE_REPORTED);
+    }
+
+    @Test
     void quotaExhausted() {
         reply(456, "{\"message\":\"Quota exceeded\"}");
 

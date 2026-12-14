@@ -148,12 +148,14 @@ public final class DeepLProvider implements TranslationProvider {
         } catch (JacksonException e) {
             return invalid(meta, prepared, OutcomeReason.MALFORMED_JSON, ids);
         }
-        if (translations == null || !translations.isArray()
-                || !translations.valueStream().allMatch(t -> t.isObject() && t.path(TEXT).isString())) {
+        if (translations == null || !translations.isArray()) {
             return invalid(meta, prepared, OutcomeReason.MALFORMED_RESPONSE, ids);
         }
         ProviderRequest request = prepared.request();
         ProviderUsage usage = usage(translations, request, ids);
+        if (!translations.valueStream().allMatch(t -> t.isObject() && t.path(TEXT).isString())) {
+            return invalid(meta, prepared, OutcomeReason.MALFORMED_RESPONSE, usage);
+        }
         List<String> texts = translations.valueStream().map(t -> t.get(TEXT).stringValue()).toList();
         ProviderOutcome outcome = ProviderOutcome.positional(meta, request, texts, usage,
                 warnings(translations, request));

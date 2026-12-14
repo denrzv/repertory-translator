@@ -138,6 +138,24 @@ class ProviderPreviewServiceTest {
     }
 
     @Test
+    void previewSizesIncludeTheGlossaryIdAllowance() {
+        ProviderPlans.importTree(workspace, ProviderPlans.PERMITTED);
+        ProviderPlans.approve(workspace, "stitching pain", "колющая боль");
+        ProviderPlans.Stored plan = ProviderPlans.create(ProviderPlans.DATASET, workspace, null);
+
+        ProviderPreview preview = preview(plan.planId(), ProviderName.DEEPL, true);
+
+        assertThat(preview.requests()).filteredOn(r -> r.glossary() != null).isNotEmpty().allSatisfy(r -> {
+            assertThat(r.payload()).doesNotContain("glossary_id");
+            assertThat(r.bytes()).isEqualTo(r.payload().getBytes(java.nio.charset.StandardCharsets.UTF_8).length
+                    + DeepLProvider.GLOSSARY_ID_ALLOWANCE);
+        });
+        assertThat(preview.requests()).filteredOn(r -> r.glossary() == null).isNotEmpty().allSatisfy(r ->
+                assertThat(r.bytes()).isEqualTo(r.payload().getBytes(java.nio.charset.StandardCharsets.UTF_8)
+                        .length));
+    }
+
+    @Test
     void deeplPreviewOfSiblingsWithHints() {
         TestMemory.importMemoryFixture("mem-a", workspace, ProviderPlans.PERMITTED, "cross-dataset-reuse=permitted");
         TestMemory.build("mem-a", workspace);

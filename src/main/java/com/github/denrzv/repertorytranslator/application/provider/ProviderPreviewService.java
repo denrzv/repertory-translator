@@ -78,7 +78,7 @@ public final class ProviderPreviewService {
             estimate = result.estimate();
             costRefusals = result.refusals();
         }
-        return new ProviderPreview.Request(built.requestId(), items, built.items().size(), prepared.bodyBytes(),
+        return new ProviderPreview.Request(built.requestId(), items, built.items().size(), provider.measure(built),
                 refusals.isEmpty(), refusals.stream().distinct().toList(), gaps, glossary(built.glossarySet()),
                 estimate, costRefusals, showPayload ? new String(prepared.body(), StandardCharsets.UTF_8) : null);
     }
