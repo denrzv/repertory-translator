@@ -64,7 +64,7 @@ Use a common provider port and test adapters offline.
 - Use WireMock for timeouts, rate limits, malformed output and injection-like data. Redact secrets and payloads.
 - Block live dispatch until rights, explicit opt-in and budget reservation are satisfied.
 
-Status: implemented on change [`add-translation-providers`](../openspec/changes/add-translation-providers), in review. Contracts, gate and transport rules: [translation-providers.md](translation-providers.md).
+Status: complete. Specified in `openspec/specs/` (`translation-providers`, `dispatch-authorization`, `deepl-provider`, `openai-provider`, `cli-contract`); change archived at [`2026-12-14-add-translation-providers`](../openspec/changes/archive/2026-12-14-add-translation-providers). Contracts, gate and transport rules: [translation-providers.md](translation-providers.md).
 
 ### M5 — Implement resumable execution and budget accounting
 

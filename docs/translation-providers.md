@@ -1,6 +1,6 @@
 # Translation providers
 
-M4 adds provider adapters for DeepL and the OpenAI Responses API, a deterministic mock, a dispatch gate with single-use permits, and the read-only `provider list` and `provider preview` commands. **No CLI command sends anything in M4.** No production code creates an opt-in or a budget reservation ledger, so a live request cannot be made from the CLI. M5 adds runs. The behavior is specified in the change `openspec/changes/add-translation-providers` (`translation-providers`, `dispatch-authorization`, `deepl-provider`, `openai-provider` and the updated `cli-contract`).
+M4 adds provider adapters for DeepL and the OpenAI Responses API, a deterministic mock, a dispatch gate with single-use permits, and the read-only `provider list` and `provider preview` commands. **No CLI command sends anything in M4.** No production code creates an opt-in or a budget reservation ledger, so a live request cannot be made from the CLI. M5 adds runs. The behavior is specified in `openspec/specs/` (`translation-providers`, `dispatch-authorization`, `deepl-provider`, `openai-provider` and the updated `cli-contract`); the change is archived at `openspec/changes/archive/2026-12-14-add-translation-providers`.
 
 ## Verified contracts
 
