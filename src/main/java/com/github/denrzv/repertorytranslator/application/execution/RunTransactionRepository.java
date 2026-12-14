@@ -69,6 +69,12 @@ public interface RunTransactionRepository {
     /** Pending {@code DISPATCH} work items of the run in plan order, reading only those rows. */
     List<WorkItem> pendingDispatchWorkItems(long runId);
 
+    /** Every pending work item of the run in plan order. */
+    List<WorkItem> pendingWorkItems(long runId);
+
+    /** Attempts of the run still marked {@code IN_FLIGHT}, in plan order. */
+    List<AttemptRef> inFlightAttempts(long runId);
+
     /** Whether any work item of the run is {@code UNRESOLVED}. */
     boolean hasUnresolvedWorkItem(long runId);
 

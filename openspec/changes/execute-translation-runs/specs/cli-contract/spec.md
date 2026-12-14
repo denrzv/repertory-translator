@@ -113,8 +113,17 @@ Every `run` subcommand SHALL print human-readable output by default and exactly 
 - **THEN** it refuses with exit code 2 or 3 as applicable
 - **AND** the existing file and workspace are unchanged
 
+### Requirement: Export rights restriction
+As with memory export, a run export SHALL be a local transfer file. The export summary SHALL report the number of exported results whose source snapshot redistribution right is not `PERMITTED` and SHALL state that those results must not be redistributed. Export SHALL NOT omit or upgrade that restriction.
+
+#### Scenario: Non-permitted redistribution is reported
+- **GIVEN** a successful result whose source snapshot redistribution right is `UNKNOWN`, `DENIED` or `PERMITTED`
+- **WHEN** the run is exported
+- **THEN** the summary counts every result whose redistribution right is not `PERMITTED`
+- **AND** states that the export is a local transfer file that must not be redistributed for those results
+
 ### Requirement: External glossary operations disabled
-The `run` commands SHALL NOT accept or perform external DeepL glossary lookup, entry retrieval or creation operations in M5 Lite. `--opt-in` SHALL cover translation only; requests requiring an external glossary remain refused rather than dispatched without it.
+The `run` commands SHALL NOT accept or perform external DeepL glossary lookup, entry retrieval or creation operations in M5 Lite. `--opt-in` SHALL cover translation only; requests requiring an external glossary remain refused rather than dispatched without it or with approved request content altered.
 
 #### Scenario: Glossary operations cannot be opted into
 - **WHEN** the user supplies an external glossary operation in `--opt-in`

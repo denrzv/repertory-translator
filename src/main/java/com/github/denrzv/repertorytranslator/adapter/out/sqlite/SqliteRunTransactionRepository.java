@@ -307,6 +307,30 @@ final class SqliteRunTransactionRepository implements RunTransactionRepository {
                 + " AND state = 'PENDING' AND kind = 'DISPATCH' ORDER BY position", runId);
     }
 
+    @Override
+    public List<WorkItem> pendingWorkItems(long runId) {
+        return readWorkItems("SELECT position, kind, target_id, state FROM work_item WHERE run_id = ?"
+                + " AND state = 'PENDING' ORDER BY position", runId);
+    }
+
+    @Override
+    public List<AttemptRef> inFlightAttempts(long runId) {
+        try (PreparedStatement s = connection.prepareStatement("SELECT run_id, position, sequence, operation"
+                + " FROM translation_attempt WHERE run_id = ? AND state = 'IN_FLIGHT' ORDER BY position, sequence")) {
+            s.setLong(1, runId);
+            try (ResultSet r = s.executeQuery()) {
+                List<AttemptRef> refs = new ArrayList<>();
+                while (r.next()) {
+                    refs.add(new AttemptRef(r.getLong(1), r.getInt(2), r.getInt(3),
+                            Operation.valueOf(r.getString(4))));
+                }
+                return List.copyOf(refs);
+            }
+        } catch (SQLException e) {
+            throw failure("cannot read in-flight attempts of run " + runId, e);
+        }
+    }
+
     private List<WorkItem> readWorkItems(String sql, long runId) {
         try (PreparedStatement s = connection.prepareStatement(sql)) {
             s.setLong(1, runId);

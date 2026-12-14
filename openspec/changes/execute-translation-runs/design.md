@@ -73,7 +73,7 @@ Automatic retry/backoff is deferred. Any non-success outcome except `AMBIGUOUS` 
 
 External DeepL glossaries are explicitly disabled in the Lite execution path:
 - No `GLOSSARY_LOOKUP`, `GLOSSARY_ENTRIES` or `GLOSSARY_CREATE` external operations are dispatched; the `glossary_resolution` table stays inert.
-- A DeepL request requiring an external glossary remains refused (`GLOSSARY_NOT_VERIFIED` / existing glossary-not-approved reasons), never sent without the glossary or with entries silently stripped. Local approved terms still follow the existing frozen context/request rules (for example OpenAI prompt terms); provider-side external glossary lifecycle is out of scope.
+- A DeepL request requiring an external glossary remains refused (`GLOSSARY_NOT_VERIFIED` / existing glossary-not-approved reasons), never sent without the glossary and without silently altering the approved request content. Local approved terms still follow the existing frozen context/request rules (for example OpenAI prompt terms); provider-side external glossary lifecycle is out of scope.
 - No `--opt-in` operation beyond `TRANSLATE` is required or performed by M5 Lite.
 
 ### D7 — Candidates and minimal selection

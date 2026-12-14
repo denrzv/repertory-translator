@@ -5,6 +5,8 @@ import com.github.denrzv.repertorytranslator.application.accounting.ReservationF
 import com.github.denrzv.repertorytranslator.application.accounting.UsageReconciler;
 import com.github.denrzv.repertorytranslator.application.importing.InputRejected;
 import com.github.denrzv.repertorytranslator.application.importing.InvalidRequest;
+import com.github.denrzv.repertorytranslator.application.memory.PolicyVersion;
+import com.github.denrzv.repertorytranslator.application.memory.StoredEvidence;
 import com.github.denrzv.repertorytranslator.application.planning.ProfileReader;
 import com.github.denrzv.repertorytranslator.application.provider.AuthorizationRequest;
 import com.github.denrzv.repertorytranslator.application.provider.CredentialSource;
@@ -19,6 +21,7 @@ import com.github.denrzv.repertorytranslator.application.provider.ProviderFactor
 import com.github.denrzv.repertorytranslator.application.provider.ProviderQueries;
 import com.github.denrzv.repertorytranslator.application.provider.ProviderSettingsReader;
 import com.github.denrzv.repertorytranslator.application.provider.ProviderStorage;
+import com.github.denrzv.repertorytranslator.application.provider.RequestBuilder;
 import com.github.denrzv.repertorytranslator.application.provider.ReservationEstimate;
 import com.github.denrzv.repertorytranslator.application.provider.TranslationProvider;
 import com.github.denrzv.repertorytranslator.application.provider.WorkspacePlanContexts;
@@ -38,7 +41,11 @@ import com.github.denrzv.repertorytranslator.domain.execution.Run;
 import com.github.denrzv.repertorytranslator.domain.execution.RunState;
 import com.github.denrzv.repertorytranslator.domain.execution.TranslationCandidate;
 import com.github.denrzv.repertorytranslator.domain.execution.WorkItem;
+import com.github.denrzv.repertorytranslator.domain.execution.WorkItemKind;
 import com.github.denrzv.repertorytranslator.domain.execution.WorkItemState;
+import com.github.denrzv.repertorytranslator.domain.memory.Evidence;
+import com.github.denrzv.repertorytranslator.domain.memory.EvidencePolicy;
+import com.github.denrzv.repertorytranslator.domain.memory.PolicyCap;
 import com.github.denrzv.repertorytranslator.domain.planning.DispatchEligibility;
 import com.github.denrzv.repertorytranslator.domain.planning.Route;
 import com.github.denrzv.repertorytranslator.domain.provider.Authorized;
@@ -59,13 +66,20 @@ import com.github.denrzv.repertorytranslator.domain.provider.ProviderSettings;
 import com.github.denrzv.repertorytranslator.domain.provider.ProviderSettingsFile;
 import com.github.denrzv.repertorytranslator.domain.provider.RefusalReason;
 import com.github.denrzv.repertorytranslator.domain.provider.RequestItem;
+import com.github.denrzv.repertorytranslator.domain.source.DatasetId;
 import com.github.denrzv.repertorytranslator.domain.source.RowKey;
+import com.github.denrzv.repertorytranslator.domain.source.SnapshotRef;
 import java.nio.file.Path;
 import java.time.Clock;
+import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
@@ -82,6 +96,14 @@ public final class RunOrchestrator {
     public static final String RETRY_POLICY_IDENTITY = "retry-v1";
     public static final int DEFAULT_CONCURRENCY = 4;
     public static final int DEFAULT_MAX_ATTEMPTS = 3;
+    public static final String REASON_IN_FLIGHT_RECOVERY = UsageReconciler.REASON_IN_FLIGHT_RECOVERY;
+    public static final String REASON_UNMATCHED = "UNMATCHED";
+    public static final String REASON_MEMORY_EVIDENCE_MISSING = "MEMORY_EVIDENCE_MISSING";
+    public static final String REASON_MEMORY_EVIDENCE_NOT_ACTIVE = "MEMORY_EVIDENCE_NOT_ACTIVE";
+    public static final String REASON_MEMORY_EVIDENCE_SCOPE_DENIED = "MEMORY_EVIDENCE_SCOPE_DENIED";
+    public static final String REASON_MEMORY_EVIDENCE_LANGUAGE_MISMATCH = "MEMORY_EVIDENCE_LANGUAGE_MISMATCH";
+    public static final String REASON_MEMORY_EVIDENCE_FORM_CHANGED = "MEMORY_EVIDENCE_FORM_CHANGED";
+    public static final String REASON_MEMORY_EVIDENCE_CAPPED = "MEMORY_EVIDENCE_CAPPED_BY_POLICY";
 
     /** The options of {@code run start}; {@code expectedPlanDigest} and {@code budget} may be null. */
     public record StartRequest(long planId, String expectedPlanDigest, ProviderName provider,
@@ -248,20 +270,84 @@ public final class RunOrchestrator {
         }
     }
 
-    /** Processes the run's pending DISPATCH work items in plan order, one operation at a time. */
+    /** Processes the run's pending work items in plan order, one operation at a time. */
     public ExecutionReport execute(Path workspace, long runId, OptIn optIn) {
         Verified verified = loadVerified(workspace, runId);
         List<WorkItem> workItems = storage.inExecutionTransaction(workspace,
-                tx -> tx.runs().pendingDispatchWorkItems(runId));
+                tx -> tx.runs().pendingWorkItems(runId));
+        return processPending(verified, optIn, workItems);
+    }
+
+    /**
+     * Resumes a run sequentially: verifies the session context, requires a fresh translation-only opt-in when
+     * pending external work exists, reconciles crashed in-flight attempts without re-dispatching them, and
+     * processes pending work items in plan order.
+     */
+    public ExecutionReport resume(Path workspace, long runId, OptIn optIn) {
+        Verified verified = loadVerified(workspace, runId);
+        requireTranslationOnlyOptIn(optIn);
+        List<WorkItem> pending = storage.inExecutionTransaction(workspace,
+                tx -> tx.runs().pendingWorkItems(runId));
+        boolean externalPending = pending.stream().anyMatch(item -> item.kind() == WorkItemKind.DISPATCH);
+        if (externalPending && !coversTranslation(optIn, verified)) {
+            throw new InvalidRequest("run resume requires a fresh --opt-in for external translation work");
+        }
+        recoverInFlight(verified);
+        return processPending(verified, optIn, pending);
+    }
+
+    private static void requireTranslationOnlyOptIn(OptIn optIn) {
+        if (optIn != null && optIn.operations().stream().anyMatch(op -> op != Operation.TRANSLATE)) {
+            throw new InvalidRequest("external glossary operations are disabled in M5 Lite; --opt-in accepts only"
+                    + " TRANSLATE");
+        }
+    }
+
+    private static boolean coversTranslation(OptIn optIn, Verified verified) {
+        return optIn != null && optIn.covers(verified.run().provider(), verified.content().planId(),
+                verified.content().planDigest(), Operation.TRANSLATE);
+    }
+
+    private int recoverInFlight(Verified verified) {
+        return storage.inExecutionTransaction(verified.workspace(), tx -> {
+            List<AttemptRef> attempts = tx.runs().inFlightAttempts(verified.runId());
+            for (AttemptRef ref : attempts) {
+                usageReconciler.holdInFlight(tx.ledger(), ref);
+                tx.runs().recordAttemptOutcome(ref, new RunTransactionRepository.AttemptOutcome(
+                        AttemptState.UNRESOLVED, FailureKind.AMBIGUOUS, REASON_IN_FLIGHT_RECOVERY,
+                        BillingCertainty.UNKNOWN, null, null, null));
+                tx.runs().transitionWorkItem(verified.runId(), ref.workItemPosition(), WorkItemState.IN_FLIGHT,
+                        WorkItemState.UNRESOLVED, REASON_IN_FLIGHT_RECOVERY);
+            }
+            if (!attempts.isEmpty()) {
+                updateRunState(tx, verified.runId(), reservationId(verified.runId()));
+            }
+            return attempts.size();
+        });
+    }
+
+    private ExecutionReport processPending(Verified verified, OptIn optIn, List<WorkItem> workItems) {
         List<OutcomeReport> outcomes = new ArrayList<>();
         for (WorkItem workItem : workItems) {
-            Optional<Dispatched> dispatched = dispatchOne(verified, workItem, optIn);
-            if (dispatched.isPresent()) {
-                outcomes.add(persistOutcome(verified, dispatched.get().ref(), dispatched.get().outcome()));
-            }
+            processWorkItem(verified, workItem, optIn, outcomes);
         }
-        RunState state = readRun(workspace, runId).state();
-        return report(runId, state, outcomes);
+        RunState state = readRun(verified.workspace(), verified.runId()).state();
+        return report(verified.runId(), state, outcomes);
+    }
+
+    private void processWorkItem(Verified verified, WorkItem workItem, OptIn optIn, List<OutcomeReport> outcomes) {
+        switch (workItem.kind()) {
+            case DISPATCH -> {
+                Optional<Dispatched> dispatched = dispatchOne(verified, workItem, optIn);
+                if (dispatched.isPresent()) {
+                    outcomes.add(persistOutcome(verified, dispatched.get().ref(), dispatched.get().outcome()));
+                }
+            }
+            case APPLY -> applyMemory(verified, workItem);
+            case UNMATCHED -> recordTerminal(verified, workItem, WorkItemState.FAILED, REASON_UNMATCHED);
+            case BLOCKED -> recordTerminal(verified, workItem, WorkItemState.FAILED, "BLOCKED");
+            case OVERSIZED -> recordTerminal(verified, workItem, WorkItemState.FAILED, RequestBuilder.OVERSIZED);
+        }
     }
 
     private Optional<Dispatched> dispatchOne(Verified verified, WorkItem workItem, OptIn optIn) {
@@ -269,16 +355,37 @@ public final class RunOrchestrator {
         ProviderRequest request = content.request(workItem.targetId())
                 .orElseThrow(() -> new IllegalStateException("published work item names an unknown request "
                         + workItem.targetId()));
+        Optional<List<Refusal>> glossaryRefusal = deeplGlossaryRefusal(verified, request);
+        if (glossaryRefusal.isPresent()) {
+            recordRefusal(verified, workItem, glossaryRefusal.get());
+            return Optional.empty();
+        }
         PreparedRequest prepared = verified.provider().prepare(request, null);
         if (verified.provider().settings().provider() == ProviderName.MOCK) {
             return dispatchMock(verified, workItem, request, prepared);
         }
         ReservationEstimate.Result estimated = estimate(verified, prepared);
         if (estimated.estimate() == null) {
-            recordRefusal(verified, workItem, reasons(estimated.refusals()));
+            recordRefusal(verified, workItem, estimated.refusals());
             return Optional.empty();
         }
         return dispatchBillable(verified, workItem, request, prepared, estimated.estimate(), optIn);
+    }
+
+    private Optional<List<Refusal>> deeplGlossaryRefusal(Verified verified, ProviderRequest request) {
+        if (verified.run().provider() != ProviderName.DEEPL || request.glossarySet() == null) {
+            return Optional.empty();
+        }
+        Set<String> ids = request.items().stream().flatMap(item -> item.glossary().stream())
+                .map(term -> term.entryId()).collect(Collectors.toCollection(LinkedHashSet::new));
+        try (ProviderQueries queries = providerStorage.openProviderForRead(verified.workspace())) {
+            Set<String> active = queries.activeGlossaryEntries(queries.glossaryVersion(), ids);
+            Optional<String> missing = ids.stream().filter(id -> !active.contains(id)).findFirst();
+            if (missing.isPresent()) {
+                return Optional.of(List.of(new Refusal(RefusalReason.GLOSSARY_ENTRY_NOT_APPROVED, missing.get())));
+            }
+        }
+        return Optional.of(List.of(Refusal.of(RefusalReason.GLOSSARY_NOT_VERIFIED)));
     }
 
     private ReservationEstimate.Result estimate(Verified verified, PreparedRequest prepared) {
@@ -298,7 +405,7 @@ public final class RunOrchestrator {
             pre = storage.inExecutionTransaction(verified.workspace(), tx -> preDispatchBillable(tx, verified, workItem,
                     request, prepared, estimate, optIn, reservationId));
         } catch (GateRefused refused) {
-            recordRefusal(verified, workItem, reasons(refused.refusal().refusals()));
+            recordRefusal(verified, workItem, refused.refusal().refusals());
             return Optional.empty();
         }
         DispatchService service = new DispatchService(pre.gate(), permits, clock);
@@ -355,10 +462,121 @@ public final class RunOrchestrator {
         return Optional.of(new Dispatched(ref, outcome));
     }
 
-    private void recordRefusal(Verified verified, WorkItem workItem, String reason) {
+    private void recordRefusal(Verified verified, WorkItem workItem, List<Refusal> refusals) {
+        WorkItemState state = staleRefusal(refusals) ? WorkItemState.STALE : WorkItemState.FAILED;
+        recordTerminal(verified, workItem, state, reasons(refusals));
+    }
+
+    private static boolean staleRefusal(List<Refusal> refusals) {
+        return refusals.stream().map(Refusal::reason).anyMatch(reason ->
+                reason == RefusalReason.GLOSSARY_ENTRY_NOT_APPROVED
+                        || reason == RefusalReason.HINT_EVIDENCE_NOT_ACTIVE
+                        || reason == RefusalReason.HINT_EVIDENCE_NOT_PERMITTED);
+    }
+
+    private void recordTerminal(Verified verified, WorkItem workItem, WorkItemState state, String reason) {
         storage.inExecutionTransaction(verified.workspace(), tx -> {
+            tx.runs().transitionWorkItem(verified.runId(), workItem.position(), WorkItemState.PENDING, state, reason);
+            updateRunState(tx, verified.runId(), reservationId(verified.runId()));
+            return null;
+        });
+    }
+
+    private void applyMemory(Verified verified, WorkItem workItem) {
+        List<PlanItem> planItems = planItemsFor(verified.content(), workItem);
+        if (planItems.size() != 1) {
+            throw new IllegalStateException("an APPLY work item must cover exactly one plan item");
+        }
+        PlanItem planItem = planItems.getFirst();
+        String staleReason = memoryRevalidationFailure(verified.workspace(), verified.content(), planItem);
+        if (staleReason != null) {
+            recordTerminal(verified, workItem, WorkItemState.STALE, staleReason);
+            return;
+        }
+        persistMemoryCandidate(verified, workItem, planItem);
+    }
+
+    private static List<PlanItem> planItemsFor(ExecutionContextContent content, WorkItem workItem) {
+        return WorkItemDeriver.derive(content).planPositions(workItem.position()).stream()
+                .map(position -> content.planItem(position).orElseThrow(
+                        () -> new IllegalStateException("work item maps to an unknown plan item " + position)))
+                .toList();
+    }
+
+    private String memoryRevalidationFailure(Path workspace, ExecutionContextContent content, PlanItem planItem) {
+        if (planItem.reuseText() == null || planItem.reuseEvidenceIds() == null
+                || planItem.reuseEvidenceIds().isEmpty()) {
+            return REASON_MEMORY_EVIDENCE_MISSING;
+        }
+        try (ProviderQueries queries = providerStorage.openProviderForRead(workspace)) {
+            return queries.consistent(() -> revalidateMemory(queries, content, planItem));
+        }
+    }
+
+    private static String revalidateMemory(ProviderQueries queries, ExecutionContextContent content,
+            PlanItem planItem) {
+        long revision = queries.latestPublishedRevision();
+        DatasetId dataset = SnapshotRef.parse(content.snapshotRef()).dataset();
+        Map<DatasetId, PolicyVersion> policies = latestPolicies(queries, revision);
+        for (String evidenceId : planItem.reuseEvidenceIds()) {
+            Optional<StoredEvidence> stored = queries.evidence(evidenceId, revision);
+            if (stored.isEmpty()) {
+                return REASON_MEMORY_EVIDENCE_MISSING;
+            }
+            String problem = evidenceProblem(stored.get(), planItem, dataset, policies);
+            if (problem != null) {
+                return problem;
+            }
+        }
+        return null;
+    }
+
+    private static Map<DatasetId, PolicyVersion> latestPolicies(ProviderQueries queries, long revision) {
+        Map<DatasetId, PolicyVersion> latest = new HashMap<>();
+        for (PolicyVersion version : queries.policies(revision)) {
+            latest.merge(version.dataset(), version, (a, b) -> a.version() >= b.version() ? a : b);
+        }
+        return latest;
+    }
+
+    private static String evidenceProblem(StoredEvidence stored, PlanItem planItem, DatasetId targetDataset,
+            Map<DatasetId, PolicyVersion> policies) {
+        Evidence evidence = stored.evidence();
+        if (!stored.status().usable()) {
+            return REASON_MEMORY_EVIDENCE_NOT_ACTIVE;
+        }
+        if (!evidence.reuseScope().permits(targetDataset)) {
+            return REASON_MEMORY_EVIDENCE_SCOPE_DENIED;
+        }
+        if (!evidence.content().sourceLanguage().equals(planItem.unit().sourceLanguage())
+                || !evidence.content().targetLanguage().equals(planItem.unit().targetLanguage())) {
+            return REASON_MEMORY_EVIDENCE_LANGUAGE_MISMATCH;
+        }
+        if (!evidence.content().targetText().equals(planItem.reuseText())) {
+            return REASON_MEMORY_EVIDENCE_FORM_CHANGED;
+        }
+        PolicyVersion policyVersion = policies.get(evidence.location().dataset());
+        EvidencePolicy policy = policyVersion == null ? EvidencePolicy.DEFAULT : policyVersion.policy();
+        return policy.cap(evidence.upstreamClass()) == PolicyCap.NONE ? null : REASON_MEMORY_EVIDENCE_CAPPED;
+    }
+
+    private void persistMemoryCandidate(Verified verified, WorkItem workItem, PlanItem planItem) {
+        storage.inExecutionTransaction(verified.workspace(), tx -> {
+            long snapshotId = tx.runs().snapshotId(verified.content().snapshotRef());
+            RowKey rowKey = new RowKey(planItem.rowKey());
+            Instant now = clock.instant();
+            TranslationCandidate candidate = new TranslationCandidate(verified.run().planId(),
+                    verified.run().planDigest(), verified.runId(), workItem.position(), CandidateOrigin.MEMORY, null,
+                    null, null, null, null, null, planItem.effectiveInputId(), planItem.unit().unitId(), snapshotId,
+                    rowKey, planItem.reuseText(), CandidateQuality.IMPORTED_UNVERIFIED, now,
+                    planItem.reuseEvidenceIds());
+            long candidateId = tx.candidates().add(candidate);
+            long sequence = tx.candidates().nextSelectionSequence(snapshotId, rowKey,
+                    planItem.unit().targetLanguage());
+            tx.candidates().select(new ActiveSelection(snapshotId, rowKey, planItem.unit().targetLanguage(),
+                    sequence, candidateId, verified.runId(), now));
             tx.runs().transitionWorkItem(verified.runId(), workItem.position(), WorkItemState.PENDING,
-                    WorkItemState.FAILED, reason);
+                    WorkItemState.SUCCEEDED, null);
             updateRunState(tx, verified.runId(), reservationId(verified.runId()));
             return null;
         });

@@ -41,6 +41,7 @@ public final class UsageReconciler {
     public static final String REASON_USAGE_REPORTED = "USAGE_REPORTED";
     public static final String REASON_UNKNOWN = "UNKNOWN";
     public static final String REASON_USAGE_COST_UNKNOWN = "USAGE_COST_UNKNOWN";
+    public static final String REASON_IN_FLIGHT_RECOVERY = "IN_FLIGHT_RECOVERY";
     private static final String ZERO = "0";
 
     /** One outcome to reconcile. {@code reservedEstimate} is the recorded reserve, or a zero-valued currency carrier. */
@@ -74,6 +75,19 @@ public final class UsageReconciler {
         this.clock = Objects.requireNonNull(clock, "clock");
         this.profiles = Objects.requireNonNull(profiles, "profiles");
         this.providerSettings = Objects.requireNonNull(providerSettings, "providerSettings");
+    }
+
+    /**
+     * Holds the still-reserved charge of a crashed in-flight attempt without fabricating a provider usage outcome.
+     * An attempt without a reservation or already outside the reserved state is left unchanged.
+     */
+    public void holdInFlight(ReservationLedger ledger, AttemptRef attemptRef) {
+        Objects.requireNonNull(ledger, "ledger");
+        Objects.requireNonNull(attemptRef, "attemptRef");
+        AttemptAccounting state = ledger.accounting(attemptRef);
+        if (state.reservationId() != null && state.phase() == AttemptAccounting.Phase.RESERVED) {
+            ledger.reconcileHeld(attemptRef, state.reservationId(), REASON_IN_FLIGHT_RECOVERY);
+        }
     }
 
     /** Reconciles the outcome on the caller-owned transaction and returns the recorded usage event. */

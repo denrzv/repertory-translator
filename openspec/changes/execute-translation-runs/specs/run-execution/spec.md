@@ -279,7 +279,7 @@ A run SHALL be owned by at most one executing process at a time. Mutating run co
 - **AND** the first process's writes are unchanged
 
 ### Requirement: External glossaries disabled in M5 Lite
-The M5 Lite execution path SHALL NOT perform any external glossary lookup, entry retrieval or creation and SHALL NOT persist or reconcile remote glossary state. A DeepL request that requires an external glossary SHALL remain refused and SHALL NOT be sent without the required glossary or with entries silently stripped.
+The M5 Lite execution path SHALL NOT perform any external glossary lookup, entry retrieval or creation and SHALL NOT persist or reconcile remote glossary state. A DeepL request that requires an external glossary SHALL remain refused without altering approved request content: it SHALL NOT be sent without the required glossary or with entries silently stripped.
 
 #### Scenario: DeepL request with an external glossary is not dispatched
 - **GIVEN** a DeepL plan item that requires an external glossary and has no verified glossary in the Lite path
