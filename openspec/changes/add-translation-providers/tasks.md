@@ -49,7 +49,7 @@
 
 ## 3. Dispatch gate and permits
 
-- [ ] 3.1 Add `DispatchGate.authorize` with conditions 1–8 of design D9:
+- [x] 3.1 Add `DispatchGate.authorize` with conditions 1–8 of design D9:
   - provenance by rebuild and re-prepare
   - plan digest and request ID checks
   - rights, opt-in per operation and credential
@@ -63,20 +63,20 @@
   - "Memory-only plan", "Opt-in for another provider", "Creation not opted in" and "Missing key" (no value echoed)
   - "Character price for OpenAI" and "Price for another model"
   - "Reservation too small" (ledger unchanged), "Two requests share a reservation", "Reservation for another provider", "Concurrent consumption" and "Lookup without reservation"
-- [ ] 3.2 Add the conservative reservation estimate from the plan's pinned price role, with its stated assumptions:
+- [x] 3.2 Add the conservative reservation estimate from the plan's pinned price role, with its stated assumptions:
   - DeepL: text code points × the `CHARACTER` price
   - OpenAI: (body bytes + overhead) × the input price + `maxOutputTokens` × the output price
   - rounded up to scale 6 with checked arithmetic
 
   Verify with unit tests for "OpenAI estimate" (`0.007050` USD), "Assumptions stated", "No price" (`COST_UNKNOWN`), currency mismatch and "Overflowing estimate" (`COST_OVERFLOW`).
-- [ ] 3.3 Add `PermitRegistry` (atomic single use, in memory) and `DispatchService`. The service:
+- [x] 3.3 Add `PermitRegistry` (atomic single use, in memory) and `DispatchService`. The service:
   1. consumes the permit, or returns `NO_PERMIT` or `PERMIT_ALREADY_USED`
   2. checks the expiry against the `Clock` (`PERMIT_EXPIRED`)
   3. revalidates conditions 2–5 (`AUTHORIZATION_STALE`)
   4. calls `send`
 
   Verify with unit tests for "No permit", "Sequential replay", "Concurrent replay" (16 threads, exactly one proceeds), "Expired permit" and "Rights withdrawn between authorization and send". The WireMock-backed replay tests are in 7.1.
-- [ ] 3.4 Add ArchUnit rules, each with a non-vacuity check:
+- [x] 3.4 Add ArchUnit rules, each with a non-vacuity check:
   - only `DispatchGate` creates `DispatchPermit` and `Authorized`; only `PermitRegistry` creates `ConsumedPermit`; only `GlossaryResolver` creates `VerifiedGlossary`
   - `java.net.http` only in `adapter.out.http`, `adapter.out.deepl` and `adapter.out.openai`; no network API in `adapter.out.mock`
   - `System.getenv` only in `adapter.out.environment`

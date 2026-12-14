@@ -77,9 +77,9 @@ class PlanContextLoaderTest {
         PlanDispatchContext.ContextItem item = after.items().stream()
                 .filter(i -> i.item().position() == hinted.item().position()).findFirst().orElseThrow();
         assertThat(item.hints()).extracting(Refusal::reason).contains(RefusalReason.HINT_EVIDENCE_NOT_ACTIVE);
-        assertThat(after.itemProblems(List.of(item.item().position()), true)).extracting(Refusal::reason)
+        assertThat(after.itemProblems(List.of(item.item().position()), false, true)).extracting(Refusal::reason)
                 .contains(RefusalReason.HINT_EVIDENCE_NOT_ACTIVE);
-        assertThat(after.itemProblems(List.of(item.item().position()), false))
+        assertThat(after.itemProblems(List.of(item.item().position()), false, false))
                 .as("hints matter only when the provider transmits them").isEmpty();
     }
 
@@ -92,11 +92,11 @@ class PlanContextLoaderTest {
         List<Integer> withEntry = before.items().stream()
                 .filter(i -> !i.item().input().glossary().isEmpty()).map(i -> i.item().position()).toList();
         assertThat(withEntry).isNotEmpty();
-        assertThat(before.itemProblems(withEntry, true)).isEmpty();
+        assertThat(before.itemProblems(withEntry, true, false)).isEmpty();
 
         ProviderPlans.retire(workspace, entry);
 
-        assertThat(ProviderPlans.context(workspace, plan.planId()).itemProblems(withEntry, true))
+        assertThat(ProviderPlans.context(workspace, plan.planId()).itemProblems(withEntry, true, false))
                 .extracting(Refusal::reason).containsOnly(RefusalReason.GLOSSARY_ENTRY_NOT_APPROVED);
     }
 }

@@ -7,6 +7,8 @@ import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 import static com.tngtech.archunit.library.GeneralCodingRules.ACCESS_STANDARD_STREAMS;
 import static com.tngtech.archunit.library.dependencies.SlicesRuleDefinition.slices;
 
+import com.tngtech.archunit.base.DescribedPredicate;
+import com.tngtech.archunit.core.domain.JavaConstructorCall;
 import com.tngtech.archunit.lang.ArchRule;
 import java.net.DatagramSocket;
 import java.net.HttpURLConnection;
@@ -15,6 +17,12 @@ import java.net.Socket;
 import java.net.URL;
 import java.net.URLConnection;
 import java.nio.channels.SocketChannel;
+import java.security.KeyStore;
+import java.security.SecureRandom;
+import javax.net.ssl.HostnameVerifier;
+import javax.net.ssl.KeyManager;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.TrustManager;
 
 /**
  * Architecture rules, parameterized by base package so the same rule definitions are evaluated against the
@@ -23,6 +31,10 @@ import java.nio.channels.SocketChannel;
 final class ArchitectureRules {
 
     static final String PRODUCTION_BASE = "com.github.denrzv.repertorytranslator";
+    private static final String HTTP_ADAPTER = "adapter.out.http";
+    private static final String ENVIRONMENT_ADAPTER = "adapter.out.environment";
+    private static final String PROVIDER_DOMAIN = "domain.provider.";
+    private static final String PROVIDER_APPLICATION = "application.provider.";
 
     private final String base;
 
@@ -68,9 +80,18 @@ final class ArchitectureRules {
         return adaptersIndependent("adapter.in");
     }
 
-    /** Rule 2b: distinct outbound adapters (sub-packages of {@code adapter.out}) do not depend on each other. */
+    /**
+     * Rule 2b: distinct outbound adapters (sub-packages of {@code adapter.out}) do not depend on each other, except
+     * on the shared, hardened HTTP transport in {@code adapter.out.http} (add-translation-providers, design D1).
+     */
     ArchRule outboundAdaptersIndependent() {
-        return adaptersIndependent("adapter.out");
+        return slices().matching(base + ".adapter.out.(*)..")
+                .namingSlices("adapter.out adapter '$1'")
+                .should().notDependOnEachOther()
+                .ignoreDependency(com.tngtech.archunit.base.DescribedPredicate.alwaysTrue(),
+                        resideInAnyPackage(pkg(HTTP_ADAPTER)))
+                .allowEmptyShould(true)
+                .as("distinct adapter.out adapters do not depend on each other, except on adapter.out.http");
     }
 
     private ArchRule adaptersIndependent(String side) {
@@ -121,5 +142,95 @@ final class ArchitectureRules {
                 .should(ACCESS_STANDARD_STREAMS)
                 .orShould().callMethod(System.class, "console")
                 .as("only " + entryPoint() + " accesses System.out/System.err/System.console() or prints stack traces");
+    }
+
+    private String type(String relativeName) {
+        return base + "." + relativeName;
+    }
+
+    private static DescribedPredicate<JavaConstructorCall> constructs(String typeName) {
+        return DescribedPredicate.describe("a constructor of " + typeName,
+                call -> call.getTargetOwner().getName().equals(typeName));
+    }
+
+    private ArchRule onlyCreatedBy(String created, String creator) {
+        String createdName = type(created);
+        String creatorName = type(creator);
+        return noClasses().that().doNotHaveFullyQualifiedName(creatorName)
+                .and().doNotHaveFullyQualifiedName(createdName)
+                .should().callConstructorWhere(constructs(createdName))
+                .as("only " + creatorName + " creates " + createdName);
+    }
+
+    /** Rule 7a: only the dispatch gate issues permits (add-translation-providers, design D1). */
+    ArchRule onlyGateCreatesPermits() {
+        return onlyCreatedBy(PROVIDER_DOMAIN + "DispatchPermit", PROVIDER_APPLICATION + "DispatchGate");
+    }
+
+    /** Rule 7b: only the dispatch gate creates the authorized pair. */
+    ArchRule onlyGateCreatesAuthorized() {
+        return onlyCreatedBy(PROVIDER_DOMAIN + "Authorized", PROVIDER_APPLICATION + "DispatchGate");
+    }
+
+    /** Rule 7c: only the permit registry consumes permits. */
+    ArchRule onlyRegistryConsumesPermits() {
+        return onlyCreatedBy(PROVIDER_DOMAIN + "ConsumedPermit", PROVIDER_APPLICATION + "PermitRegistry");
+    }
+
+    /** Rule 7d: only the glossary resolver verifies DeepL glossaries. */
+    ArchRule onlyResolverVerifiesGlossaries() {
+        return onlyCreatedBy(PROVIDER_DOMAIN + "VerifiedGlossary", PROVIDER_APPLICATION + "GlossaryResolver");
+    }
+
+    /** Rule 8a: the JDK HTTP client is used only by the shared transport and the DeepL and OpenAI adapters. */
+    ArchRule httpClientOnlyInProviderAdapters() {
+        return noClasses().that().resideOutsideOfPackages(pkg(HTTP_ADAPTER), pkg("adapter.out.deepl"),
+                        pkg("adapter.out.openai"))
+                .should().dependOnClassesThat().resideInAnyPackage("java.net.http..")
+                .allowEmptyShould(true)
+                .as("java.net.http is used only in adapter.out.http, adapter.out.deepl and adapter.out.openai");
+    }
+
+    /** Rule 8b: the mock adapter uses no network API at all. */
+    ArchRule mockUsesNoNetwork() {
+        return noClasses().that().resideInAPackage(pkg("adapter.out.mock"))
+                .should().dependOnClassesThat().resideInAnyPackage("java.net..", "javax.net..")
+                .allowEmptyShould(true)
+                .as("adapter.out.mock uses no network API");
+    }
+
+    /** Rule 9: only the environment adapter reads environment variables. */
+    ArchRule environmentOnlyInEnvironmentAdapter() {
+        return noClasses().that().resideOutsideOfPackage(pkg(ENVIRONMENT_ADAPTER))
+                .should().callMethod(System.class, "getenv")
+                .orShould().callMethod(System.class, "getenv", String.class)
+                .as("System.getenv is called only in adapter.out.environment");
+    }
+
+    /** Rule 10a: production code has no destination policy but the official one, so no loopback policy. */
+    ArchRule onlyOfficialDestinationPolicy() {
+        return classes().that().implement(type(PROVIDER_APPLICATION + "DestinationPolicy"))
+                .should().haveFullyQualifiedName(type(HTTP_ADAPTER + ".OfficialDestinations"))
+                .allowEmptyShould(true)
+                .as("OfficialDestinations is the only production DestinationPolicy");
+    }
+
+    /** Rule 10b: the environment reader is the only production credential source. */
+    ArchRule onlyEnvironmentCredentials() {
+        return classes().that().implement(type(PROVIDER_APPLICATION + "CredentialSource"))
+                .should().resideInAPackage(pkg(ENVIRONMENT_ADAPTER))
+                .allowEmptyShould(true)
+                .as("the environment reader is the only production CredentialSource");
+    }
+
+    /** Rule 11: no custom trust manager, hostname verifier or SSL context. */
+    ArchRule noCustomTls() {
+        return noClasses().should().dependOnClassesThat().areAssignableTo(TrustManager.class)
+                .orShould().dependOnClassesThat().areAssignableTo(HostnameVerifier.class)
+                .orShould().callMethod(SSLContext.class, "init", KeyManager[].class, TrustManager[].class,
+                        SecureRandom.class)
+                .orShould().callMethod(java.net.http.HttpClient.Builder.class, "sslContext", SSLContext.class)
+                .orShould().callMethod(javax.net.ssl.TrustManagerFactory.class, "init", KeyStore.class)
+                .as("production code has no custom trust manager, hostname verifier or SSL context");
     }
 }

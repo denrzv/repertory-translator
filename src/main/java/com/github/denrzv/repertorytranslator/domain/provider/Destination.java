@@ -1,6 +1,5 @@
 package com.github.denrzv.repertorytranslator.domain.provider;
 
-import java.net.URI;
 import java.util.Objects;
 
 /**
@@ -36,8 +35,8 @@ public record Destination(String scheme, String host, int port, String path, Str
         return query == null ? path : path + "?" + query;
     }
 
-    public URI uri() {
-        return URI.create(scheme + "://" + host + ":" + port + pathAndQuery());
+    public String text() {
+        return scheme + "://" + host + ":" + port + pathAndQuery();
     }
 
     @Override

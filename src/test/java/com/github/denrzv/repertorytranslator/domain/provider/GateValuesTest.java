@@ -93,7 +93,7 @@ class GateValuesTest {
     @Test
     void destinationsCompareExactly() {
         Destination pro = Destination.https("api.deepl.com", "/v2/translate");
-        assertThat(pro.uri().toString()).isEqualTo("https://api.deepl.com:443/v2/translate");
+        assertThat(pro.text()).isEqualTo("https://api.deepl.com:443/v2/translate");
         assertThat(pro).isNotEqualTo(Destination.https("api-free.deepl.com", "/v2/translate"));
         assertThat(pro.withPath("/v3/glossaries/x/entries", "source_lang=EN&target_lang=RU").pathAndQuery())
                 .isEqualTo("/v3/glossaries/x/entries?source_lang=EN&target_lang=RU");

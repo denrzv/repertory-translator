@@ -29,6 +29,7 @@ public final class FakeProvider implements TranslationProvider {
     private final ProviderContract contract;
     private final String fingerprint;
     private final BiFunction<PreparedRequest, ConsumedPermit, ProviderOutcome> sender;
+    private int padding;
 
     public FakeProvider(ProviderSettings settings, BiFunction<PreparedRequest, ConsumedPermit, ProviderOutcome> sender) {
         this.settings = settings;
@@ -42,6 +43,12 @@ public final class FakeProvider implements TranslationProvider {
         this(settings, (p, c) -> {
             throw new AssertionError("the fake provider sends nothing");
         });
+    }
+
+    /** Pads every prepared body (not the measured size) by {@code bytes}, to model a final body over the limit. */
+    public FakeProvider padded(int bytes) {
+        this.padding = bytes;
+        return this;
     }
 
     @Override
@@ -67,7 +74,7 @@ public final class FakeProvider implements TranslationProvider {
     @Override
     public PreparedRequest prepare(ProviderRequest request, VerifiedGlossary glossary) {
         return new PreparedRequest(request, Operation.TRANSLATE, destination(), PreparedRequest.POST,
-                body(request, glossary), fingerprint, settings.maxRequestBytes());
+                pad(body(request, glossary)), fingerprint, settings.maxRequestBytes());
     }
 
     public Destination destination() {
@@ -77,6 +84,12 @@ public final class FakeProvider implements TranslationProvider {
     @Override
     public ProviderOutcome send(PreparedRequest prepared, ConsumedPermit permit) {
         return sender.apply(prepared, permit);
+    }
+
+    private byte[] pad(byte[] body) {
+        byte[] padded = java.util.Arrays.copyOf(body, body.length + padding);
+        java.util.Arrays.fill(padded, body.length, padded.length, (byte) '~');
+        return padded;
     }
 
     private static byte[] body(ProviderRequest request, VerifiedGlossary glossary) {

@@ -127,4 +127,42 @@ class ArchitectureTest {
     void onlyEntryPointTouchesStandardStreams() {
         RULES.protectedDiagnosticChannel().check(production);
     }
+
+    @Test
+    void onlyTheGateIssuesPermitsAndAuthorizations() {
+        RULES.onlyGateCreatesPermits().check(production);
+        RULES.onlyGateCreatesAuthorized().check(production);
+    }
+
+    @Test
+    void onlyTheRegistryConsumesPermits() {
+        RULES.onlyRegistryConsumesPermits().check(production);
+    }
+
+    @Test
+    void onlyTheResolverVerifiesGlossaries() {
+        RULES.onlyResolverVerifiesGlossaries().check(production);
+    }
+
+    @Test
+    void httpClientOnlyInProviderAdapters() {
+        RULES.httpClientOnlyInProviderAdapters().check(production);
+        RULES.mockUsesNoNetwork().check(production);
+    }
+
+    @Test
+    void environmentOnlyInEnvironmentAdapter() {
+        RULES.environmentOnlyInEnvironmentAdapter().check(production);
+    }
+
+    @Test
+    void productionHasOnlyOfficialPolicyAndEnvironmentCredentials() {
+        RULES.onlyOfficialDestinationPolicy().check(production);
+        RULES.onlyEnvironmentCredentials().check(production);
+    }
+
+    @Test
+    void noCustomTls() {
+        RULES.noCustomTls().check(production);
+    }
 }

@@ -53,23 +53,21 @@ public record PlanDispatchContext(DispatchPlan plan, RightsDecision externalProc
     }
 
     /**
-     * The current problems of the items at {@code positions}.
-     *
-     * @param hintsTransmitted whether the provider transmits hints, so their evidence matters
+     * The current problems of the items at {@code positions}: stored eligibility always, glossary approval when
+     * the request transmits glossary entries for them, hint evidence when it transmits their hints.
      */
-    public List<Refusal> itemProblems(Collection<Integer> positions, boolean hintsTransmitted) {
+    public List<Refusal> itemProblems(Collection<Integer> positions, boolean glossaryTransmitted,
+            boolean hintsTransmitted) {
         Map<Integer, ContextItem> byPosition = byPosition();
         List<Refusal> problems = new ArrayList<>();
         for (int position : positions) {
             ContextItem item = byPosition.get(position);
             if (item == null) {
                 problems.add(new Refusal(RefusalReason.ITEM_NOT_ELIGIBLE, "position " + position));
-                continue;
-            }
-            problems.addAll(item.eligibility());
-            problems.addAll(item.glossary());
-            if (hintsTransmitted) {
-                problems.addAll(item.hints());
+            } else {
+                problems.addAll(item.eligibility());
+                problems.addAll(glossaryTransmitted ? item.glossary() : List.of());
+                problems.addAll(hintsTransmitted ? item.hints() : List.of());
             }
         }
         return problems;
