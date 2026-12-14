@@ -205,7 +205,7 @@
 
 ## 10. Evidence and verification
 
-- [ ] 10.1 Add `ProviderLiveSmokeIT` per design D11.
+- [x] 10.1 Add `ProviderLiveSmokeIT` per design D11.
   - It is skipped unless the provider property, the owner-set authorization property, the matching key variable and a budget are all present.
   - The budget is capped at the compiled maximum, with at most 2 requests per provider and no glossary creation.
   - The fixture is classpath-only and verified by SHA-256; no input path is accepted.
