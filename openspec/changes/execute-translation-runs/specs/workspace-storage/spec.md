@@ -51,7 +51,7 @@ After acquiring the lock and before its own writes, every mutating command SHALL
 ## ADDED Requirements
 
 ### Requirement: Run writes in grouped short transactions
-Run creation SHALL stage the run and its work items and publish in one final short transaction. Each external operation SHALL write in exactly two short transactions: a pre-dispatch transaction that atomically reserves, commits the `IN_FLIGHT` attempt and transitions the work item, and a post-response transaction that atomically records the outcome, usage, reconciliation, candidates and selection. No transaction SHALL stay open while the application waits on a provider.
+Run creation SHALL stage the run and its work items, verify complete staged work-item membership, and publish the run with its initial budget reservation in one final short transaction. Each external operation SHALL write in exactly two short transactions, a pre-dispatch transaction and a post-response transaction, and no transaction SHALL stay open while the application waits on a provider.
 
 #### Scenario: No transaction spans an HTTP call
 - **GIVEN** a run dispatching a request to a slow provider

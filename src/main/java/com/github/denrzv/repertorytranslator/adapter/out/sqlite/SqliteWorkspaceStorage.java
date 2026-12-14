@@ -3,6 +3,7 @@ package com.github.denrzv.repertorytranslator.adapter.out.sqlite;
 import com.github.denrzv.repertorytranslator.application.accounting.AccountingStorage;
 import com.github.denrzv.repertorytranslator.application.coverage.SnapshotQueries;
 import com.github.denrzv.repertorytranslator.application.coverage.SnapshotQueriesFactory;
+import com.github.denrzv.repertorytranslator.application.execution.ExecutionStorage;
 import com.github.denrzv.repertorytranslator.application.execution.RunRepository;
 import com.github.denrzv.repertorytranslator.application.execution.RunStorage;
 import com.github.denrzv.repertorytranslator.application.importing.SnapshotStore;
@@ -23,7 +24,7 @@ import java.time.Clock;
 
 /** Opens SQLite workspace stores for imports and memory writes, and read-only queries for reports. */
 public final class SqliteWorkspaceStorage implements SnapshotStoreFactory, SnapshotQueriesFactory, MemoryStorage,
-        GlossaryStorage, PlanStorage, ProviderStorage, RunStorage, AccountingStorage {
+        GlossaryStorage, PlanStorage, ProviderStorage, RunStorage, AccountingStorage, ExecutionStorage {
 
     private final SqliteWorkspace workspace;
     private final Clock clock;
@@ -89,7 +90,7 @@ public final class SqliteWorkspaceStorage implements SnapshotStoreFactory, Snaps
      * commits; this outer boundary does.
      */
     @Override
-    public <T> T inTransaction(Path workspaceDirectory, Transaction<T> work) {
+    public <T> T inTransaction(Path workspaceDirectory, AccountingStorage.Transaction<T> work) {
         java.sql.Connection connection = workspace.openForWrite(workspaceDirectory);
         try {
             execute(connection, "BEGIN IMMEDIATE");
@@ -99,6 +100,29 @@ public final class SqliteWorkspaceStorage implements SnapshotStoreFactory, Snaps
         } catch (java.sql.SQLException e) {
             rollbackQuietly(connection);
             throw new IllegalStateException("cannot run the accounting transaction", e);
+        } catch (RuntimeException | Error e) {
+            rollbackQuietly(connection);
+            throw e;
+        } finally {
+            SqliteWorkspace.closeQuietly(connection);
+        }
+    }
+
+    /**
+     * Runs one execution transaction with {@code BEGIN IMMEDIATE}: the persistent ledger, run/attempt/work-item
+     * writes and candidate/selection writes commit together or roll back together, strictly outside HTTP.
+     */
+    @Override
+    public <T> T inExecutionTransaction(Path workspaceDirectory, ExecutionStorage.Transaction<T> work) {
+        java.sql.Connection connection = workspace.openForWrite(workspaceDirectory);
+        try {
+            execute(connection, "BEGIN IMMEDIATE");
+            T result = work.run(new SqliteExecutionTransaction(connection, clock));
+            execute(connection, "COMMIT");
+            return result;
+        } catch (java.sql.SQLException e) {
+            rollbackQuietly(connection);
+            throw new IllegalStateException("cannot run the execution transaction", e);
         } catch (RuntimeException | Error e) {
             rollbackQuietly(connection);
             throw e;

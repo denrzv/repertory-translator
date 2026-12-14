@@ -15,7 +15,19 @@ import java.util.Objects;
  */
 public record Attempt(int sequence, AttemptState state, Operation operation, String requestId, String reservationId,
         Money reservedAmount, FailureKind failureKind, String reason, BillingCertainty billingCertainty,
-        int retryCount, Instant nextRetryTime, String providerRequestId, String traceId) {
+        int retryCount, Instant nextRetryTime, String providerRequestId, String traceId, String contractVersion,
+        String settingsFingerprint, String payloadDigest) {
+
+    /**
+     * Compatibility constructor for values not yet persisted; a persisted attempt always carries its contract
+     * version, settings fingerprint and prepared-payload digest.
+     */
+    public Attempt(int sequence, AttemptState state, Operation operation, String requestId, String reservationId,
+            Money reservedAmount, FailureKind failureKind, String reason, BillingCertainty billingCertainty,
+            int retryCount, Instant nextRetryTime, String providerRequestId, String traceId) {
+        this(sequence, state, operation, requestId, reservationId, reservedAmount, failureKind, reason,
+                billingCertainty, retryCount, nextRetryTime, providerRequestId, traceId, null, null, null);
+    }
 
     public Attempt {
         Objects.requireNonNull(state, "state");

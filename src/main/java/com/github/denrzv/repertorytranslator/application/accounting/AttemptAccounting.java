@@ -9,9 +9,10 @@ import java.util.Objects;
  * The persisted accounting state of one attempt, derived from its attempt-scoped immutable accounting events
  * together with its persisted run and attempt binding.
  */
-public record AttemptAccounting(AttemptRef attemptRef, String requestId, Operation operation, RunBinding runBinding,
-        String reservationId, Money reservedAmount, String reservationCurrency, Phase phase, Money settledCost,
-        Money heldAmount, boolean ownerSettled) {
+public record AttemptAccounting(AttemptRef attemptRef, String requestId, Operation operation, String contractVersion,
+        String settingsFingerprint, String payloadDigest, RunBinding runBinding, String reservationId,
+        Money reservedAmount, String reservationCurrency, Phase phase, Money settledCost, Money heldAmount,
+        boolean ownerSettled) {
 
     /** The accounting lifecycle of an attempt, derived from its events rather than stored redundantly. */
     public enum Phase {
@@ -33,6 +34,9 @@ public record AttemptAccounting(AttemptRef attemptRef, String requestId, Operati
         Objects.requireNonNull(attemptRef, "attemptRef");
         Objects.requireNonNull(requestId, "requestId");
         Objects.requireNonNull(operation, "operation");
+        Objects.requireNonNull(contractVersion, "contractVersion");
+        Objects.requireNonNull(settingsFingerprint, "settingsFingerprint");
+        Objects.requireNonNull(payloadDigest, "payloadDigest");
         Objects.requireNonNull(runBinding, "runBinding");
         Objects.requireNonNull(phase, "phase");
     }

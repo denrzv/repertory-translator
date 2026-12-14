@@ -204,8 +204,8 @@ class SqliteRunStoreTest {
                 + plan.digest() + "', 'mock', 'TRANSLATE', 'USD', 100000, 'now')");
 
         String attempt = "INSERT INTO translation_attempt (run_id, position, sequence, state, operation, request_id,"
-                + " reservation_id, reserved_amount_minor, billing_certainty, retry_count) VALUES (" + runId
-                + ", 1, 1, 'IN_FLIGHT', 'TRANSLATE', 'rq-1', 'res-1', 1000, 'UNKNOWN', 0)";
+                + " contract_version, settings_fingerprint, payload_digest, reservation_id, reserved_amount_minor,"
+                + " billing_certainty, retry_count) VALUES (" + runId + ", 1, 1, 'IN_FLIGHT', 'TRANSLATE'," + " 'rq-1', 'mock-v1', '" + FINGERPRINT + "', '" + "p".repeat(64) + "', 'res-1', 1000, 'UNKNOWN', 0)";
         assertForeignKeyViolation("INSERT INTO usage_event (run_id, sequence, request_id, position,"
                 + " attempt_sequence, operation, provider, contract_version, settings_fingerprint,"
                 + " reserved_amount_minor, currency, reported_usage, billing_certainty, recorded_at) VALUES ("
@@ -266,8 +266,10 @@ class SqliteRunStoreTest {
                 + " operation, currency, budget_minor, created_at) VALUES ('res-1', " + plan.planId() + ", '"
                 + plan.digest() + "', 'mock', 'TRANSLATE', 'USD', 100000, 'now')");
         executeWithForeignKeys("INSERT INTO translation_attempt (run_id, position, sequence, state, operation,"
-                + " request_id, reservation_id, reserved_amount_minor, billing_certainty, retry_count) VALUES ("
-                + runId + ", 1, 1, 'IN_FLIGHT', 'TRANSLATE', 'rq-1', 'res-1', 1000, 'UNKNOWN', 0)");
+                + " request_id, contract_version, settings_fingerprint, payload_digest, reservation_id,"
+                + " reserved_amount_minor, billing_certainty, retry_count) VALUES (" + runId + ", 1, 1,"
+                + " 'IN_FLIGHT', 'TRANSLATE', 'rq-1', 'mock-v1', '" + FINGERPRINT + "', '" + "p".repeat(64)
+                + "', 'res-1', 1000, 'UNKNOWN', 0)");
         assertThatThrownBy(() -> executeWithForeignKeys("INSERT INTO accounting_event (reservation_id, sequence,"
                 + " kind, amount_minor, currency, attempt_run_id, attempt_position, attempt_sequence,"
                 + " attempt_operation, recorded_at) VALUES ('res-1', 1, 'RESERVE', 1000, 'EUR', " + runId

@@ -115,18 +115,24 @@ final class LedgerFixture {
             String requestId, String reservationId, Long reservedMinor) throws SQLException {
         try (Connection connection = new SqliteWorkspace(TestImports.CLOCK).openForWrite(workspace);
                 PreparedStatement s = connection.prepareStatement("INSERT INTO translation_attempt (run_id, position,"
-                        + " sequence, state, operation, request_id, reservation_id, reserved_amount_minor,"
-                        + " billing_certainty, retry_count) VALUES (?, ?, ?, 'IN_FLIGHT', ?, ?, ?, ?, 'UNKNOWN', 0)")) {
+                        + " sequence, state, operation, request_id, contract_version, settings_fingerprint,"
+                        + " payload_digest, reservation_id, reserved_amount_minor, billing_certainty, retry_count)"
+                        + " VALUES (?, ?, ?, 'IN_FLIGHT', ?, ?, (SELECT contract_version FROM translation_run"
+                        + " WHERE run_id = ?), (SELECT settings_fingerprint FROM translation_run WHERE run_id = ?),"
+                        + " ?, ?, ?, 'UNKNOWN', 0)")) {
             s.setLong(1, runId);
             s.setInt(2, position);
             s.setInt(3, sequence);
             s.setString(4, operation.name());
             s.setString(5, requestId);
-            s.setString(6, reservationId);
+            s.setLong(6, runId);
+            s.setLong(7, runId);
+            s.setString(8, "p".repeat(64));
+            s.setString(9, reservationId);
             if (reservedMinor == null) {
-                s.setNull(7, java.sql.Types.INTEGER);
+                s.setNull(10, java.sql.Types.INTEGER);
             } else {
-                s.setLong(7, reservedMinor);
+                s.setLong(10, reservedMinor);
             }
             s.executeUpdate();
         }
@@ -136,14 +142,19 @@ final class LedgerFixture {
             throws SQLException {
         try (Connection connection = new SqliteWorkspace(TestImports.CLOCK).openForWrite(workspace);
                 PreparedStatement s = connection.prepareStatement("INSERT INTO translation_attempt (run_id, position,"
-                        + " sequence, state, operation, request_id, reservation_id, reserved_amount_minor,"
-                        + " billing_certainty, retry_count) VALUES (?, ?, 1, 'IN_FLIGHT', 'TRANSLATE', ?, 'res-1', ?,"
-                        + " 'UNKNOWN', 0)")) {
+                        + " sequence, state, operation, request_id, contract_version, settings_fingerprint,"
+                        + " payload_digest, reservation_id, reserved_amount_minor, billing_certainty, retry_count)"
+                        + " VALUES (?, ?, 1, 'IN_FLIGHT', 'TRANSLATE', ?, (SELECT contract_version FROM"
+                        + " translation_run WHERE run_id = ?), (SELECT settings_fingerprint FROM translation_run"
+                        + " WHERE run_id = ?), ?, 'res-1', ?, 'UNKNOWN', 0)")) {
             for (int i = 0; i < requestIds.size(); i++) {
                 s.setLong(1, runId);
                 s.setInt(2, i + 1);
                 s.setString(3, requestIds.get(i));
-                s.setLong(4, reservedMinor);
+                s.setLong(4, runId);
+                s.setLong(5, runId);
+                s.setString(6, "p".repeat(64));
+                s.setLong(7, reservedMinor);
                 s.addBatch();
             }
             s.executeBatch();

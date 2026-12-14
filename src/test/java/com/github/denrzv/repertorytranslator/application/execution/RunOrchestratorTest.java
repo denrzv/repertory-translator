@@ -1,0 +1,631 @@
+package com.github.denrzv.repertorytranslator.application.execution;
+
+import static com.github.tomakehurst.wiremock.client.WireMock.containing;
+import static com.github.tomakehurst.wiremock.client.WireMock.okJson;
+import static com.github.tomakehurst.wiremock.client.WireMock.post;
+import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
+import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
+import static com.github.tomakehurst.wiremock.core.WireMockConfiguration.options;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.github.denrzv.repertorytranslator.adapter.out.deepl.DeepLProvider;
+import com.github.denrzv.repertorytranslator.adapter.out.filesystem.JsonProfileReader;
+import com.github.denrzv.repertorytranslator.adapter.out.filesystem.JsonProviderSettingsReader;
+import com.github.denrzv.repertorytranslator.adapter.out.mock.MockProvider;
+import com.github.denrzv.repertorytranslator.adapter.out.report.JsonExecutionContextCodec;
+import com.github.denrzv.repertorytranslator.adapter.out.report.JsonReportCodec;
+import com.github.denrzv.repertorytranslator.application.importing.ImportRequest;
+import com.github.denrzv.repertorytranslator.application.importing.InputRejected;
+import com.github.denrzv.repertorytranslator.application.importing.InvalidRequest;
+import com.github.denrzv.repertorytranslator.application.planning.PlanRequest;
+import com.github.denrzv.repertorytranslator.application.planning.PlanService;
+import com.github.denrzv.repertorytranslator.application.provider.ProviderFactory;
+import com.github.denrzv.repertorytranslator.application.provider.TranslationProvider;
+import com.github.denrzv.repertorytranslator.domain.execution.AttemptRef;
+import com.github.denrzv.repertorytranslator.domain.execution.AttemptState;
+import com.github.denrzv.repertorytranslator.domain.execution.RunState;
+import com.github.denrzv.repertorytranslator.domain.execution.WorkItemState;
+import com.github.denrzv.repertorytranslator.domain.provider.ConsumedPermit;
+import com.github.denrzv.repertorytranslator.domain.provider.DeepLSettings;
+import com.github.denrzv.repertorytranslator.domain.provider.DispatchSettings;
+import com.github.denrzv.repertorytranslator.domain.provider.MockSettings;
+import com.github.denrzv.repertorytranslator.domain.provider.FailureKind;
+import com.github.denrzv.repertorytranslator.domain.provider.Operation;
+import com.github.denrzv.repertorytranslator.domain.provider.OptIn;
+import com.github.denrzv.repertorytranslator.domain.provider.PreparedRequest;
+import com.github.denrzv.repertorytranslator.domain.provider.ProviderContract;
+import com.github.denrzv.repertorytranslator.domain.provider.ProviderName;
+import com.github.denrzv.repertorytranslator.domain.provider.ProviderOutcome;
+import com.github.denrzv.repertorytranslator.domain.provider.ProviderRequest;
+import com.github.denrzv.repertorytranslator.domain.provider.ProviderSettings;
+import com.github.denrzv.repertorytranslator.domain.provider.ProviderUsage;
+import com.github.denrzv.repertorytranslator.domain.provider.ProviderSettingsFile;
+import com.github.denrzv.repertorytranslator.domain.provider.VerifiedGlossary;
+import com.github.denrzv.repertorytranslator.support.LoopbackDestinations;
+import com.github.denrzv.repertorytranslator.support.ProviderPlans;
+import com.github.denrzv.repertorytranslator.support.RecordingCredentials;
+import com.github.denrzv.repertorytranslator.support.TestImports;
+import com.github.denrzv.repertorytranslator.support.TestMemory;
+import com.github.tomakehurst.wiremock.WireMockServer;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.sql.SQLException;
+import java.time.Clock;
+import java.util.EnumSet;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/** Tasks 4.1–4.3: run start, atomic checkpointing, fault rollback and completion semantics. */
+class RunOrchestratorTest {
+
+    private static final Path DEEPL_PROFILE = Path.of("src/test/resources/ledger/profile-deepl-100-eur.json");
+    private static final DeepLSettings DEEPL = new DeepLSettings(DeepLSettings.Plan.PRO, "quality_optimized", 50,
+            131_072, true, 3, 10, 30, 60, 1_048_576);
+    private static final ProviderSettingsFile SETTINGS = new ProviderSettingsFile(DispatchSettings.DEFAULT,
+            new MockSettings(), DEEPL, null);
+
+    @TempDir
+    Path workspace;
+
+    @TempDir
+    Path data;
+
+    private final WireMockServer server = new WireMockServer(options()
+            .bindAddress(LoopbackDestinations.LOOPBACK).dynamicPort());
+    private RecordingCredentials credentials = new RecordingCredentials();
+    private final Observation observation = new Observation();
+
+    private ProviderFactory factory() {
+        if (!server.isRunning()) {
+            server.start();
+        }
+        LoopbackDestinations loopback = new LoopbackDestinations(server.port());
+        return (name, settings) -> switch (name) {
+            case MOCK -> new MockProvider(settings.dispatch());
+            case DEEPL -> {
+                DeepLProvider real = new DeepLProvider(settings.deepl(), settings.dispatch(), loopback, credentials,
+                        TestImports.CLOCK);
+                yield new ObservingProvider(real, workspace, observation);
+            }
+            case OPENAI -> throw new AssertionError("unused provider");
+        };
+    }
+
+    private RunOrchestrator orchestrator() {
+        return orchestrator(TestMemory.STORAGE);
+    }
+
+    private RunOrchestrator orchestrator(ExecutionStorage storage) {
+        return new RunOrchestrator(storage, TestMemory.STORAGE, TestMemory.STORAGE, factory(), new JsonProfileReader(),
+                new JsonProviderSettingsReader(), new JsonExecutionContextCodec(), credentials, TestImports.CLOCK);
+    }
+
+    @AfterEach
+    void stopServer() {
+        if (server.isRunning()) {
+            server.stop();
+        }
+    }
+
+    private long importAndPlan(String dataset, String... rows) throws IOException {
+        return importAndPlan(dataset, null, rows);
+    }
+
+    private long importAndPlan(String dataset, Boolean memoryOnlyFlag, String... rows) throws IOException {
+        Path input = data.resolve(dataset + ".jsonl");
+        Files.writeString(input, String.join("\n", rows) + "\n");
+        TestImports.importService().importSnapshot(new ImportRequest("jsonl", dataset, input, workspace, null, null,
+                List.of(ProviderPlans.PERMITTED)));
+        boolean memoryOnly = Boolean.TRUE.equals(memoryOnlyFlag);
+        PlanService.Created created = new PlanService(TestMemory.mutation(), TestMemory.STORAGE,
+                new JsonProfileReader(), new JsonReportCodec()).create(new PlanRequest(dataset, null,
+                        new PlanRequest.Filters(false, List.of(), List.of(), List.of(), List.of(), List.of(),
+                                List.of(), List.of(), List.of()), null, memoryOnly, null, null, null, null,
+                        memoryOnly ? null : DEEPL_PROFILE, null, workspace));
+        return created.planId();
+    }
+
+    private static String row(String dataset, String key, String id, String parent, String text) {
+        return "{\"datasetId\": \"" + dataset + "\", \"rowKey\": \"" + key + "\", \"rubricId\": \"" + id + "\""
+                + (parent == null ? "" : ", \"parentId\": \"" + parent + "\"")
+                + ", \"chapterId\": 2, \"structure\": \"EXPLICIT_PARENT\", \"sourceLanguage\": \"en\","
+                + " \"sourceText\": \"" + text + "\"}";
+    }
+
+    private long singleRowPlan(String dataset) throws IOException {
+        return importAndPlan(dataset, row(dataset, "r1", "1", null, "Sleep"));
+    }
+
+    private RunOrchestrator.StartRequest startRequest(long planId) {
+        return new RunOrchestrator.StartRequest(planId, null, ProviderName.DEEPL, SETTINGS, "EUR:1.00", workspace);
+    }
+
+    private static OptIn optIn(RunOrchestrator.Started started) {
+        return new OptIn(ProviderName.DEEPL, started.planId(), started.planDigest(), EnumSet.of(Operation.TRANSLATE));
+    }
+
+    private void stubSuccess() {
+        server.stubFor(post(urlEqualTo("/v2/translate")).willReturn(okJson(
+                "{\"translations\":[{\"detected_source_language\":\"EN\",\"text\":\"Сон\","
+                        + "\"billed_characters\":5,\"model_type_used\":\"quality_optimized\"}]}")));
+    }
+
+    private List<String> rows(String sql) {
+        return TestImports.rowsUnchecked(workspace, sql);
+    }
+
+    private void execute(String sql) {
+        try {
+            TestImports.execute(workspace, sql);
+        } catch (SQLException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    @Test
+    void refusesUnknownPlanStaleDigestAndUnpermittedPlan() throws IOException {
+        Path input = data.resolve("denied.jsonl");
+        Files.writeString(input, row("denied", "r1", "1", null, "Sleep") + "\n");
+        TestImports.importService().importSnapshot(new ImportRequest("jsonl", "denied", input, workspace, null, null,
+                List.of()));
+        long deniedPlan = new PlanService(TestMemory.mutation(), TestMemory.STORAGE, new JsonProfileReader(),
+                new JsonReportCodec()).create(new PlanRequest("denied", null, new PlanRequest.Filters(false,
+                        List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), List.of()),
+                        null, false, null, null, null, null, DEEPL_PROFILE, null, workspace)).planId();
+        RunOrchestrator orchestrator = new RunOrchestrator(TestMemory.STORAGE, TestMemory.STORAGE,
+                TestMemory.STORAGE, factory(), new JsonProfileReader(), new JsonProviderSettingsReader(),
+                new JsonExecutionContextCodec(), credentials, TestImports.CLOCK);
+
+        assertThatThrownBy(() -> orchestrator.start(new RunOrchestrator.StartRequest(999, null, ProviderName.DEEPL,
+                SETTINGS, "EUR:1.00", workspace))).isInstanceOf(InvalidRequest.class)
+                .hasMessageContaining("unknown plan 999");
+        assertThatThrownBy(() -> orchestrator.start(new RunOrchestrator.StartRequest(deniedPlan, "b".repeat(64),
+                ProviderName.DEEPL, SETTINGS, "EUR:1.00", workspace))).isInstanceOf(InvalidRequest.class)
+                .hasMessageContaining("digest");
+        long allowedPlan = singleRowPlan("allowed");
+        assertThatThrownBy(() -> orchestrator.start(new RunOrchestrator.StartRequest(deniedPlan, null,
+                ProviderName.DEEPL, SETTINGS, "EUR:1.00", workspace))).isInstanceOf(InputRejected.class)
+                .hasMessageContaining("not dispatchable").hasMessageContaining("EXTERNAL_PROCESSING_NOT_PERMITTED");
+        assertThat(rows("SELECT count(*) FROM translation_run")).containsExactly("0");
+        assertThat(rows("SELECT count(*) FROM budget_reservation")).containsExactly("0");
+        assertThat(allowedPlan).isPositive();
+    }
+
+    @Test
+    void executionRefusesTamperedPlanBindingBeforeAnyDispatch() throws IOException {
+        long planId = singleRowPlan("tampered");
+        stubSuccess();
+        RunOrchestrator orchestrator = orchestrator();
+        RunOrchestrator.Started started = orchestrator.start(startRequest(planId));
+        execute("UPDATE translation_plan SET memory_revision = memory_revision + 1 WHERE plan_id = " + planId);
+
+        assertThatThrownBy(() -> orchestrator.execute(workspace, started.runId(), optIn(started)))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("memory revision");
+        assertThat(server.getAllServeEvents()).isEmpty();
+        assertThat(rows("SELECT state FROM work_item WHERE run_id = " + started.runId()))
+                .containsExactly("PENDING");
+    }
+
+    @Test
+    void successCommitsPreDispatchBeforeHttpAndPostResponseAtomically() throws IOException {
+        long planId = singleRowPlan("success");
+        stubSuccess();
+        RunOrchestrator orchestrator = orchestrator();
+        RunOrchestrator.Started started = orchestrator.start(startRequest(planId));
+
+        RunOrchestrator.ExecutionReport report = orchestrator.execute(workspace, started.runId(), optIn(started));
+
+        assertThat(report.state()).isEqualTo(RunState.COMPLETED);
+        assertThat(report.dispatched()).isEqualTo(1);
+        assertThat(report.succeeded()).isEqualTo(1);
+        assertThat(server.getAllServeEvents()).hasSize(1);
+        server.verify(1, postRequestedFor(urlEqualTo("/v2/translate")));
+        assertThat(observation.statesAtSend()).containsExactly("IN_FLIGHT|IN_FLIGHT");
+        assertThat(observation.reserveEventsAtSend()).containsExactly("1");
+        assertThat(rows("SELECT state FROM work_item WHERE run_id = " + started.runId()))
+                .containsExactly("SUCCEEDED");
+        assertThat(rows("SELECT state || '|' || contract_version || '|' || length(settings_fingerprint) || '|'"
+                + " || length(payload_digest) || '|' || reservation_id FROM translation_attempt WHERE run_id = "
+                + started.runId())).containsExactly("SUCCEEDED|deepl-translate-v1|64|64|run-" + started.runId());
+        assertThat(rows("SELECT reserved_amount_minor FROM usage_event WHERE run_id = " + started.runId()))
+                .containsExactly("500");
+        assertThat(rows("SELECT outstanding_minor || '|' || settled_minor || '|' || unresolved_minor"
+                + " FROM budget_ledger_projection WHERE reservation_id = '" + started.reservationId() + "'"))
+                .containsExactly("0|500|0");
+        assertThat(rows("SELECT origin || '|' || quality || '|' || provider || '|' || model_type || '|' ||"
+                + " length(settings_fingerprint) FROM translation_candidate WHERE run_id = " + started.runId()))
+                .containsExactly("PROVIDER|MACHINE_TRANSLATED|deepl|quality_optimized|64");
+        assertThat(rows("SELECT count(*) FROM active_translation WHERE run_id = " + started.runId()))
+                .containsExactly("1");
+        assertThat(rows("SELECT state FROM translation_run WHERE run_id = " + started.runId()))
+                .containsExactly("COMPLETED");
+    }
+
+    @Test
+    void preDispatchFaultRollsBackAndSendsNoRequest() throws IOException {
+        long planId = singleRowPlan("pre-fault");
+        stubSuccess();
+        FaultingExecutionStorage storage = new FaultingExecutionStorage(TestMemory.STORAGE);
+        RunOrchestrator orchestrator = orchestrator(storage);
+        RunOrchestrator.Started started = orchestrator.start(startRequest(planId));
+        storage.resetCalls();
+        storage.failCallAfterBody(2);
+
+        assertThatThrownBy(() -> orchestrator.execute(workspace, started.runId(), optIn(started)))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("injected failure");
+
+        assertThat(server.getAllServeEvents()).isEmpty();
+        assertThat(rows("SELECT state FROM work_item WHERE run_id = " + started.runId()))
+                .containsExactly("PENDING");
+        assertThat(rows("SELECT count(*) FROM translation_attempt")).containsExactly("0");
+        assertThat(rows("SELECT count(*) FROM accounting_event")).containsExactly("0");
+        assertThat(rows("SELECT outstanding_minor || '|' || settled_minor FROM budget_ledger_projection"))
+                .containsExactly("0|0");
+    }
+
+    @Test
+    void postResponseFaultRollsBackEverythingAndNeverRetriesAmbiguousState() throws IOException {
+        long planId = singleRowPlan("post-fault");
+        stubSuccess();
+        FaultingExecutionStorage storage = new FaultingExecutionStorage(TestMemory.STORAGE);
+        RunOrchestrator orchestrator = orchestrator(storage);
+        RunOrchestrator.Started started = orchestrator.start(startRequest(planId));
+        storage.resetCalls();
+        storage.failCallAfterBody(3);
+
+        assertThatThrownBy(() -> orchestrator.execute(workspace, started.runId(), optIn(started)))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("injected failure");
+
+        assertThat(server.getAllServeEvents()).hasSize(1);
+        assertThat(rows("SELECT state FROM work_item WHERE run_id = " + started.runId()))
+                .containsExactly("IN_FLIGHT");
+        assertThat(rows("SELECT state FROM translation_attempt WHERE run_id = " + started.runId()))
+                .containsExactly("IN_FLIGHT");
+        assertThat(rows("SELECT outstanding_minor || '|' || settled_minor || '|' || unresolved_minor"
+                + " FROM budget_ledger_projection")).containsExactly("500|0|0");
+        assertThat(rows("SELECT count(*) FROM usage_event")).containsExactly("0");
+        assertThat(rows("SELECT count(*) FROM translation_candidate")).containsExactly("0");
+        assertThat(rows("SELECT count(*) FROM active_translation")).containsExactly("0");
+        assertThat(rows("SELECT group_concat(kind, ',') FROM accounting_event")).containsExactly("RESERVE");
+
+        storage.clearFaults();
+        RunOrchestrator.ExecutionReport resumed = orchestrator.execute(workspace, started.runId(), optIn(started));
+        assertThat(resumed.dispatched()).isZero();
+        assertThat(server.getAllServeEvents()).hasSize(1);
+        assertThat(rows("SELECT state FROM work_item WHERE run_id = " + started.runId()))
+                .containsExactly("IN_FLIGHT");
+    }
+
+    @Test
+    void publicationMembershipAndReservationCommitTogetherOrRollBack() throws IOException {
+        long planId = singleRowPlan("publish");
+        stubSuccess();
+        FaultingExecutionStorage membership = new FaultingExecutionStorage(TestMemory.STORAGE);
+        membership.beforeCall(1, () -> {
+            try {
+                TestImports.execute(workspace, "DELETE FROM work_item WHERE rowid IN (SELECT w.rowid FROM work_item w"
+                        + " JOIN translation_run r ON r.run_id = w.run_id WHERE r.status = 'STAGING')");
+            } catch (SQLException e) {
+                throw new IllegalStateException(e);
+            }
+        });
+        RunOrchestrator first = orchestrator(membership);
+        assertThatThrownBy(() -> first.start(startRequest(planId)))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("membership");
+        assertThat(rows("SELECT count(*) FROM translation_run WHERE status = 'PUBLISHED'")).containsExactly("0");
+        assertThat(rows("SELECT count(*) FROM budget_reservation")).containsExactly("0");
+
+        execute("DELETE FROM work_item");
+        execute("DELETE FROM translation_run");
+        FaultingExecutionStorage publication = new FaultingExecutionStorage(TestMemory.STORAGE);
+        publication.failCallAfterBody(1);
+        RunOrchestrator second = orchestrator(publication);
+        assertThatThrownBy(() -> second.start(startRequest(planId)))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("injected failure");
+        assertThat(rows("SELECT status FROM translation_run")).containsExactly("STAGING");
+        assertThat(rows("SELECT count(*) FROM budget_reservation")).containsExactly("0");
+    }
+
+    @Test
+    void duplicateOutcomeReplayIsIdempotentAndConflictingReplayChangesNothing() throws IOException {
+        long planId = singleRowPlan("replay");
+        stubSuccess();
+        RunOrchestrator orchestrator = orchestrator();
+        RunOrchestrator.Started started = orchestrator.start(startRequest(planId));
+        orchestrator.execute(workspace, started.runId(), optIn(started));
+        AttemptRef ref = new AttemptRef(started.runId(), 1, 1, Operation.TRANSLATE);
+        List<String> candidateBefore = rows("SELECT * FROM translation_candidate ORDER BY candidate_id");
+        List<String> selectionBefore = rows("SELECT * FROM active_translation ORDER BY sequence");
+
+        ProviderOutcome.Translated replay = (ProviderOutcome.Translated) observation.lastOutcome();
+        RunOrchestrator.OutcomeReport report = orchestrator.persistOutcome(workspace, ref, replay);
+        assertThat(report.alreadyReconciled()).isTrue();
+        assertThat(report.runState()).isEqualTo(RunState.COMPLETED);
+        assertThat(rows("SELECT * FROM translation_candidate ORDER BY candidate_id")).isEqualTo(candidateBefore);
+        assertThat(rows("SELECT * FROM active_translation ORDER BY sequence")).isEqualTo(selectionBefore);
+        assertThat(server.getAllServeEvents()).hasSize(1);
+
+        ProviderOutcome.Translated conflicting = new ProviderOutcome.Translated(replay.meta(),
+                java.util.Map.of(replay.translations().keySet().iterator().next(), "Другой перевод"), replay.usage(),
+                List.of());
+        assertThatThrownBy(() -> orchestrator.persistOutcome(workspace, ref, conflicting))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("conflicting candidate");
+        ProviderOutcome.Failed conflictingOutcome = new ProviderOutcome.Failed(replay.meta(), FailureKind.REJECTED,
+                "HTTP_400", null, ProviderUsage.UNKNOWN);
+        assertThatThrownBy(() -> orchestrator.persistOutcome(workspace, ref, conflictingOutcome))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("conflicting repeated usage outcome");
+        assertThat(rows("SELECT * FROM translation_candidate ORDER BY candidate_id")).isEqualTo(candidateBefore);
+        assertThat(rows("SELECT * FROM active_translation ORDER BY sequence")).isEqualTo(selectionBefore);
+        assertThat(rows("SELECT count(*) FROM usage_event")).containsExactly("1");
+    }
+
+    @Test
+    void conflictingSelectionReplayIsRefusedWithoutCandidateOrSelectionChanges() throws IOException {
+        long planId = singleRowPlan("selection-conflict");
+        stubSuccess();
+        RunOrchestrator orchestrator = orchestrator();
+        RunOrchestrator.Started started = orchestrator.start(startRequest(planId));
+        orchestrator.execute(workspace, started.runId(), optIn(started));
+        AttemptRef ref = new AttemptRef(started.runId(), 1, 1, Operation.TRANSLATE);
+        ProviderOutcome.Translated replay = (ProviderOutcome.Translated) observation.lastOutcome();
+        List<String> candidateBefore = rows("SELECT * FROM translation_candidate ORDER BY candidate_id");
+        execute("UPDATE active_translation SET candidate_id = NULL WHERE run_id = " + started.runId());
+        List<String> selectionBefore = rows("SELECT * FROM active_translation ORDER BY sequence");
+
+        assertThatThrownBy(() -> orchestrator.persistOutcome(workspace, ref, replay))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("conflicting selection");
+
+        assertThat(rows("SELECT * FROM translation_candidate ORDER BY candidate_id")).isEqualTo(candidateBefore);
+        assertThat(rows("SELECT * FROM active_translation ORDER BY sequence")).isEqualTo(selectionBefore);
+    }
+
+    @Test
+    void completedRunMayContainSuccessfulAndFailedItemsWhileUnresolvedBlocksCompletion() throws IOException {
+        long twoRows = importAndPlan("completion", row("completion", "r1", "1", null, "Root"),
+                row("completion", "r2", "2", "1", "Child"));
+        server.stubFor(post(urlEqualTo("/v2/translate")).withRequestBody(containing("\"text\":[\"Root\"]"))
+                .willReturn(okJson("{\"translations\":[{\"detected_source_language\":\"EN\",\"text\":\"Корень\","
+                        + "\"billed_characters\":4,\"model_type_used\":\"quality_optimized\"}]}")));
+        server.stubFor(post(urlEqualTo("/v2/translate")).withRequestBody(containing("\"text\":[\"Child\"]"))
+                .willReturn(okJson("{\"translations\":[{\"detected_source_language\":\"EN\",\"text\":\"\","
+                        + "\"billed_characters\":5,\"model_type_used\":\"quality_optimized\"}]}")));
+        RunOrchestrator orchestrator = orchestrator();
+        RunOrchestrator.Started started = orchestrator.start(startRequest(twoRows));
+
+        RunOrchestrator.ExecutionReport report = orchestrator.execute(workspace, started.runId(), optIn(started));
+
+        assertThat(report.state()).isEqualTo(RunState.COMPLETED);
+        assertThat(report.dispatched()).isEqualTo(2);
+        assertThat(report.succeeded()).isEqualTo(1);
+        assertThat(report.failed()).isEqualTo(1);
+        assertThat(server.getAllServeEvents()).hasSize(2);
+        assertThat(rows("SELECT state FROM work_item WHERE run_id = " + started.runId() + " ORDER BY position"))
+                .containsExactly("SUCCEEDED", "FAILED");
+        assertThat(rows("SELECT terminal_reason FROM work_item WHERE run_id = " + started.runId()
+                + " ORDER BY position")).containsExactly("null", "INVALID_OUTPUT");
+        assertThat(rows("SELECT settled_minor FROM budget_ledger_projection")).containsExactly("900");
+    }
+
+    @Test
+    void ambiguousOutcomeHoldsChargeAndLeavesRunUnresolvedWithoutRetry() throws IOException {
+        long planId = singleRowPlan("ambiguous");
+        server.stubFor(post(urlEqualTo("/v2/translate")).willReturn(com.github.tomakehurst.wiremock.client.WireMock
+                .aResponse().withStatus(500).withBody("{\"message\":\"busy\"}")));
+        RunOrchestrator orchestrator = orchestrator();
+        RunOrchestrator.Started started = orchestrator.start(startRequest(planId));
+
+        RunOrchestrator.ExecutionReport report = orchestrator.execute(workspace, started.runId(), optIn(started));
+
+        assertThat(report.state()).isEqualTo(RunState.UNRESOLVED);
+        assertThat(report.unresolved()).isEqualTo(1);
+        assertThat(server.getAllServeEvents()).hasSize(1);
+        assertThat(rows("SELECT state FROM work_item WHERE run_id = " + started.runId()))
+                .containsExactly("UNRESOLVED");
+        assertThat(rows("SELECT state FROM translation_attempt WHERE run_id = " + started.runId()))
+                .containsExactly("UNRESOLVED");
+        assertThat(rows("SELECT unresolved_minor || '|' || outstanding_minor FROM budget_ledger_projection"))
+                .containsExactly("500|0");
+
+        RunOrchestrator.ExecutionReport again = orchestrator.execute(workspace, started.runId(), optIn(started));
+        assertThat(again.dispatched()).isZero();
+        assertThat(again.state()).isEqualTo(RunState.UNRESOLVED);
+        assertThat(server.getAllServeEvents()).hasSize(1);
+    }
+
+    @Test
+    void unauthorizedAndExhaustedRequestsAreRefusedBeforeAnyByte() throws IOException {
+        long planId = singleRowPlan("refusal");
+        stubSuccess();
+        RunOrchestrator orchestrator = orchestrator();
+        RunOrchestrator.Started started = orchestrator.start(startRequest(planId));
+
+        RunOrchestrator.ExecutionReport unauthorized = orchestrator.execute(workspace, started.runId(), null);
+        assertThat(unauthorized.dispatched()).isZero();
+        assertThat(server.getAllServeEvents()).isEmpty();
+        assertThat(rows("SELECT state || '|' || terminal_reason FROM work_item WHERE run_id = "
+                + started.runId())).containsExactly("FAILED|NO_OPT_IN");
+        assertThat(rows("SELECT outstanding_minor FROM budget_ledger_projection")).containsExactly("0");
+    }
+
+    @Test
+    void reservationExhaustedBeforeDispatchRecordsReasonAndKeepsReservationUnchanged() throws IOException {
+        long planId = singleRowPlan("exhausted");
+        stubSuccess();
+        RunOrchestrator orchestrator = orchestrator();
+        RunOrchestrator.Started started = orchestrator.start(new RunOrchestrator.StartRequest(planId, null,
+                ProviderName.DEEPL, SETTINGS, "EUR:0.000001", workspace));
+
+        RunOrchestrator.ExecutionReport report = orchestrator.execute(workspace, started.runId(), optIn(started));
+
+        assertThat(report.dispatched()).isZero();
+        assertThat(server.getAllServeEvents()).isEmpty();
+        assertThat(rows("SELECT state || '|' || terminal_reason FROM work_item WHERE run_id = "
+                + started.runId())).containsExactly("FAILED|RESERVATION_EXHAUSTED");
+        assertThat(rows("SELECT count(*) FROM translation_attempt")).containsExactly("0");
+        assertThat(rows("SELECT count(*) FROM accounting_event")).containsExactly("0");
+        assertThat(rows("SELECT outstanding_minor || '|' || settled_minor || '|' || unresolved_minor"
+                + " FROM budget_ledger_projection")).containsExactly("0|0|0");
+        assertThat(report.state()).isEqualTo(RunState.COMPLETED);
+    }
+
+    @Test
+    void memoryOnlyRunCreatesNoReservationAndDispatchesNothing() throws IOException {
+        long planId = importAndPlan("memory", Boolean.TRUE, row("memory", "r1", "1", null, "Sleep"));
+        RunOrchestrator orchestrator = orchestrator(TestMemory.STORAGE);
+        RunOrchestrator.Started started = orchestrator.start(new RunOrchestrator.StartRequest(planId, null,
+                ProviderName.MOCK, null, null, workspace));
+
+        assertThat(started.reservationId()).isNull();
+        assertThat(rows("SELECT count(*) FROM budget_reservation")).containsExactly("0");
+        assertThat(rows("SELECT state FROM translation_run WHERE run_id = " + started.runId()))
+                .containsExactly("ACTIVE");
+        RunOrchestrator.ExecutionReport report = orchestrator.execute(workspace, started.runId(),
+                new OptIn(ProviderName.MOCK, started.planId(), started.planDigest(), EnumSet.noneOf(Operation.class)));
+        assertThat(report.dispatched()).isZero();
+        assertThat(server.getAllServeEvents()).isEmpty();
+        assertThat(rows("SELECT state FROM work_item WHERE run_id = " + started.runId()))
+                .containsExactly("PENDING");
+    }
+
+    @Test
+    void mockDispatchRecordsMockCandidateWithoutExternalRequest() throws IOException {
+        long planId = singleRowPlan("mock");
+        RunOrchestrator orchestrator = orchestrator();
+        RunOrchestrator.Started started = orchestrator.start(new RunOrchestrator.StartRequest(planId, null,
+                ProviderName.MOCK, null, "EUR:1.00", workspace));
+        OptIn optIn = new OptIn(ProviderName.MOCK, started.planId(), started.planDigest(),
+                EnumSet.of(Operation.TRANSLATE));
+
+        RunOrchestrator.ExecutionReport report = orchestrator.execute(workspace, started.runId(), optIn);
+
+        assertThat(report.state()).isEqualTo(RunState.COMPLETED);
+        assertThat(server.getAllServeEvents()).isEmpty();
+        assertThat(rows("SELECT origin || '|' || quality || '|' || provider FROM translation_candidate"
+                + " WHERE run_id = " + started.runId())).containsExactly("MOCK|MACHINE_TRANSLATED|mock");
+        assertThat(rows("SELECT outstanding_minor || '|' || settled_minor || '|' || unresolved_minor"
+                + " FROM budget_ledger_projection")).containsExactly("0|0|0");
+    }
+
+    private static final class Observation {
+
+        private final List<String> statesAtSend = new java.util.ArrayList<>();
+        private final List<String> reserveEventsAtSend = new java.util.ArrayList<>();
+        private ProviderOutcome lastOutcome;
+
+        List<String> statesAtSend() {
+            return statesAtSend;
+        }
+
+        List<String> reserveEventsAtSend() {
+            return reserveEventsAtSend;
+        }
+
+        ProviderOutcome lastOutcome() {
+            return lastOutcome;
+        }
+    }
+
+    /** Counts HTTP requests and records committed database state at send time. */
+    private static final class ObservingProvider implements TranslationProvider {
+
+        private final TranslationProvider delegate;
+        private final Path workspace;
+        private final Observation observation;
+
+        ObservingProvider(TranslationProvider delegate, Path workspace, Observation observation) {
+            this.delegate = delegate;
+            this.workspace = workspace;
+            this.observation = observation;
+        }
+
+        @Override
+        public ProviderContract contract() {
+            return delegate.contract();
+        }
+
+        @Override
+        public ProviderSettings settings() {
+            return delegate.settings();
+        }
+
+        @Override
+        public String settingsFingerprint() {
+            return delegate.settingsFingerprint();
+        }
+
+        @Override
+        public long measure(ProviderRequest request) {
+            return delegate.measure(request);
+        }
+
+        @Override
+        public PreparedRequest prepare(ProviderRequest request, VerifiedGlossary glossary) {
+            return delegate.prepare(request, glossary);
+        }
+
+        @Override
+        public ProviderOutcome send(PreparedRequest prepared, ConsumedPermit permit) {
+            observation.statesAtSend.add(TestImports.rowsUnchecked(workspace,
+                    "SELECT (SELECT state FROM work_item ORDER BY position LIMIT 1) || '|' ||"
+                            + " (SELECT state FROM translation_attempt ORDER BY position, sequence LIMIT 1)")
+                    .getFirst());
+            observation.reserveEventsAtSend.add(TestImports.rowsUnchecked(workspace,
+                    "SELECT count(*) FROM accounting_event WHERE kind = 'RESERVE'").getFirst());
+            observation.lastOutcome = delegate.send(prepared, permit);
+            return observation.lastOutcome;
+        }
+    }
+
+    /** Injects a rollback-inducing failure or a staged-state corruption into an execution transaction. */
+    private static final class FaultingExecutionStorage implements ExecutionStorage {
+
+        private final ExecutionStorage delegate;
+        private int failCall = -1;
+        private int beforeCall = -1;
+        private Runnable beforeAction;
+        private int calls;
+
+        FaultingExecutionStorage(ExecutionStorage delegate) {
+            this.delegate = delegate;
+        }
+
+        void failCallAfterBody(int call) {
+            this.failCall = call;
+        }
+
+        void beforeCall(int call, Runnable action) {
+            this.beforeCall = call;
+            this.beforeAction = action;
+        }
+
+        void clearFaults() {
+            failCall = -1;
+            beforeCall = -1;
+            beforeAction = null;
+        }
+
+        void resetCalls() {
+            calls = 0;
+        }
+
+        @Override
+        public <T> T inExecutionTransaction(Path workspace, Transaction<T> work) {
+            int call = ++calls;
+            if (call == beforeCall && beforeAction != null) {
+                beforeAction.run();
+            }
+            return delegate.inExecutionTransaction(workspace, transaction -> {
+                T result = work.run(transaction);
+                if (call == failCall) {
+                    throw new IllegalStateException("injected failure after transaction body");
+                }
+                return result;
+            });
+        }
+    }
+}

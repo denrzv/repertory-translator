@@ -119,12 +119,17 @@ public final class UsageReconciler {
         if (binding.provider() != meta.provider()) {
             throw new IllegalArgumentException("the outcome provider does not match the persisted run binding");
         }
-        if (!binding.contractVersion().equals(meta.contractVersion())) {
-            throw new IllegalArgumentException("the outcome contract version does not match the persisted run binding");
-        }
-        if (!binding.settingsFingerprint().equals(meta.settingsFingerprint())) {
+        if (!state.contractVersion().equals(meta.contractVersion())) {
             throw new IllegalArgumentException(
-                    "the outcome settings fingerprint does not match the persisted run binding");
+                    "the outcome contract version does not match the persisted attempt binding");
+        }
+        if (!state.settingsFingerprint().equals(meta.settingsFingerprint())) {
+            throw new IllegalArgumentException(
+                    "the outcome settings fingerprint does not match the persisted attempt binding");
+        }
+        if (!state.payloadDigest().equals(meta.payloadDigest())) {
+            throw new IllegalArgumentException(
+                    "the outcome prepared-payload digest does not match the persisted attempt binding");
         }
     }
 

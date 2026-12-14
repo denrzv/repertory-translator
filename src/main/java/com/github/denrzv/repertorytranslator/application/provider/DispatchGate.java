@@ -1,5 +1,6 @@
 package com.github.denrzv.repertorytranslator.application.provider;
 
+import com.github.denrzv.repertorytranslator.domain.execution.ExecutionContextContent;
 import com.github.denrzv.repertorytranslator.domain.provider.Authorized;
 import com.github.denrzv.repertorytranslator.domain.provider.BudgetReservation;
 import com.github.denrzv.repertorytranslator.domain.provider.DispatchPermit;
@@ -18,14 +19,15 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 
 /**
- * The fail-closed dispatch gate (design D9). It derives every payload itself from the stored plan, evaluates all
- * eight conditions, reports every failing one, consumes the reservation last and only when nothing else fails, and
- * registers each permit it issues for single use. It is the only creator of {@link DispatchPermit} and
- * {@link Authorized}.
+ * The fail-closed dispatch gate (design D9). It derives every payload itself from the stored plan or the immutable
+ * execution context, evaluates the conditions from current workspace reads, consumes the reservation last and only
+ * when nothing else fails, and registers each permit it issues for single use. It is the only creator of
+ * {@link DispatchPermit} and {@link Authorized}.
  */
 public final class DispatchGate {
 
@@ -37,9 +39,7 @@ public final class DispatchGate {
         }
     }
 
-    private record Derived(ProviderRequest request, PreparedRequest prepared) {
-    }
-
+    private final ExecutionContextContent executionContext;
     private final PlanContextSource contexts;
     private final ProviderBinding binding;
     private final CredentialSource credentials;
@@ -50,13 +50,24 @@ public final class DispatchGate {
 
     public DispatchGate(PlanContextSource contexts, ProviderBinding binding, CredentialSource credentials,
             ReservationLedger ledger, PermitRegistry registry, Clock clock, DispatchSettings dispatch) {
-        this.contexts = contexts;
-        this.binding = binding;
-        this.credentials = credentials;
-        this.ledger = ledger;
-        this.registry = registry;
-        this.clock = clock;
-        this.dispatch = dispatch;
+        this(null, contexts, binding, credentials, ledger, registry, clock, dispatch);
+    }
+
+    /**
+     * An execution-context gate: requests come from the immutable context built once, and current authorization
+     * evaluates only the request's own items, transmitted hints and glossary entries.
+     */
+    public DispatchGate(ExecutionContextContent executionContext, PlanContextSource contexts, ProviderBinding binding,
+            CredentialSource credentials, ReservationLedger ledger, PermitRegistry registry, Clock clock,
+            DispatchSettings dispatch) {
+        this.executionContext = executionContext;
+        this.contexts = Objects.requireNonNull(contexts, "contexts");
+        this.binding = Objects.requireNonNull(binding, "binding");
+        this.credentials = Objects.requireNonNull(credentials, "credentials");
+        this.ledger = Objects.requireNonNull(ledger, "ledger");
+        this.registry = Objects.requireNonNull(registry, "registry");
+        this.clock = Objects.requireNonNull(clock, "clock");
+        this.dispatch = Objects.requireNonNull(dispatch, "dispatch");
     }
 
     public ProviderName provider() {
@@ -64,23 +75,74 @@ public final class DispatchGate {
     }
 
     public Decision authorize(AuthorizationRequest request) {
+        Objects.requireNonNull(request, "request");
+        if (executionContext != null) {
+            return authorizeFromExecutionContext(request);
+        }
         Optional<PlanDispatchContext> loaded = contexts.load(request.planId());
         if (loaded.isEmpty()) {
             return refuse(List.of(new Refusal(RefusalReason.UNKNOWN_PLAN, "plan " + request.planId())));
         }
         PlanDispatchContext context = loaded.get();
+        Optional<ProviderRequest> built = new RequestBuilder(binding.translation()).build(context)
+                .request(request.requestId());
+        return decide(context, request, built);
+    }
+
+    private Decision authorizeFromExecutionContext(AuthorizationRequest request) {
+        if (request.planId() != executionContext.planId()) {
+            return refuse(List.of(new Refusal(RefusalReason.UNKNOWN_PLAN, "plan " + request.planId())));
+        }
+        Optional<ProviderRequest> built = executionContext.request(request.requestId());
+        List<Integer> positions = built.map(DispatchGate::positions).orElse(List.of());
+        Optional<PlanDispatchContext> loaded = contexts.load(executionContext.planId(), positions);
+        if (loaded.isEmpty()) {
+            return refuse(List.of(new Refusal(RefusalReason.UNKNOWN_PLAN, "plan " + request.planId())));
+        }
+        PlanDispatchContext context = loaded.get();
+        if (!context.plan().planDigest().equals(executionContext.planDigest())) {
+            return refuse(List.of(new Refusal(RefusalReason.PLAN_DIGEST_MISMATCH, "execution context plan")));
+        }
+        return decide(context, request, built);
+    }
+
+    private Decision decide(PlanDispatchContext context, AuthorizationRequest request,
+            Optional<ProviderRequest> built) {
         List<Refusal> refusals = new ArrayList<>();
         if (!context.plan().planDigest().equals(request.expectedPlanDigest())) {
             refusals.add(Refusal.of(RefusalReason.PLAN_DIGEST_MISMATCH));
         }
-        Derived derived = derive(context, request, refusals);
-        refusals.addAll(conditions(context, request.operation(), request.optIn(), derived.request()));
-        ReservationEstimate estimate = estimate(context, request.operation(), derived.prepared(), refusals);
+        ProviderRequest providerRequest = built.orElse(null);
+        if (providerRequest == null) {
+            refusals.add(Refusal.of(RefusalReason.UNKNOWN_REQUEST));
+        }
+        PreparedRequest prepared = providerRequest == null ? null : prepare(request, providerRequest, refusals);
+        checkPrepared(request, prepared, refusals);
+        refusals.addAll(conditions(context, request.operation(), request.optIn(), providerRequest));
+        ReservationEstimate estimate = estimate(context, request.operation(), prepared, refusals);
         reserve(context, request, estimate, refusals);
         if (!refusals.isEmpty()) {
             return refuse(refusals);
         }
-        return new Decision(issue(context, request, derived.prepared(), estimate), null);
+        return new Decision(issue(context, request, prepared, estimate), null);
+    }
+
+    private static void checkPrepared(AuthorizationRequest request, PreparedRequest prepared,
+            List<Refusal> refusals) {
+        if (prepared == null) {
+            return;
+        }
+        if (request.callerPrepared() != null
+                && !prepared.payloadDigest().equals(request.callerPrepared().recomputeDigest())) {
+            refusals.add(Refusal.of(RefusalReason.PAYLOAD_PROVENANCE_MISMATCH));
+        }
+        if (prepared.exceedsLimit()) {
+            refusals.add(new Refusal(RefusalReason.REQUEST_TOO_LARGE, prepared.bodyBytes() + " bytes"));
+        }
+    }
+
+    private static List<Integer> positions(ProviderRequest request) {
+        return request.items().stream().flatMap(item -> item.planPositions().stream()).distinct().sorted().toList();
     }
 
     /**
@@ -89,6 +151,13 @@ public final class DispatchGate {
      */
     public List<Refusal> revalidate(Authorized authorized) {
         DispatchPermit permit = authorized.permit();
+        if (executionContext != null) {
+            Optional<ProviderRequest> built = executionContext.request(permit.requestId());
+            List<Integer> positions = built.map(DispatchGate::positions).orElse(List.of());
+            return contexts.load(permit.planId(), positions)
+                    .map(c -> conditions(c, permit.operation(), authorized.optIn(), built.orElse(null)))
+                    .orElse(List.of(new Refusal(RefusalReason.UNKNOWN_PLAN, "plan " + permit.planId())));
+        }
         return contexts.load(permit.planId())
                 .map(c -> conditions(c, permit.operation(), authorized.optIn(), authorized.prepared().request()))
                 .orElse(List.of(new Refusal(RefusalReason.UNKNOWN_PLAN, "plan " + permit.planId())));
@@ -122,24 +191,6 @@ public final class DispatchGate {
                     !create && !item.hints().isEmpty()));
         }
         return problems;
-    }
-
-    private Derived derive(PlanDispatchContext context, AuthorizationRequest request, List<Refusal> refusals) {
-        Optional<ProviderRequest> built = new RequestBuilder(binding.translation()).build(context)
-                .request(request.requestId());
-        if (built.isEmpty()) {
-            refusals.add(Refusal.of(RefusalReason.UNKNOWN_REQUEST));
-            return new Derived(null, null);
-        }
-        PreparedRequest prepared = prepare(request, built.get(), refusals);
-        if (prepared != null && request.callerPrepared() != null
-                && !prepared.payloadDigest().equals(request.callerPrepared().recomputeDigest())) {
-            refusals.add(Refusal.of(RefusalReason.PAYLOAD_PROVENANCE_MISMATCH));
-        }
-        if (prepared != null && prepared.exceedsLimit()) {
-            refusals.add(new Refusal(RefusalReason.REQUEST_TOO_LARGE, prepared.bodyBytes() + " bytes"));
-        }
-        return new Derived(built.get(), prepared);
     }
 
     private PreparedRequest prepare(AuthorizationRequest request, ProviderRequest built, List<Refusal> refusals) {

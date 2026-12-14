@@ -63,9 +63,10 @@ final class SqliteReservationLedger implements ReservationLedger {
             + " FROM accounting_event WHERE attempt_run_id = ? AND attempt_position = ? AND attempt_sequence = ?"
             + " AND attempt_operation = ? AND reservation_id = ? ORDER BY sequence";
     private static final String SELECT_ATTEMPT = "SELECT a.request_id, a.operation, a.reservation_id,"
-            + " a.reserved_amount_minor, r.plan_id, r.plan_digest, r.provider, r.contract_version,"
-            + " r.settings_fingerprint, r.settings_json, r.profile_digest, p.plan_digest, p.profile_sha256,"
-            + " p.profile_json, p.status FROM translation_attempt a JOIN translation_run r ON r.run_id = a.run_id"
+            + " a.reserved_amount_minor, a.contract_version, a.settings_fingerprint, a.payload_digest,"
+            + " r.plan_id, r.plan_digest, r.provider, r.contract_version, r.settings_fingerprint, r.settings_json,"
+            + " r.profile_digest, p.plan_digest, p.profile_sha256, p.profile_json, p.status"
+            + " FROM translation_attempt a JOIN translation_run r ON r.run_id = a.run_id"
             + " JOIN translation_plan p ON p.plan_id = r.plan_id WHERE a.run_id = ? AND a.position = ?"
             + " AND a.sequence = ? AND a.operation = ?";
     private static final String SELECT_USAGE = "SELECT sequence, request_id, provider, contract_version,"
@@ -91,6 +92,7 @@ final class SqliteReservationLedger implements ReservationLedger {
     }
 
     private record AttemptRow(String requestId, Operation operation, String reservationId, Long reservedAmountMinor,
+            String attemptContractVersion, String attemptSettingsFingerprint, String payloadDigest,
             long planId, String planDigest, String provider, String contractVersion, String settingsFingerprint,
             String settingsJson, String profileDigest, String planProfileSha256, String planProfileJson) {
 
@@ -219,8 +221,9 @@ final class SqliteReservationLedger implements ReservationLedger {
             if (attempt.reservedAmountMinor() != null) {
                 throw new IllegalStateException("attempt " + attemptRef + " has an amount without a reservation");
             }
-            return new AttemptAccounting(attemptRef, attempt.requestId(), attempt.operation(), runBinding(attempt),
-                    null, null, null, Phase.NONE, null, null, false);
+            return new AttemptAccounting(attemptRef, attempt.requestId(), attempt.operation(),
+                    attempt.attemptContractVersion(), attempt.attemptSettingsFingerprint(), attempt.payloadDigest(),
+                    runBinding(attempt), null, null, null, Phase.NONE, null, null, false);
         }
         return toAccounting(attemptRef, transition(attemptRef, reservationId, attempt));
     }
@@ -407,7 +410,8 @@ final class SqliteReservationLedger implements ReservationLedger {
         Money reserved = attempt.reservedAmountMinor() == null ? null
                 : MoneyRules.fromMinor(attempt.reservedAmountMinor(), reservation.currency());
         PhaseData phase = transition.phase();
-        return new AttemptAccounting(ref, attempt.requestId(), ref.operation(), runBinding(attempt),
+        return new AttemptAccounting(ref, attempt.requestId(), ref.operation(), attempt.attemptContractVersion(),
+                attempt.attemptSettingsFingerprint(), attempt.payloadDigest(), runBinding(attempt),
                 reservation.reservationId(), reserved, reservation.currency(), phase.phase(), phase.settledCost(),
                 phase.heldAmount(), phase.ownerSettled());
     }
@@ -729,15 +733,16 @@ final class SqliteReservationLedger implements ReservationLedger {
                 if (!r.next()) {
                     throw new IllegalArgumentException("unknown attempt " + ref);
                 }
-                String runPlanDigest = r.getString(6);
-                String planDigest = r.getString(12);
-                String planStatus = r.getString(15);
+                String runPlanDigest = r.getString(9);
+                String planDigest = r.getString(15);
+                String planStatus = r.getString(18);
                 if (!runPlanDigest.equals(planDigest) || !"PUBLISHED".equals(planStatus)) {
                     throw new IllegalStateException("attempt run is not bound to its published plan");
                 }
                 return new AttemptRow(r.getString(1), Operation.valueOf(r.getString(2)), r.getString(3),
-                        Values.readLong(r, 4), r.getLong(5), runPlanDigest, r.getString(7), r.getString(8),
-                        r.getString(9), r.getString(10), r.getString(11), r.getString(13), r.getString(14));
+                        Values.readLong(r, 4), r.getString(5), r.getString(6), r.getString(7), r.getLong(8),
+                        runPlanDigest, r.getString(10), r.getString(11), r.getString(12), r.getString(13),
+                        r.getString(14), r.getString(16), r.getString(17));
             }
         } catch (SQLException e) {
             throw new IllegalStateException("cannot read attempt " + ref, e);
