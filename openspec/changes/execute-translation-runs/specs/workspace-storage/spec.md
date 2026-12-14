@@ -1,0 +1,60 @@
+# Spec Delta
+
+## MODIFIED Requirements
+
+### Requirement: Shared mutation lifecycle
+Every mutating command (`import`, `memory build`, `memory import`, `memory evidence`, `memory policy set`, `glossary approve`, `glossary retire`, `plan create`, `run start`, `run resume`, `run rollback`) SHALL: check input and output paths; acquire the workspace lock; create (only where allowed) or open the workspace; check and apply migrations; recover abandoned work; perform its writes; and publish in one final short transaction. Nothing SHALL be written before the lock is held.
+
+#### Scenario: Locked workspace refused by every mutating command
+- **GIVEN** a separate process holding the workspace lock
+- **WHEN** the user runs each mutating command against that workspace
+- **THEN** each exits with code 3, stating that the workspace is in use
+- **AND** the workspace database is byte-for-byte unchanged
+
+### Requirement: Unified recovery of abandoned work
+After acquiring the lock and before its own writes, every mutating command SHALL remove abandoned `STAGING` snapshots, `STAGING` memory revisions, `STAGING` plans and `STAGING` runs with their rows, and managed temporary files. Recovery SHALL delete only rows of a staging snapshot, revision, plan or run, checking the staging state in the deleting transaction, and SHALL never change a published snapshot, revision, plan or run.
+
+#### Scenario: Memory staging recovered by a snapshot import
+- **GIVEN** a memory build killed after committing a staged batch
+- **WHEN** the user runs `repertory import` into the workspace
+- **THEN** the staged memory revision and its rows are removed
+- **AND** every published memory revision is unchanged
+
+#### Scenario: Snapshot staging recovered by a memory command
+- **GIVEN** an import killed after committing a staged batch
+- **WHEN** the user runs `repertory memory policy set` on the workspace
+- **THEN** the staged snapshot and its rows are removed
+- **AND** every published snapshot is unchanged
+
+#### Scenario: Published work survives a later failure
+- **GIVEN** a memory import that published its revision and then failed before exiting
+- **WHEN** `repertory memory build` and `repertory import` run next
+- **THEN** the imported revision and its evidence are still published and unchanged
+
+#### Scenario: Plan staging recovered by another command
+- **GIVEN** a `plan create` killed after committing a staged batch of items
+- **WHEN** the user runs `repertory glossary approve` on the workspace
+- **THEN** the staged plan and its items are removed
+- **AND** every published plan, its items, every translation unit and every effective input are unchanged
+
+#### Scenario: Killed plan creation leaves no visible plan
+- **GIVEN** a `plan create` killed after committing a staged batch of items
+- **WHEN** the user runs `repertory plan list`
+- **THEN** the staged plan is not listed
+
+#### Scenario: Run staging recovered by another command
+- **GIVEN** a `run start` killed after committing a staged run and its work items
+- **WHEN** the user runs `repertory glossary approve` on the workspace
+- **THEN** the staged run and its rows are removed
+- **AND** every published run is unchanged
+
+## ADDED Requirements
+
+### Requirement: Run writes in short transactions
+Run creation, each attempt, candidate, usage event, reservation change and selection SHALL commit in its own short transaction. No transaction SHALL stay open while the application waits on a provider, and candidate, usage and checkpoint writes SHALL commit only after the HTTP exchange finished.
+
+#### Scenario: No transaction spans an HTTP call
+- **GIVEN** a run dispatching a request to a slow provider
+- **WHEN** the request is in flight
+- **THEN** no workspace transaction is open
+- **AND** the attempt, candidate and usage writes commit only after the response arrives
