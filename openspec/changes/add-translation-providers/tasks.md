@@ -45,7 +45,7 @@
   - the current approval of each transmitted glossary entry
 
   Read it from the workspace through a read-only query port with a SQLite implementation. Verify with SQLite-backed tests for "Snapshot with unknown rights", "Evidence rejected after planning" and "Glossary entry retired after planning".
-- [ ] 2.3 Verify that no request carries non-label data. A test builds every request of the synthetic plan fixture, whose rubrics have remedy links and grades, and asserts that no payload contains a remedy name, abbreviation, grade, native ID or row key ("Remedy data never transmitted").
+- [x] 2.3 Verify that no request carries non-label data. A test builds every request of the synthetic plan fixture, whose rubrics have remedy links and grades, and asserts that no payload contains a remedy name, abbreviation, grade, native ID or row key ("Remedy data never transmitted").
 
 ## 3. Dispatch gate and permits
 
@@ -165,8 +165,8 @@
   - "Replay after an ambiguous outcome" and "Concurrent replay" against a stub (exactly one request recorded)
 
   Run "Non-idempotent retry enabled in the JVM" and "Hostname verification disabled" in a forked surefire execution with those system properties.
-- [ ] 7.2 Verify injection safety. For each provider, a test sends "Injection-like source text" and markup-like labels and asserts they appear verbatim as data values, with instructions, schema and every other field byte-identical to a baseline request. A stub reply that echoes instructions passes or fails only on structure.
-- [ ] 7.3 Verify payload redaction. With debug logging captured, run the malformed, refused, redirect, `4xx` and `5xx` WireMock cases with sentinel source labels, keys, error bodies and `Location` values. Assert the log has the request ID, status and reason but no sentinel ("Malformed response at debug level", "Credentials from the environment only").
+- [x] 7.2 Verify injection safety. For each provider, a test sends "Injection-like source text" and markup-like labels and asserts they appear verbatim as data values, with instructions, schema and every other field byte-identical to a baseline request. A stub reply that echoes instructions passes or fails only on structure.
+- [x] 7.3 Verify payload redaction. With debug logging captured, run the malformed, refused, redirect, `4xx` and `5xx` WireMock cases with sentinel source labels, keys, error bodies and `Location` values. Assert the log has the request ID, status and reason but no sentinel ("Malformed response at debug level", "Credentials from the environment only").
 
 ## 8. Settings, catalog and CLI
 

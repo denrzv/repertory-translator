@@ -11,6 +11,7 @@ import com.github.denrzv.repertorytranslator.domain.planning.Strategy;
 import com.github.denrzv.repertorytranslator.domain.provider.ConsumedPermit;
 import com.github.denrzv.repertorytranslator.domain.provider.DeepLSettings;
 import com.github.denrzv.repertorytranslator.domain.provider.Destination;
+import com.github.denrzv.repertorytranslator.domain.provider.FailureKind;
 import com.github.denrzv.repertorytranslator.domain.provider.DispatchSettings;
 import com.github.denrzv.repertorytranslator.domain.provider.GlossaryEntrySet;
 import com.github.denrzv.repertorytranslator.domain.provider.Operation;
@@ -152,15 +153,22 @@ public final class DeepLProvider implements TranslationProvider {
         ProviderRequest request = prepared.request();
         ProviderUsage usage = usage(translations, request, ids);
         List<String> texts = translations.valueStream().map(t -> t.get(TEXT).stringValue()).toList();
-        return ProviderOutcome.positional(meta, request, texts, usage, warnings(translations, request));
+        ProviderOutcome outcome = ProviderOutcome.positional(meta, request, texts, usage,
+                warnings(translations, request));
+        if (outcome instanceof ProviderOutcome.Failed failed) {
+            logInvalid(prepared, failed.reason());
+        }
+        return outcome;
+    }
+
+    private static void logInvalid(PreparedRequest prepared, String reason) {
+        LOG.debug("request {} status 200: INVALID_OUTPUT {}", prepared.requestId(), reason);
     }
 
     private static ProviderOutcome invalid(ProviderOutcome.Meta meta, PreparedRequest prepared, String reason,
             ProviderUsage usage) {
-        LOG.debug("request {} status 200: INVALID_OUTPUT {}", prepared.requestId(), reason);
-        return new ProviderOutcome.Failed(meta,
-                com.github.denrzv.repertorytranslator.domain.provider.FailureKind.INVALID_OUTPUT, reason, null,
-                usage);
+        logInvalid(prepared, reason);
+        return new ProviderOutcome.Failed(meta, FailureKind.INVALID_OUTPUT, reason, null, usage);
     }
 
     private static ProviderUsage usage(JsonNode translations, ProviderRequest request, ProviderUsage ids) {
