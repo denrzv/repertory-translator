@@ -15,16 +15,22 @@ Reservations SHALL be persisted in the workspace, scoped to one plan ID and dige
 - **THEN** the reservation still exists with its balances intact
 
 ### Requirement: Ledger balances without double counting
-A reservation SHALL expose four non-negative balances — `available`, `outstanding`, `settled` and `unresolved` — where `available` is the amount not yet reserved, `outstanding` is reserved for in-flight or not-yet-reconciled operations, `settled` is irrevocably consumed, and `unresolved` is held for the owner. Their sum SHALL always equal the reservation amount; a change SHALL move an amount between exactly two of them.
+A reservation SHALL expose four balances — `available`, `outstanding`, `settled` and `unresolved` — related by `available = budget − settled − outstanding − unresolved`. `outstanding`, `settled` and `unresolved` SHALL be non-negative; `available` MAY become negative when settled cost exceeds the seeded budget. A change SHALL move an amount between exactly two of `outstanding`, `settled` and `unresolved`.
 
-#### Scenario: Balances reconcile to the total
+#### Scenario: Balances reconcile to the budget
 - **GIVEN** a reservation of 0.100000 USD with 0.020000 settled, 0.010000 outstanding and 0.005000 unresolved
 - **WHEN** the reservation is reported
 - **THEN** `available` is 0.065000
-- **AND** the four balances sum to 0.100000
+- **AND** `available` equals the budget minus the other three balances
+
+#### Scenario: Overages drive available negative
+- **GIVEN** a reservation whose settled, outstanding and unresolved amounts exceed the seeded budget by 0.003000 USD
+- **WHEN** the reservation is reported
+- **THEN** `available` is −0.003000
+- **AND** no settled cost is truncated
 
 ### Requirement: Reserve before dispatch
-A billable request SHALL reserve its conservative reservation estimate atomically before any byte is sent, in the same transaction as its attempt checkpoint. A reservation that cannot cover the estimate SHALL refuse the request with `RESERVATION_EXHAUSTED`, and the reservation SHALL be unchanged. Concurrent consumptions SHALL never take more than `available` in total.
+A billable request SHALL reserve its conservative reservation estimate atomically before any byte is sent, in the same transaction as its attempt checkpoint. A reservation with `available` less than the estimate SHALL refuse the request with `RESERVATION_EXHAUSTED`, and the reservation SHALL be unchanged. Concurrent consumptions SHALL never reserve more than `available` in total.
 
 #### Scenario: Reservation exhausted before dispatch
 - **GIVEN** a reservation with 0.005000 USD available and a request whose estimate is 0.007050 USD
@@ -33,7 +39,13 @@ A billable request SHALL reserve its conservative reservation estimate atomicall
 - **AND** the reservation is unchanged and the work item records `RESERVATION_EXHAUSTED`
 
 ### Requirement: Cost from provider usage
-The settled cost of a usage-reporting outcome SHALL be computed only from the provider's reported usage fields: DeepL billed characters at the pinned `CHARACTER` price, and OpenAI input, cached-input and output tokens (reasoning included, never double-counted) at the pinned `TOKEN` prices. A missing or invalid usage field SHALL make the cost `UNKNOWN`, never zero.
+The settled cost of a usage-reporting outcome SHALL be computed only from the provider's reported usage fields. DeepL uses billed characters at the `CHARACTER` price; OpenAI uses input and output tokens at the `TOKEN` prices, with cached tokens priced as input. The cost SHALL be labeled a conservative pinned-profile estimate, never a bill. A missing or invalid usage field SHALL make the cost `UNKNOWN`, never zero.
+
+#### Scenario: OpenAI cached tokens priced as input
+- **GIVEN** an OpenAI outcome reporting 1,000 input tokens of which 300 are cached, and 200 output tokens
+- **WHEN** its cost is computed
+- **THEN** 1,000 tokens are priced at the input price and 200 at the output price
+- **AND** the 300 cached tokens are preserved separately
 
 #### Scenario: Missing usage is not zero
 - **GIVEN** a DeepL response whose `billed_characters` is absent
@@ -51,9 +63,9 @@ For every dispatched operation the run SHALL record an immutable usage event aft
 
 ### Requirement: Reconcile after dispatch
 After each outcome the executor SHALL reconcile the reservation in the post-response transaction:
-- `NOT_TRANSMITTED` SHALL release the full reserved amount to `available`;
+- `NOT_TRANSMITTED` SHALL release the full reserve to `available`;
 - `USAGE_REPORTED` SHALL settle the reported cost and release the reserve minus that cost to `available`;
-- `UNKNOWN` SHALL move the reserved amount to `unresolved`.
+- `UNKNOWN` SHALL move the reserve to `unresolved`.
 
 #### Scenario: Unused reservation released on a refusal
 - **GIVEN** a request refused as `NOT_SENT` after reserving 0.007050 USD
@@ -66,13 +78,18 @@ After each outcome the executor SHALL reconcile the reservation in the post-resp
 - **THEN** 0.006000 USD is settled and 0.004000 USD is released to `available`
 
 ### Requirement: Overages reduce available budget
-When a settled cost exceeds its reserve, the excess SHALL reduce `available`. When `available` is insufficient to cover an overage, it SHALL reach zero, the excess SHALL be reported, and no further dispatch SHALL be authorized until the owner acts.
+When a settled cost exceeds its reserve, the excess SHALL reduce `available`, which MAY become negative; the full settled cost SHALL always be recorded, never truncated. A billable dispatch SHALL be refused with `RESERVATION_EXHAUSTED` whenever `available` is less than the request's estimate.
 
-#### Scenario: Overage blocks further dispatch
+#### Scenario: Overage drives available negative and blocks dispatch
 - **GIVEN** a reservation with 0.001000 USD available whose next reported cost exceeds its reserve by 0.001500 USD
 - **WHEN** the outcome is reconciled
-- **THEN** `available` is zero and the excess is reported
+- **THEN** `available` is −0.000500 and the full settled cost is recorded
 - **AND** a further dispatch is refused with `RESERVATION_EXHAUSTED`
+
+#### Scenario: A later release restores available
+- **GIVEN** the reservation above with `available` −0.000500 and a held charge of 0.002000 USD
+- **WHEN** the owner releases the held charge
+- **THEN** `available` becomes 0.001500 and dispatch may resume
 
 ### Requirement: Immutable events, projected balances
 Accounting changes SHALL be recorded as immutable append-only events, and the four balances SHALL be a projection of those events. Reconciling an already-reconciled attempt SHALL change nothing: no amount SHALL be moved twice and no second event SHALL be appended for the same outcome.
@@ -92,19 +109,28 @@ An `AMBIGUOUS` operation SHALL NOT be re-dispatched. It SHALL be reconciled by r
 - **AND** the reserved amount stays held and the attempt is reported with its request and trace IDs
 
 ### Requirement: Owner reconciliation of unresolved charges
-The owner SHALL be able to reconcile each unresolved attempt with a decision to settle an amount or to release the hold, recorded with a reason and provenance. Reconciliation SHALL be a financial settlement only; it SHALL NOT invent a translation result. Recovery of a result SHALL be a new run or targeted correction.
+The owner SHALL reconcile each unresolved attempt with an explicit, non-empty reason and a decision to settle an amount or release the hold. Currency, amount and attempt identity SHALL be validated, the operation SHALL be idempotent, and a conflicting repeated decision SHALL be refused. Reconciliation SHALL be a financial settlement only, never a translation result.
 
 #### Scenario: Owner settles an unresolved charge
-- **GIVEN** an unresolved charge of 0.010000 USD with a confirmed provider bill
-- **WHEN** the owner reconciles it as settled
+- **GIVEN** an unresolved charge of 0.010000 USD
+- **WHEN** the owner reconciles it as settled with a reason
 - **THEN** 0.010000 USD moves from `unresolved` to `settled`
-- **AND** the decision and reason are recorded and the accounting is idempotent
+- **AND** the decision, amount and reason are recorded and the accounting is idempotent
 
-#### Scenario: Owner releases an unresolved charge
-- **GIVEN** an unresolved charge the owner confirms was never billed
-- **WHEN** the owner reconciles it as released
-- **THEN** the held amount moves from `unresolved` to `available`
-- **AND** no translation result is created
+#### Scenario: Owner settles below the held amount
+- **GIVEN** an unresolved charge of 0.010000 USD settled at 0.006000 USD
+- **WHEN** the owner reconciles it
+- **THEN** 0.006000 USD moves to `settled` and 0.004000 USD is released to `available`
+
+#### Scenario: Owner settles above the held amount
+- **GIVEN** an unresolved charge of 0.010000 USD settled at 0.012000 USD
+- **WHEN** the owner reconciles it
+- **THEN** the 0.002000 USD overage reduces `available`
+
+#### Scenario: Conflicting repeated decision refused
+- **GIVEN** an unresolved attempt already settled
+- **WHEN** the owner reconciles it again with a different decision
+- **THEN** the command is refused and no accounting changes
 
 ### Requirement: Unresolved charges block completion
 A run with any unresolved charge SHALL NOT complete. The held amount SHALL remain in `unresolved` until the owner reconciles it, and the run SHALL report every unresolved charge with its request ID, provider trace IDs and amount.
@@ -115,7 +141,7 @@ A run with any unresolved charge SHALL NOT complete. The held amount SHALL remai
 - **THEN** the run state is `UNRESOLVED` and reports the held reservation and its IDs
 
 ### Requirement: Reported usage is not a bill
-Reported usage SHALL be recorded as provider-reported units and computed cost, labeled `USAGE_REPORTED`, and a reservation estimate SHALL be labeled `RESERVATION`. Neither SHALL be presented as a bill or a billing bound.
+Reported usage SHALL be recorded as provider-reported units and a conservative pinned-profile cost estimate, labeled `USAGE_REPORTED`, and a reservation estimate SHALL be labeled `RESERVATION`. Neither SHALL be presented as a bill or a billing bound.
 
 #### Scenario: Labels stated
 - **WHEN** a run reports its accounting
@@ -123,9 +149,9 @@ Reported usage SHALL be recorded as provider-reported units and computed cost, l
 - **AND** reservation amounts are labeled `RESERVATION`, never a billing bound
 
 ### Requirement: Ledger integrity
-Accounting events SHALL be append-only and immutable. Reconciliation SHALL use exact decimal arithmetic with checked overflow. A workspace whose balances do not sum to the reservation amount SHALL be rejected with exit code 3 and left unmodified.
+Accounting events SHALL be append-only and immutable. Reconciliation SHALL use exact decimal arithmetic with checked overflow. A workspace with a negative `outstanding`, `settled` or `unresolved`, or whose `available` does not equal `budget − settled − outstanding − unresolved`, SHALL be rejected with exit code 3 and left unmodified.
 
 #### Scenario: Corrupt ledger rejected
-- **GIVEN** a workspace whose reservation balances do not sum to its amount
+- **GIVEN** a workspace whose `available` does not equal its budget minus the other three balances
 - **WHEN** any run command opens it
 - **THEN** the process exits with code 3 and the workspace is unchanged

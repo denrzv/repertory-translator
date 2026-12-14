@@ -3,7 +3,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Shared mutation lifecycle
-Every mutating command (`import`, `memory build`, `memory import`, `memory evidence`, `memory policy set`, `glossary approve`, `glossary retire`, `plan create`, `run start`, `run resume`, `run rollback`) SHALL: check input and output paths; acquire the workspace lock; create (only where allowed) or open the workspace; check and apply migrations; recover abandoned work; perform its writes; and publish in one final short transaction. Nothing SHALL be written before the lock is held.
+Every mutating command (`import`, `memory build`, `memory import`, `memory evidence`, `memory policy set`, `glossary approve`, `glossary retire`, `plan create`, `run start`, `run resume`, `run reconcile`, `run rollback`) SHALL: check input and output paths; acquire the workspace lock; create or open the workspace where allowed; check and apply migrations; recover abandoned work; perform its writes; and publish in one final short transaction. Nothing SHALL be written before the lock is held.
 
 #### Scenario: Locked workspace refused by every mutating command
 - **GIVEN** a separate process holding the workspace lock
@@ -57,4 +57,4 @@ Run creation SHALL stage the run and its work items and publish in one final sho
 - **GIVEN** a run dispatching a request to a slow provider
 - **WHEN** the request is in flight
 - **THEN** no workspace transaction is open
-- **AND** the attempt, candidate and usage writes commit only after the response arrives
+- **AND** the pre-dispatch attempt was committed before the send, while the outcome, candidate and usage writes commit only after the response arrives

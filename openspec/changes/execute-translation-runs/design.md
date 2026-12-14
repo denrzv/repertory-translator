@@ -46,9 +46,31 @@ The run also persists the **complete effective provider settings without credent
 
 *Alternative rejected:* rebuilding per authorization (M4) — quadratic. *Alternative rejected:* persisting only the fingerprint — resume could not reconstruct the exact request limits and timeouts.
 
-### D3 — Work items and complete accounting
+### D3 — Work items, complete accounting and state machines
 
-One work item per provider request (`DISPATCH`), one per `MEMORY` item (`APPLY`), and one per oversized or blocked provider item (`OVERSIZED`, `BLOCKED`), in plan order. `UNMATCHED` items (memory-only plans) are recorded. Every scheduled plan item maps to exactly one work item or unmatched record, so the run report reconciles scheduled = dispatched + applied + oversized + blocked + unmatched + failed (run-execution "Work items from the execution context"). Work-item states: `PENDING`, `IN_FLIGHT`, `SUCCEEDED`, `FAILED`, `UNRESOLVED`, `STALE`.
+One work item per provider request (`DISPATCH`), one per `MEMORY` item (`APPLY`), and one per oversized or blocked provider item (`OVERSIZED`, `BLOCKED`), in plan order. `UNMATCHED` items (memory-only plans) are recorded. The categories are disjoint: a provider request covering several plan items is one work item listing all of them, and every scheduled plan item maps to exactly one work item or unmatched record, so the report reconciles scheduled = dispatched + applied + oversized + blocked + unmatched + failed (run-execution "Work items from the execution context").
+
+State transitions (terminal states in bold):
+
+| WorkItem | |
+|---|---|
+| `PENDING` → `IN_FLIGHT` | pre-dispatch commit |
+| `IN_FLIGHT` → **`SUCCEEDED`** / **`FAILED`** / **`UNRESOLVED`** / **`STALE`** | post-response commit |
+| `IN_FLIGHT` → `RETRY_WAIT` | retryable outcome with retries remaining |
+| `RETRY_WAIT` → `IN_FLIGHT` (new attempt) / **`FAILED`** (limit) | retry dispatch or limit |
+
+| Attempt | |
+|---|---|
+| `IN_FLIGHT` → **`SUCCEEDED`** / **`FAILED`** / `RETRYABLE` / **`UNRESOLVED`** | outcome persisted |
+| new attempt per retry | single use applies to the attempt, not the request ID |
+
+| Run | |
+|---|---|
+| `ACTIVE` → **`COMPLETED`** | every work item terminal, no unresolved charge |
+| `ACTIVE` → **`UNRESOLVED`** | work ends with a held charge |
+| `ACTIVE` → **`CANCELLED`** | owner cancels; completed work and accounting kept |
+
+A `RETRYABLE` attempt places its work item in `RETRY_WAIT` without terminating it (run-execution "Work item and attempt states").
 
 ### D4 — Run state machine
 
@@ -73,7 +95,7 @@ The in-memory `PermitRegistry` still enforces single use within a process; the c
 
 ### D6 — Reservation ledger, reconciliation and accounting
 
-`ReservationLedger` is a persistent SQLite port. A reservation is scoped to plan ID + digest, provider, operation and currency, and holds four non-negative balances — `available`, `outstanding`, `settled`, `unresolved` — whose sum always equals the seeded amount (budget-accounting "Ledger balances without double counting"). `run start` seeds one reservation from `--budget <CUR>:<amount>`.
+`ReservationLedger` is a persistent SQLite port. A reservation is scoped to plan ID + digest, provider, operation and currency, and holds four balances — `available`, `outstanding`, `settled`, `unresolved` — related by `available = budget − settled − outstanding − unresolved`; `outstanding`, `settled` and `unresolved` are non-negative and `available` may go negative when settled cost exceeds the budget (budget-accounting "Ledger balances without double counting"). `run start` seeds one reservation from `--budget <CUR>:<amount>`.
 
 Every change is an immutable `AccountingEvent` (`RESERVE`, `RELEASE`, `SETTLE`, `HOLD`, `RESOLVE`) with amount, attempt, reason and provenance; the four balances are a projection of those events, so reconciliation is idempotent (budget-accounting "Immutable events, projected balances").
 
@@ -82,9 +104,9 @@ Settled cost is computed only from provider usage fields (budget-accounting "Cos
 | Provider | Sufficient fields | Cost |
 |---|---|---|
 | DeepL | `billed_characters` (non-negative integer) | characters × `CHARACTER` price per million |
-| OpenAI | input, cached-input and output tokens (reasoning in output, never double-counted) | input × input price + cached × cached price + output × output price |
+| OpenAI | total input tokens (including cached) and total output tokens (including reasoning) | total input × input price + total output × output price; cached tokens preserved separately |
 
-Missing or invalid fields give `UNKNOWN`, never zero. Reconciliation after each outcome:
+The M3 price profile has no cached-input price, so cached tokens are priced at the input price; the profile format is not extended. The computed cost is labeled a conservative pinned-profile estimate, never a bill. Missing or invalid fields give `UNKNOWN`, never zero. Reconciliation after each outcome:
 
 | Billing certainty | Ledger action |
 |---|---|
@@ -92,9 +114,9 @@ Missing or invalid fields give `UNKNOWN`, never zero. Reconciliation after each 
 | `USAGE_REPORTED` | settle the reported cost; release `reserve − cost` to `available` |
 | `UNKNOWN` | move the reserve to `unresolved` |
 
-An overage (cost > reserve) reduces `available`; when it exhausts `available`, no further dispatch is authorized and the excess is reported (budget-accounting "Overages reduce available budget"). An `AMBIGUOUS` operation is never retried (budget-accounting "No blind retry of ambiguous operations"): the run records provider request and trace IDs; only where a provider exposes a confirmable past operation (a DeepL glossary re-lookup) does it reconcile automatically, otherwise the charge stays unresolved for the owner. Trace IDs are never assumed to make a result retrievable.
+An overage (cost > reserve) reduces `available`, which may become negative; the full settled cost is recorded, never truncated, and dispatch is refused whenever `available` is less than the request's estimate (budget-accounting "Overages reduce available budget"). An `AMBIGUOUS` operation is never retried (budget-accounting "No blind retry of ambiguous operations"): the run records provider request and trace IDs; only where a provider exposes a confirmable past operation (a DeepL glossary re-lookup) does it reconcile automatically, otherwise the charge stays unresolved for the owner. Trace IDs are never assumed to make a result retrievable.
 
-The owner reconciles each unresolved attempt via `run reconcile` (D12), settling an amount or releasing the hold with a reason; this is financial settlement only, never a fabricated translation (budget-accounting "Owner reconciliation of unresolved charges").
+The owner reconciles each unresolved attempt via `run reconcile` (D12) with a required non-empty reason, settling an amount or releasing the hold; a settlement below the held amount releases the remainder, one above it accounts for the overage, and a conflicting repeated decision is refused (budget-accounting "Owner reconciliation of unresolved charges"). This is financial settlement only, never a fabricated translation.
 
 *Alternative rejected:* releasing the full estimate on every `UNKNOWN` outcome — silently overspends. *Alternative rejected:* treating reported usage as a bill — it is provider-reported, not a bill.
 
@@ -104,7 +126,7 @@ The owner reconciles each unresolved attempt via `run reconcile` (D12), settling
 
 ### D8 — Candidate and selection persistence
 
-`translation_candidate` rows are immutable and content-addressed by a candidate ID. Provenance fields per run-execution "Candidate persistence and provenance": plan ID + digest, run ID, attempt ID, request ID, provider + contract version, settings fingerprint, model/model type, effective input ID, unit ID, snapshot + row key, target text, quality state, created time, and evidence IDs for `APPLY` items. Quality states follow `docs/translation-quality.md`: `MACHINE_TRANSLATED` for provider results, `FAILED` for no valid result, `STALE` for superseded inputs. Mock output is recorded with its mock origin and is never indistinguishable from a real translation. `active_translation` keeps an append-only selection history per (snapshot, row key, target language); selecting never writes `source_rubric.supplied_ru`. `run rollback` appends a revert and refuses to overwrite a selection made by a later run.
+`translation_candidate` rows are immutable and content-addressed by a candidate ID. Provenance fields per run-execution "Candidate persistence and provenance": plan ID + digest, run ID, attempt ID, request ID, provider + contract version, settings fingerprint, model/model type, effective input ID, unit ID, snapshot + row key, target text, quality state, created time, and evidence IDs for `APPLY` items. Quality states follow `docs/translation-quality.md`: `MACHINE_TRANSLATED` for provider results and `FAILED` for no valid result. Candidates are immutable, so staleness is a derived status or an append-only status event, never an in-place mutation; execution states are kept separate from quality states, and reused `MEMORY` evidence keeps its original quality and provenance. Mock output is recorded with its mock origin and is never indistinguishable from a real translation. `active_translation` keeps an append-only selection history per (snapshot, row key, target language); selecting never writes `source_rubric.supplied_ru`. `run rollback` appends a revert and refuses to overwrite a selection made by a later run.
 
 ### D9 — Retry policy
 
@@ -115,16 +137,16 @@ Retry is decided by outcome classification, not billing certainty alone (run-exe
 | `RATE_LIMITED` | yes, after `Retry-After` | transient refusal |
 | `NOT_SENT` transient (connection refused, timeout before send) | yes, bounded | `NOT_TRANSMITTED` |
 | `NOT_SENT` permanent (gate/authorization/config refusal) | no | `NO_OPT_IN`, `NO_CREDENTIAL`, `PRICE_PROFILE_MISMATCH`, `EXTERNAL_PROCESSING_NOT_PERMITTED`, `AUTHORIZATION_STALE`, `PLAN_DIGEST_MISMATCH`, `UNKNOWN_REQUEST`, `COST_UNKNOWN`, `COST_OVERFLOW`, `RESERVATION_*`, `TRANSPORT_UNSAFE`, `UNTRUSTED_DESTINATION` |
-| `INVALID_OUTPUT` | only where policy allows | may be billed |
+| `INVALID_OUTPUT` | no (by default) | may be billed; off in M5 |
 | `REJECTED` | no | permanent refusal |
 | `QUOTA_EXHAUSTED` | no | until owner acts |
 | `AMBIGUOUS` | no, without reconciliation | reconcile by request ID first |
 
-Retries are bounded by `--max-attempts` (default 3), with exponential backoff (base 2, capped at 60 s) and full jitter, honoring `Retry-After`. Each attempt persists its sequence, retry count, scheduled retry time and the retry-policy identity; resume continues from persisted state and never resets the limit (run-execution "Retry state persists across restarts"). Each retry reserves a fresh estimate and gets a fresh permit.
+Retries are bounded by `--max-attempts` (default 3), with exponential backoff (base 2, capped at 60 s) and full jitter, honoring `Retry-After`. Each attempt persists its sequence, retry count, scheduled retry time and the retry-policy identity; resume continues from persisted state and never resets the limit (run-execution "Retry state persists across restarts"). Single use applies to the attempt, not permanently to the request ID: each retry is a new attempt with a new permit and a fresh reservation, and a `RATE_LIMITED` retry leaves any previous unknown charge held.
 
 ### D10 — Persistent glossary reconciliation
 
-A `glossary_resolution` table keyed by the entry-set content digest (`deepl-glossary-v2`) records whether the derived name is claimed and, once verified, the glossary ID, content digest and verification time. Every glossary operation — lookup, entry retrieval and creation — has its own attempt identity and checkpoint (deepl-provider "Glossary operation attempts"). `GlossaryResolver` persists the creation intent and unresolved claim **before** the POST, in the operation's pre-dispatch transaction, and persists a verified ID on success. A crash after the POST but before the outcome leaves the claim persisted, so resume reconciles by a lookup under new permits and never recreates. A `4xx` refusal is not claimed, so a later run may create again.
+A `glossary_resolution` table keyed by the entry-set content digest (`deepl-glossary-v2`) records whether the derived name is claimed and, once verified, the glossary ID, content digest and verification time. Every glossary operation — lookup, entry retrieval and creation — has its own attempt identity and checkpoint (deepl-provider "Glossary operation attempts"). `GlossaryResolver` persists the creation intent and unresolved claim **before** the POST, in the operation's pre-dispatch transaction, and persists a verified ID on success. A crash after the POST but before the outcome leaves the claim persisted, so resume reconciles by a lookup under new permits and never recreates. A `4xx` refusal is not claimed, so a later run may create again. Glossary resolution is a dependency of a translation work item, not its completion: a successful lookup, entry retrieval or creation does not transition the translation work item to a terminal state (run-execution "Uniform rules and attempt identity for every external operation").
 
 ### D11 — Schema (V005)
 
@@ -132,7 +154,7 @@ A `glossary_resolution` table keyed by the entry-set content digest (`deepl-glos
 
 | Table | Key | Contents and invariants |
 |---|---|---|
-| `translation_run` | `run_id` (`AUTOINCREMENT`) | `plan_id` (FK), plan digest, provider, `settings_json` (full effective settings, no credentials) and `settings_fingerprint`, contract version, `status` (`STAGING`/`PUBLISHED` → run states), `concurrency`, `max_attempts`, retry-policy identity, pinned memory revision and glossary version, profile digest, `context_json`, `created_at` |
+| `translation_run` | `run_id` (`AUTOINCREMENT`) | `plan_id` (FK), plan digest, provider, `settings_json` (full effective settings, no credentials) and `settings_fingerprint`, contract version, `status` (`STAGING`/`PUBLISHED` → run states), `concurrency`, `max_attempts`, retry-policy identity, pinned memory revision and glossary version, profile digest, `context_json` and `context_digest`, `created_at` |
 | `work_item` | `(run_id, position)` | kind, request ID or effective input ID, state, current attempt sequence, terminal reason |
 | `translation_attempt` | `(run_id, position, seq)` | state, operation, request ID, reservation ID + reserved amount, outcome, billing certainty, retry count, next retry time, provider trace/request IDs, timestamps |
 | `translation_candidate` | `candidate_id` | provenance fields of D8; immutable |
@@ -142,18 +164,18 @@ A `glossary_resolution` table keyed by the entry-set content digest (`deepl-glos
 | `budget_reservation` | `reservation_id` | scope, currency, `amount`; the four balances are a projection of `accounting_event` |
 | `glossary_resolution` | `content_digest` | claimed flag, verified glossary ID + content digest + verification time, attempt reference |
 
-Run creation stages the run and its work items in batches, then publishes in one short transaction; recovery deletes only `STAGING` run rows. Candidates, attempts, usage events, accounting events, selections and resolution rows are append-only. Monetary columns store scale-6 integer minor units with a separate scale column, never floating point.
+Run creation stages the run and its work items in batches, then publishes in one short transaction; recovery deletes only `STAGING` run rows. Candidates, attempts, usage events, accounting events, selections and resolution rows are append-only. Monetary columns store scale-6 integer minor units with a separate scale column, never floating point. An attempt's identity is `(run_id, work-item position, sequence, operation)`, unambiguous across translation and glossary operations.
 
 ### D12 — CLI
 
-`run start --plan <id> --provider mock|deepl|openai [--settings <file>] [--concurrency <n>] [--max-attempts <n>] [--budget <CUR>:<amount>] [--opt-in] [--json]`. `--opt-in` is the explicit opt-in the gate requires; it is never implied or persisted. `run resume --run <id> [--opt-in]` — `--opt-in` is required whenever the resume will dispatch externally. `run reconcile --run <id> --attempt <id> --decision settle|release [--amount <CUR>:<amt>] [--reason <text>]`. `run status --run <id> [--jsonl]`, `run list`, `run rollback --run <id> [--row <key>]`. `run status` and `run list` are read-only and read no credential. Diagnostics are redacted per `diagnostic-logging`; amounts are decimal strings.
+`run start --plan <id> --provider mock|deepl|openai [--settings <file>] [--concurrency <n>] [--max-attempts <n>] [--budget <CUR>:<amount>] [--opt-in <operations>] [--json]`. `--opt-in` names the operations it allows (`TRANSLATE`, `GLOSSARY_LOOKUP`, `GLOSSARY_ENTRIES`, `GLOSSARY_CREATE`); `GLOSSARY_CREATE` is allowed only when explicitly named, never implied by translation, and an opt-in is never persisted. `run resume --run <id> [--opt-in <operations>]` — required whenever the resume dispatches externally. `run reconcile --run <id> --attempt <id> --decision settle|release [--amount <CUR>:<amt>] --reason <text>`. `run status --run <id> [--jsonl]`, `run list`, `run rollback --run <id> [--row <key>]`. `run status` and `run list` are read-only and read no credential. Diagnostics are redacted per `diagnostic-logging`; amounts are decimal strings.
 
 ### D13 — Testing
 
-- **Unit.** Execution-context immutability; work-item ordering and complete accounting; state transitions; the retry matrix (no `REJECTED`/`QUOTA_EXHAUSTED`/`AMBIGUOUS`/permanent-`NOT_SENT` retry; bounded transient retry); ledger balance arithmetic (reserve/release/settle/hold/resolve, overage exhausting `available`, idempotence); cost from usage fields (missing/invalid → `UNKNOWN`, never zero); exact-decimal money; candidate provenance and quality states; selection history and the newer-run rollback guard.
+- **Unit.** Execution-context immutability; work-item ordering and complete accounting; state transitions including `RETRY_WAIT`; the retry matrix (no `REJECTED`/`QUOTA_EXHAUSTED`/`AMBIGUOUS`/permanent-`NOT_SENT`/default-`INVALID_OUTPUT` retry; bounded transient retry); ledger balance arithmetic (reserve/release/settle/hold/resolve, overage driving `available` negative and a later release restoring it, idempotence); cost from usage fields (OpenAI cached tokens priced as input, missing/invalid → `UNKNOWN`); exact-decimal money; candidate provenance, derived staleness and quality states; selection history and the newer-run rollback guard.
 - **Crash recovery (SQLite + WireMock).** Kill the process at each point of D5 and after a glossary POST before its outcome, and assert the resume matrix: no duplicate dispatch, no lost terminal work, `IN_FLIGHT` attempts reconciled and never resent, and a glossary claim never recreated.
 - **Concurrency.** A bounded in-flight count under a slow stub; deterministic resume order; 16-thread reservation consumption (no over-reservation).
-- **Reconciliation.** `AMBIGUOUS` translation held and reported; DeepL glossary creation reconciled by a later lookup; a `4xx` creation re-attemptable; owner `settle`/`release` recorded and idempotent.
+- **Reconciliation.** `AMBIGUOUS` translation held and reported; DeepL glossary creation reconciled by a later lookup; a `4xx` creation re-attemptable; owner `settle`/`release` with a required reason, a settlement below/above the held amount, and a conflicting repeated decision refused.
 - **Resume.** Settings restored and fingerprint/contract/context/pricing verified; a fresh `--opt-in` required; retry counts never reset; concurrent process excluded by the lock.
 - **Memory-only.** No HTTP, no reservation, no credential read; `MEMORY` evidence revalidated before apply; `UNMATCHED` recorded.
 - **Redaction.** Debug logs and run output contain no source text, translation, glossary term or hint.
@@ -168,7 +190,7 @@ New `docs/execution.md` (run model, states, the two atomic transactions, the cra
 - **A run may pause with unresolved charges (ADR-007).** → Held balances and trace IDs are reported to the owner, and `run reconcile` settles or releases them; nothing is resent. No exactly-once billing is claimed.
 - **Reconciliation by request ID is limited.** DeepL and OpenAI expose no documented "retrieve a past request" endpoint for translations. → Glossary creation is reconcilable by re-lookup; translation ambiguity stays unresolved and is surfaced for the owner. Trace IDs never imply retrievability.
 - **The conservative reservation estimate over-holds budget.** → Unused reserve is released on every reconciled outcome, so a long run does not exhaust `available` on estimates alone.
-- **Overages can exhaust the seeded budget.** → `available` is reduced and dispatch stops; the excess is reported and the owner decides.
+- **Overages can exceed the seeded budget.** → `available` is reduced and may go negative; dispatch stops and the owner decides, with the full settled cost recorded, never truncated.
 - **Concurrency multiplies in-flight ambiguous attempts.** → The concurrency bound, the single-writer ledger and per-attempt checkpoints keep each attempt independently reconcilable.
 - **Persisting full settings could leak configuration.** → Credentials are never stored; only the redacted, parsed settings record is persisted, and fingerprints are re-derived and verified on resume.
 - **Staleness is per-item, not global.** → Targeted revalidation and `STALE` candidate marking replace any global revision-gate; a deeper input-change audit is M6/M7.

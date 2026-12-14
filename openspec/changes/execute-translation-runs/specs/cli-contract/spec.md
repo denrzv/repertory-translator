@@ -50,12 +50,18 @@ The root help SHALL list the `import`, `coverage`, `memory`, `glossary`, `plan`,
 - **AND** the process exits with code 0
 
 ### Requirement: Run reconcile command
-`repertory run reconcile --run <id> --attempt <id> --decision settle|release [--amount <CUR>:<amt>] [--reason <text>]` SHALL apply one financial settlement to an unresolved attempt and record the decision, amount and reason. A `settle` decision SHALL require an amount; reconciliation SHALL NOT create a translation result.
+`repertory run reconcile --run <id> --attempt <id> --decision settle|release [--amount <CUR>:<amt>] --reason <text>` SHALL apply one financial settlement to an unresolved attempt and record the decision, amount and reason. A `settle` decision SHALL require an amount and a non-empty reason SHALL be required; reconciliation SHALL NOT create a translation result.
 
 #### Scenario: Settle requires an amount
 - **GIVEN** an unresolved attempt
 - **WHEN** the user runs `repertory run reconcile --run 1 --attempt 1 --decision settle`
 - **THEN** stderr states that an amount is required
+- **AND** the process exits with code 2 and no accounting changes
+
+#### Scenario: Reason is required
+- **GIVEN** an unresolved attempt
+- **WHEN** the user runs `repertory run reconcile` without `--reason`
+- **THEN** stderr states that a reason is required
 - **AND** the process exits with code 2 and no accounting changes
 
 #### Scenario: Reconcile records the decision
