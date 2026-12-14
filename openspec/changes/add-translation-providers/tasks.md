@@ -91,7 +91,7 @@
 
 ## 5. DeepL adapter
 
-- [ ] 5.1 Add `adapter.out.deepl` translate `prepare` and `send` (`deepl-translate-v1`, `deepl-context-v1`):
+- [x] 5.1 Add `adapter.out.deepl` translate `prepare` and `send` (`deepl-translate-v1`, `deepl-context-v1`):
   - the official host per plan and the final-size check after glossary resolution
   - positional mapping, cardinality and emptiness checks
   - the `detected_source_language` warning
@@ -149,7 +149,7 @@
 
 ## 7. HTTP transport and safety
 
-- [ ] 7.1 Add `adapter.out.http.HttpTransport` and `OfficialDestinations` per design D6:
+- [x] 7.1 Add `adapter.out.http.HttpTransport` and `OfficialDestinations` per design D6:
   - HTTP/1.1, redirect `NEVER`, `NO_PROXY`, no authenticator, default TLS
   - JVM property guards
   - binding, destination and transport checks before the credential read

@@ -29,6 +29,9 @@ public final class OutcomeReason {
     public static final String MOCK_FAILURE = "MOCK_FAILURE";
     public static final String GLOSSARY_LIMIT = "GLOSSARY_LIMIT";
     public static final String GLOSSARY_CREATE_UNCERTAIN = "GLOSSARY_CREATE_UNCERTAIN";
+    public static final String GLOSSARY_CREATE_UNRESOLVED = "GLOSSARY_CREATE_UNRESOLVED";
+    public static final String GLOSSARY_CONFLICT = "GLOSSARY_CONFLICT";
+    public static final String GLOSSARY_MISMATCH = "GLOSSARY_MISMATCH";
 
     private OutcomeReason() {
     }

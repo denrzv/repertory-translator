@@ -133,6 +133,17 @@ final class Gates {
     static final class FakeGlossaries implements DeepLGlossaries {
 
         @Override
+        public String contractVersion() {
+            return "fake-glossary-v1";
+        }
+
+        @Override
+        public GlossaryReply send(PreparedRequest prepared,
+                com.github.denrzv.repertorytranslator.domain.provider.ConsumedPermit permit) {
+            throw new AssertionError("the fake glossary client sends nothing");
+        }
+
+        @Override
         public PreparedRequest prepareLookup(ProviderRequest request) {
             return prepared(request, Operation.GLOSSARY_LOOKUP, PreparedRequest.GET, "/v3/glossaries", "");
         }

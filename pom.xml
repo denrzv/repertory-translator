@@ -255,6 +255,8 @@
             </goals>
             <configuration>
               <argLine>${native.access.arg} -Djdk.httpclient.enableAllMethodRetry=true</argLine>
+              <!-- Pinned, so a command-line -Dtest never runs other tests in this unsafe JVM. -->
+              <test>RetryEnabledJvmTest</test>
               <excludes combine.self="override"/>
               <includes>
                 <include>**/RetryEnabledJvmTest.java</include>
@@ -269,6 +271,8 @@
             </goals>
             <configuration>
               <argLine>${native.access.arg} -Djdk.internal.httpclient.disableHostnameVerification</argLine>
+              <!-- Pinned, so a command-line -Dtest never runs other tests in this unsafe JVM. -->
+              <test>HostnameVerificationDisabledJvmTest</test>
               <excludes combine.self="override"/>
               <includes>
                 <include>**/HostnameVerificationDisabledJvmTest.java</include>
