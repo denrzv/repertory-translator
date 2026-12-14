@@ -176,7 +176,7 @@
   - `ProviderPreviewService` uses a read-only workspace and runs `RequestBuilder` and `prepare` without `send`. It applies D9 conditions 2–3 and the price-role check, and reports the recorded right and eligible request count, capability gaps, `UNRESOLVED` glossaries with no lookup, and per-request reservation estimates or `PRICE_PROFILE_MISMATCH`.
 
   Verify with service tests over the synthetic plan fixture imported with `external-processing=permitted` and with unknown rights, including "Preview of a request with glossary entries" and "Price role for another provider".
-- [ ] 8.3 Add the `provider` CLI group (`list`, `preview`) with text, `--json` and `--jsonl` output, `--show-payload`, exit codes 0, 2 and 3, and registration in the root help. Verify with `ProviderCliTest` for:
+- [x] 8.3 Add the `provider` CLI group (`list`, `preview`) with text, `--json` and `--jsonl` output, `--show-payload`, exit codes 0, 2 and 3, and registration in the root help. Verify with `ProviderCliTest` for:
   - every new `cli-contract` scenario
   - "Provider list states retention"
   - a `--json --jsonl` conflict and `deepl` without `--settings`

@@ -1,0 +1,32 @@
+{
+  "format": "repertory-provider-settings",
+  "formatVersion": 1,
+  "note": "EXAMPLE ONLY: placeholder values. The OpenAI model name is a placeholder; set the model you choose. Credentials never go in this file: they are read only from the environment variables DEEPL_AUTH_KEY and OPENAI_API_KEY. There is no base URL setting; destinations are the official hosts.",
+  "dispatch": {
+    "permitTtlSeconds": 60
+  },
+  "mock": {},
+  "deepl": {
+    "plan": "FREE",
+    "modelType": "quality_optimized",
+    "maxTextsPerRequest": 50,
+    "maxRequestBytes": 131072,
+    "glossaries": true,
+    "maxGlossaryCandidates": 3,
+    "connectTimeoutSeconds": 10,
+    "requestTimeoutSeconds": 30,
+    "totalDeadlineSeconds": 60,
+    "responseCapBytes": 1048576
+  },
+  "openai": {
+    "model": "placeholder-model-name",
+    "maxOutputTokens": 4000,
+    "maxItemsPerRequest": 50,
+    "maxRequestBytes": 200000,
+    "requestOverheadTokens": 50,
+    "connectTimeoutSeconds": 10,
+    "requestTimeoutSeconds": 120,
+    "totalDeadlineSeconds": 180,
+    "responseCapBytes": 1048576
+  }
+}
