@@ -90,6 +90,23 @@ class AccountingValuesTest {
                 null, NOW)).isInstanceOf(IllegalArgumentException.class);
     }
 
+
+    @Test
+    void ownerEnteredAmountsAreValidatedBeforeMoneyRounding() {
+        assertThat(MoneyRules.parseEntry("USD:0.0060000").text()).isEqualTo("0.006000");
+        assertThat(MoneyRules.parseEntry("USD:0").text()).isEqualTo("0.000000");
+        assertThatThrownBy(() -> MoneyRules.parseEntry("USD:0.0000001"))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("never rounded");
+        assertThatThrownBy(() -> MoneyRules.parseEntry("USD:-0.010000"))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> MoneyRules.parseEntry("USD:9223372036854.775808"))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("64-bit");
+        assertThatThrownBy(() -> MoneyRules.parseEntry("usd:0.010000"))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("currency");
+        assertThatThrownBy(() -> MoneyRules.parseEntry("USD"))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
     @Test
     void heldChargeAndUsageEventCarryTheirAttemptIdentity() {
         UnresolvedCharge charge = new UnresolvedCharge(ATTEMPT, "rq-1", "prov-1", "trace-1", usd("0.010000"));

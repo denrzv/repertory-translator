@@ -40,6 +40,7 @@ CREATE TABLE work_item (
 
 CREATE TRIGGER work_item_insert_staging_only BEFORE INSERT ON work_item WHEN (SELECT status FROM translation_run WHERE run_id = NEW.run_id) <> 'STAGING' BEGIN SELECT RAISE(ABORT, 'work items may only be added to a staging run'); END;
 CREATE TRIGGER work_item_delete_staging_only BEFORE DELETE ON work_item WHEN (SELECT status FROM translation_run WHERE run_id = OLD.run_id) <> 'STAGING' BEGIN SELECT RAISE(ABORT, 'work items of a published run are immutable'); END;
+CREATE TRIGGER work_item_identity_immutable BEFORE UPDATE OF run_id, position, kind, target_id ON work_item WHEN (SELECT status FROM translation_run WHERE run_id = OLD.run_id) <> 'STAGING' OR (SELECT status FROM translation_run WHERE run_id = NEW.run_id) <> 'STAGING' BEGIN SELECT RAISE(ABORT, 'work item identity is immutable after publication'); END;
 
 CREATE TABLE translation_attempt (
     run_id INTEGER NOT NULL,
@@ -141,9 +142,13 @@ CREATE TABLE usage_event (
     trace_id TEXT,
     recorded_at TEXT NOT NULL,
     PRIMARY KEY (run_id, sequence),
+    UNIQUE (run_id, position, attempt_sequence, operation),
     FOREIGN KEY (run_id, position, attempt_sequence, operation) REFERENCES translation_attempt
         (run_id, position, sequence, operation)
 );
+
+CREATE TRIGGER usage_event_no_update BEFORE UPDATE ON usage_event BEGIN SELECT RAISE(ABORT, 'usage events are append-only'); END;
+CREATE TRIGGER usage_event_no_delete BEFORE DELETE ON usage_event BEGIN SELECT RAISE(ABORT, 'usage events are append-only'); END;
 
 CREATE TABLE budget_reservation (
     reservation_id TEXT PRIMARY KEY NOT NULL,
@@ -174,6 +179,12 @@ CREATE TABLE accounting_event (
     FOREIGN KEY (attempt_run_id, attempt_position, attempt_sequence, attempt_operation) REFERENCES
         translation_attempt (run_id, position, sequence, operation)
 );
+
+CREATE UNIQUE INDEX accounting_event_once_per_attempt_kind ON accounting_event (attempt_run_id, attempt_position, attempt_sequence, attempt_operation, kind);
+CREATE TRIGGER accounting_event_no_update BEFORE UPDATE ON accounting_event BEGIN SELECT RAISE(ABORT, 'accounting events are append-only'); END;
+CREATE TRIGGER accounting_event_no_delete BEFORE DELETE ON accounting_event BEGIN SELECT RAISE(ABORT, 'accounting events are append-only'); END;
+CREATE TRIGGER accounting_event_currency BEFORE INSERT ON accounting_event WHEN NEW.currency <> (SELECT currency FROM budget_reservation WHERE reservation_id = NEW.reservation_id) BEGIN SELECT RAISE(ABORT, 'accounting event currency must match its reservation'); END;
+CREATE TRIGGER accounting_event_attempt_binding BEFORE INSERT ON accounting_event WHEN EXISTS (SELECT 1 FROM translation_attempt WHERE run_id = NEW.attempt_run_id AND position = NEW.attempt_position AND sequence = NEW.attempt_sequence AND operation = NEW.attempt_operation AND reservation_id IS NOT NEW.reservation_id) BEGIN SELECT RAISE(ABORT, 'accounting event attempt is not bound to the reservation'); END;
 
 CREATE TABLE glossary_resolution (
     content_digest TEXT PRIMARY KEY NOT NULL CHECK (length(content_digest) = 64),

@@ -1,5 +1,6 @@
 package com.github.denrzv.repertorytranslator.adapter.out.sqlite;
 
+import com.github.denrzv.repertorytranslator.application.accounting.AccountingStorage;
 import com.github.denrzv.repertorytranslator.application.coverage.SnapshotQueries;
 import com.github.denrzv.repertorytranslator.application.coverage.SnapshotQueriesFactory;
 import com.github.denrzv.repertorytranslator.application.execution.RunRepository;
@@ -22,7 +23,7 @@ import java.time.Clock;
 
 /** Opens SQLite workspace stores for imports and memory writes, and read-only queries for reports. */
 public final class SqliteWorkspaceStorage implements SnapshotStoreFactory, SnapshotQueriesFactory, MemoryStorage,
-        GlossaryStorage, PlanStorage, ProviderStorage, RunStorage {
+        GlossaryStorage, PlanStorage, ProviderStorage, RunStorage, AccountingStorage {
 
     private final SqliteWorkspace workspace;
     private final Clock clock;
@@ -80,5 +81,43 @@ public final class SqliteWorkspaceStorage implements SnapshotStoreFactory, Snaps
     @Override
     public RunRepository openRunForWrite(Path workspaceDirectory) {
         return new SqliteRunStore(workspace.openForWrite(workspaceDirectory), clock);
+    }
+
+    /**
+     * Runs one accounting transaction with {@code BEGIN IMMEDIATE}, so concurrent writers on separate connections
+     * serialize rather than both reading then failing to upgrade their transaction. The ledger itself never
+     * commits; this outer boundary does.
+     */
+    @Override
+    public <T> T inTransaction(Path workspaceDirectory, Transaction<T> work) {
+        java.sql.Connection connection = workspace.openForWrite(workspaceDirectory);
+        try {
+            execute(connection, "BEGIN IMMEDIATE");
+            T result = work.run(new SqliteReservationLedger(connection, clock));
+            execute(connection, "COMMIT");
+            return result;
+        } catch (java.sql.SQLException e) {
+            rollbackQuietly(connection);
+            throw new IllegalStateException("cannot run the accounting transaction", e);
+        } catch (RuntimeException | Error e) {
+            rollbackQuietly(connection);
+            throw e;
+        } finally {
+            SqliteWorkspace.closeQuietly(connection);
+        }
+    }
+
+    private static void execute(java.sql.Connection connection, String sql) throws java.sql.SQLException {
+        try (java.sql.Statement statement = connection.createStatement()) {
+            statement.execute(sql);
+        }
+    }
+
+    private static void rollbackQuietly(java.sql.Connection connection) {
+        try {
+            execute(connection, "ROLLBACK");
+        } catch (java.sql.SQLException ignored) {
+            // The original failure is reported instead.
+        }
     }
 }

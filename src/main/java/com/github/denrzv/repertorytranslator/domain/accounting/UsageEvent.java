@@ -18,6 +18,11 @@ public record UsageEvent(AttemptRef attemptRef, long sequence, String requestId,
         BillingCertainty billingCertainty, FailureKind failureKind, String providerRequestId, String traceId,
         Instant recordedAt) {
 
+    /** The currency of the usage event, shared with its reserved estimate. */
+    public String currency() {
+        return reservedEstimate.currency();
+    }
+
     public UsageEvent {
         Objects.requireNonNull(attemptRef, "attemptRef");
         Objects.requireNonNull(requestId, "requestId");

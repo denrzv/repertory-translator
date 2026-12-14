@@ -204,8 +204,8 @@ class SqliteRunStoreTest {
                 + plan.digest() + "', 'mock', 'TRANSLATE', 'USD', 100000, 'now')");
 
         String attempt = "INSERT INTO translation_attempt (run_id, position, sequence, state, operation, request_id,"
-                + " billing_certainty, retry_count) VALUES (" + runId + ", 1, 1, 'IN_FLIGHT', 'TRANSLATE', 'rq-1',"
-                + " 'UNKNOWN', 0)";
+                + " reservation_id, reserved_amount_minor, billing_certainty, retry_count) VALUES (" + runId
+                + ", 1, 1, 'IN_FLIGHT', 'TRANSLATE', 'rq-1', 'res-1', 1000, 'UNKNOWN', 0)";
         assertForeignKeyViolation("INSERT INTO usage_event (run_id, sequence, request_id, position,"
                 + " attempt_sequence, operation, provider, contract_version, settings_fingerprint,"
                 + " reserved_amount_minor, currency, reported_usage, billing_certainty, recorded_at) VALUES ("
@@ -225,6 +225,60 @@ class SqliteRunStoreTest {
                 + " VALUES ('res-1', 1, 'RESERVE', 1000, 'USD', " + runId + ", 1, 1, 'TRANSLATE', 'now')");
         assertThatThrownBy(() -> executeWithForeignKeys(attempt)).isInstanceOf(SQLException.class)
                 .hasMessageContaining("UNIQUE constraint failed");
+    }
+
+    @Test
+    void publishedWorkItemIdentityIsImmutableWhileExecutionStateMayChange() throws SQLException {
+        Plan plan = createPlan();
+        long runId;
+        try (RunRepository runs = TestMemory.STORAGE.openRunForWrite(workspace)) {
+            runId = runs.stage(run(plan.planId(), plan.digest()), context(plan.planId(), plan.digest()));
+            runs.writeWorkItems(runId, List.of(workItem()));
+            runs.publish(runId);
+        }
+        TestImports.execute(workspace, "UPDATE work_item SET state = 'IN_FLIGHT' WHERE run_id = " + runId);
+        assertThat(TestImports.rows(workspace, "SELECT state FROM work_item WHERE run_id = " + runId))
+                .containsExactly("IN_FLIGHT");
+
+        assertThatThrownBy(() -> TestImports.execute(workspace,
+                "UPDATE work_item SET kind = 'APPLY' WHERE run_id = " + runId))
+                .isInstanceOf(SQLException.class).hasMessageContaining("immutable");
+        assertThatThrownBy(() -> TestImports.execute(workspace,
+                "UPDATE work_item SET target_id = 'rq-other' WHERE run_id = " + runId))
+                .isInstanceOf(SQLException.class).hasMessageContaining("immutable");
+        assertThatThrownBy(() -> TestImports.execute(workspace,
+                "UPDATE work_item SET position = 2 WHERE run_id = " + runId))
+                .isInstanceOf(SQLException.class).hasMessageContaining("immutable");
+        assertThat(TestImports.rows(workspace, "SELECT position || '|' || kind || '|' || target_id || '|' || state"
+                + " FROM work_item WHERE run_id = " + runId)).containsExactly("1|DISPATCH|rq-1|IN_FLIGHT");
+    }
+
+    @Test
+    void accountingEventDatabaseTriggersEnforceCurrencyAndAttemptBinding() throws SQLException {
+        Plan plan = createPlan();
+        long runId;
+        try (RunRepository runs = TestMemory.STORAGE.openRunForWrite(workspace)) {
+            runId = runs.stage(run(plan.planId(), plan.digest()), context(plan.planId(), plan.digest()));
+            runs.writeWorkItems(runId, List.of(workItem()));
+            runs.publish(runId);
+        }
+        executeWithForeignKeys("INSERT INTO budget_reservation (reservation_id, plan_id, plan_digest, provider,"
+                + " operation, currency, budget_minor, created_at) VALUES ('res-1', " + plan.planId() + ", '"
+                + plan.digest() + "', 'mock', 'TRANSLATE', 'USD', 100000, 'now')");
+        executeWithForeignKeys("INSERT INTO translation_attempt (run_id, position, sequence, state, operation,"
+                + " request_id, reservation_id, reserved_amount_minor, billing_certainty, retry_count) VALUES ("
+                + runId + ", 1, 1, 'IN_FLIGHT', 'TRANSLATE', 'rq-1', 'res-1', 1000, 'UNKNOWN', 0)");
+        assertThatThrownBy(() -> executeWithForeignKeys("INSERT INTO accounting_event (reservation_id, sequence,"
+                + " kind, amount_minor, currency, attempt_run_id, attempt_position, attempt_sequence,"
+                + " attempt_operation, recorded_at) VALUES ('res-1', 1, 'RESERVE', 1000, 'EUR', " + runId
+                + ", 1, 1, 'TRANSLATE', 'now')"))
+                .isInstanceOf(SQLException.class).hasMessageContaining("currency");
+        executeWithForeignKeys("UPDATE translation_attempt SET reservation_id = NULL WHERE run_id = " + runId);
+        assertThatThrownBy(() -> executeWithForeignKeys("INSERT INTO accounting_event (reservation_id, sequence,"
+                + " kind, amount_minor, currency, attempt_run_id, attempt_position, attempt_sequence,"
+                + " attempt_operation, recorded_at) VALUES ('res-1', 1, 'RESERVE', 1000, 'USD', " + runId
+                + ", 1, 1, 'TRANSLATE', 'now')"))
+                .isInstanceOf(SQLException.class).hasMessageContaining("not bound");
     }
 
     @Test

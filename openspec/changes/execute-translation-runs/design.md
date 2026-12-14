@@ -155,12 +155,12 @@ A `glossary_resolution` table keyed by the entry-set content digest (`deepl-glos
 | Table | Key | Contents and invariants |
 |---|---|---|
 | `translation_run` | `run_id` (`AUTOINCREMENT`) | `plan_id` (FK to a published plan matching the digest), plan digest, provider, `settings_json` (full effective settings, no credentials) and `settings_fingerprint`, contract version, `status` (`STAGING`/`PUBLISHED` visibility) and `state` (`ACTIVE`/`COMPLETED`/`UNRESOLVED`), `concurrency`, `max_attempts`, retry-policy identity, pinned memory revision and glossary version, nullable `profile_digest`, `context_json` and `context_digest`, `created_at` |
-| `work_item` | `(run_id, position)` | kind, request ID or effective input ID, state, terminal reason; staged only — inserts/deletes on a published run are rejected by triggers |
+| `work_item` | `(run_id, position)` | kind, request ID or effective input ID, state, terminal reason; staged only — inserts/deletes on a published run are rejected by triggers, and identity fields (`run_id`, `position`, `kind`, `target_id`) are immutable after publication while execution state may change |
 | `translation_attempt` | `(run_id, position, seq)` unique with `operation` | state, operation, request ID, reservation ID + reserved amount, outcome, billing certainty, retry count, next retry time, provider trace/request IDs, timestamps; identity `(run_id, position, sequence, operation)` |
 | `translation_candidate` | `candidate_id` | origin (`MEMORY`/`MOCK`/`PROVIDER`), nullable external provenance, evidence IDs for `MEMORY`, quality including `IMPORTED_UNVERIFIED`; immutable; origin/field CHECKs; attempt FK for external candidates |
 | `active_translation` | `(snapshot_id, row_key, target_language, seq)` | integer candidate ID or null (revert); append-only |
-| `usage_event` | `(run_id, seq)` | attempt reference (`position`, `attempt_sequence`, `operation` FK), request ID, provider, contract version, fingerprint, reserved estimate, reported usage or `UNKNOWN`, billing certainty, outcome, currency, trace IDs; append-only |
-| `accounting_event` | `(reservation_id, seq)` | `reservation_id` text FK, kind (`RESERVE`, `RELEASE`, `SETTLE`, `HOLD`, `RESOLVE`), amount minor units, attempt reference FK, reason; append-only |
+| `usage_event` | `(run_id, seq)` | attempt reference (`position`, `attempt_sequence`, `operation` FK), unique per attempt identity, request ID, provider, contract version, fingerprint, reserved estimate, reported usage or `UNKNOWN`, billing certainty, outcome, currency, trace IDs; append-only |
+| `accounting_event` | `(reservation_id, seq)` | `reservation_id` text FK, kind (`RESERVE`, `RELEASE`, `SETTLE`, `HOLD`, `RESOLVE`), amount minor units, attempt reference FK, reason; append-only, one event per attempt and kind, with currency and attempt-binding enforced by triggers |
 | `budget_reservation` | `reservation_id` (text) | scope, currency, `budget_minor`; the four balances are a projection of `accounting_event` |
 | `glossary_resolution` | `content_digest` | claimed flag, verified glossary ID + content digest + verification time, attempt reference |
 
