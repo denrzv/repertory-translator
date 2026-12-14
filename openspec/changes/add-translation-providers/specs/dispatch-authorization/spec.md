@@ -92,6 +92,21 @@ A permit SHALL be consumed atomically before any byte is transmitted, whatever t
 - **THEN** the stub records exactly one request
 - **AND** 15 outcomes are `NOT_SENT` with reason `PERMIT_ALREADY_USED`
 
+### Requirement: One transmission per consumed permit
+A consumed permit SHALL authorize at most one transmission attempt. The adapter SHALL claim it atomically at the final transmission boundary, after checking the permit binding and before reading the credential. A consumed permit presented again to an adapter, sequentially, concurrently or after an `AMBIGUOUS` outcome, SHALL give `NOT_SENT` with reason `PERMIT_ALREADY_USED` without an HTTP exchange.
+
+#### Scenario: Consumed permit replayed directly against the adapter
+- **GIVEN** a permit consumed through the registry and used for one request sent directly to the DeepL adapter
+- **WHEN** the same consumed permit is presented to the adapter again, after a success or after an `AMBIGUOUS` outcome
+- **THEN** the stub records exactly one request in total
+- **AND** the second outcome is `NOT_SENT` with reason `PERMIT_ALREADY_USED`
+
+#### Scenario: Concurrent direct replay of a consumed permit
+- **GIVEN** one consumed permit presented directly to the adapter by 16 threads at the same time
+- **WHEN** all of them send
+- **THEN** the stub records exactly one request
+- **AND** 15 outcomes are `NOT_SENT` with reason `PERMIT_ALREADY_USED`
+
 ### Requirement: Permit freshness and send-time revalidation
 A permit SHALL expire after the pinned time-to-live, at most 300 seconds. After consuming the permit and before reading a credential, dispatch SHALL reject an expired permit with `PERMIT_EXPIRED`, then re-evaluate the rights, eligibility, evidence, glossary approval, opt-in and credential conditions against the current workspace. A failing condition SHALL give `NOT_SENT` with reason `AUTHORIZATION_STALE` and the failing conditions. An expired or stale permit stays consumed.
 

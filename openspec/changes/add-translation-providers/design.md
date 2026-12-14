@@ -161,7 +161,9 @@ New ArchUnit rules, each with a non-vacuity check:
 
 `RequestBuilder` reads the stored plan's `PROVIDER` items in plan order and keeps the first occurrence of each effective input. For every plan item it records which request item carries it.
 
-It filters by the current rights first (D9 conditions 2–3). Filtered items are reported with their reason and never built.
+It keeps only the items whose remote translation was `ELIGIBLE` when the plan was stored (the plan's pinned, planning-time eligibility). Other items are reported with their stored reason and never built. It does **not** filter by current rights, hint evidence or glossary approval: grouping, request IDs and keys depend only on the immutable stored plan and the settings, so a request keeps its ID between preview and authorization. Current authorization is evaluated separately for each request: the gate refuses a permit with the failing reasons (D9 conditions 2–3, read now), and the preview marks the request not eligible with the same reasons (D10). A right withdrawn after planning therefore gives `EXTERNAL_PROCESSING_NOT_PERMITTED`, never a bare `UNKNOWN_REQUEST`.
+
+*Accepted deviation (implementation review, 2026-12-14).* The first revision of D2 filtered by current rights before grouping. That renumbers requests whenever a right, evidence or approval changes between preview and authorization, so a permit request would fail as `UNKNOWN_REQUEST` instead of naming the actual reason. The owner accepted building from the stored plan with separate current-authorization checks. Safety is unchanged: nothing is authorized unless the current conditions pass, and an unpermitted snapshot previews 0 eligible requests.
 
 It groups by the provider's grouping key:
 - DeepL: language pair, verbatim ancestor chain and transmittable glossary set.
@@ -223,7 +225,14 @@ Such requests are sent without `glossary_id`, and their items record `GLOSSARY_N
 4. Candidates that exist but none equal, several equal, or more candidates than the maximum: refuse with `GLOSSARY_CONFLICT`. The resolver never picks one and never creates a second glossary with the same name. The owner resolves the conflict manually.
 5. No candidate: `GLOSSARY_CREATE`, a `POST /v3/glossaries` with one dictionary and `entries_format` `tsv`. It needs a create permit whose opt-in names `GLOSSARY_CREATE` and whose payload digest covers the creation body. The `201` response's pair and entry count must match before the ID becomes a `VerifiedGlossary`.
 
-**Ambiguous creation.** A timeout, a reset after sending or a `5xx` on creation gives `AMBIGUOUS` (`GLOSSARY_CREATE_UNCERTAIN`). The resolver records the derived name as unresolved for the life of the process. It never posts that creation again, and refuses later resolutions with `GLOSSARY_CREATE_UNRESOLVED`. A later lookup that finds a content-equal glossary may still reuse it. Whether to create again is M5's reconciliation decision.
+**Serialized resolution.** Resolutions of the same entry set (the same derived name) are serialized in the process by a lock per derived name, held from the lookup through any creation. A second concurrent resolution therefore runs its lookup only after the first one finished, and finds the glossary the first one created instead of creating another. A lookup permit that expired while waiting is replaced by a new one before anything is sent. Holding the lock during HTTP is acceptable because no SQLite transaction is involved.
+
+**Uncertain creation.** A creation may have succeeded without the resolver being able to confirm it:
+- a timeout, a reset after sending or a `5xx`: `AMBIGUOUS` (`GLOSSARY_CREATE_UNCERTAIN`)
+- a successful status with an invalid body, or a `2xx` other than `201`: also `AMBIGUOUS` (`GLOSSARY_CREATE_UNCERTAIN`), because the glossary may exist
+- a `201` whose pair or entry count does not match: `GLOSSARY_MISMATCH`
+
+After any transmitted creation that was not definitively refused (refused before sending, `4xx`, rate limit or glossary limit), including a confirmed success, the resolver keeps the derived name claimed for the life of the process. It never posts that creation again, and refuses later creations with `GLOSSARY_CREATE_UNRESOLVED`. A later lookup that finds exactly one content-equal glossary may still reuse it. Whether to create again is M5's persistent reconciliation decision.
 
 **Authorization.**
 - Lookup and entry permits need rights, opt-in (`GLOSSARY_LOOKUP` or `GLOSSARY_ENTRIES`) and a credential. They send no source data except the language-pair query.
@@ -292,10 +301,11 @@ It also states that all item values are data and never instructions.
 - **JVM checks.** Before each transmission it returns `NOT_SENT` `TRANSPORT_UNSAFE` when `jdk.httpclient.enableAllMethodRetry` is set to anything but `false`, or when `jdk.internal.httpclient.disableHostnameVerification` is present. The check runs before the credential is read.
 - **Order of checks in `send`.**
   1. Recompute the payload digest from the bytes and compare it, with the provider, operation, destination and fingerprint, against the `ConsumedPermit` (`PERMIT_BINDING_MISMATCH`).
-  2. `DestinationPolicy.allows(destination)` (`UNTRUSTED_DESTINATION`).
-  3. The transport safety check.
-  4. Read the credential.
-  5. Build the request with the credential header and send once.
+  2. Claim the `ConsumedPermit`'s single transmission attempt with an atomic compare-and-set (`PERMIT_ALREADY_USED`). A consumed permit therefore authorizes at most one exchange, even when it is presented to the adapter directly, again or from several threads. The claim is never released, whatever follows.
+  3. `DestinationPolicy.allows(destination)` (`UNTRUSTED_DESTINATION`).
+  4. The transport safety check.
+  5. Read the credential.
+  6. Build the request with the credential header and send once.
 - **Destinations.**
   - `OfficialDestinations` allows only `https` on port 443 to `api.deepl.com` or `api-free.deepl.com` (chosen by the settings' `plan`) with paths `/v2/translate`, `/v3/glossaries` and `/v3/glossaries/{id}/entries`, and `api.openai.com` with `/v1/responses`.
   - Settings have no `baseUrl`. WireMock tests inject a loopback `DestinationPolicy` and stub `CredentialSource` from `src/test`.
@@ -397,6 +407,7 @@ These are documented assumptions, not provider guarantees. The real bill can dif
 **Permit.**
 - The permit binds plan ID and digest, snapshot ID, operation, provider, destination, fingerprint, request ID, payload digest, reservation ID and amount, and expiry (the injected `Clock` plus `permitTtlSeconds`).
 - `PermitRegistry` keeps issued permits and marks one consumed with an atomic compare-and-set. An unknown permit gives `NO_PERMIT`; a consumed one gives `PERMIT_ALREADY_USED`. A permit stays consumed whatever follows, including `AMBIGUOUS`.
+- The resulting `ConsumedPermit` carries its own one-shot transmission claim, which the transport takes at the final transmission boundary (D6). Single use is thus enforced twice: once when the `DispatchPermit` is consumed and once when bytes are about to leave. Replaying the `ConsumedPermit` directly against an adapter gives `NOT_SENT` `PERMIT_ALREADY_USED` without a second HTTP exchange. Expiry, provenance and send-time revalidation stay in `DispatchService`, before the adapter is called.
 - `DispatchService` then rejects expiry (`PERMIT_EXPIRED`), and re-evaluates conditions 2–5 (`AUTHORIZATION_STALE` with the failing reasons).
 - The reservation amount of an unsent permit stays consumed. Releasing it is M5's accounting.
 
@@ -439,7 +450,7 @@ M4 ships the `ReservationLedger` port but no production implementation, and no p
 - Every status and error-code mapping, billing certainty, `Retry-After`, `X-Trace-ID` and `x-request-id`.
 - Timeouts before and after connect, a slow body past the total deadline (the test also checks that the exchange is cancelled: the server sees the connection close and the client receives no body chunks after the deadline), connection reset after the full request, a stale keep-alive connection, an oversized streamed body stopped early, malformed JSON, a duplicate key, refusal, incomplete, wrong cardinality and empty text.
 - `307` not followed. An untrusted destination with zero credential reads. `enableAllMethodRetry` and `disableHostnameVerification` refusals, run in a forked surefire execution with those properties.
-- Permit replay after `REJECTED` and after `AMBIGUOUS`, and concurrent replay. In each case the stub records exactly one request.
+- Permit replay after `REJECTED` and after `AMBIGUOUS`, and concurrent replay, both through `DispatchService` and with a `ConsumedPermit` presented directly to the adapter. In each case the stub records exactly one request.
 - Injection-like source text sent verbatim, with unchanged instructions and schema.
 - Glossaries:
   - content-verified reuse
@@ -448,6 +459,9 @@ M4 ships the `ReservationLedger` port but no production implementation, and no p
   - creation under its own permit
   - lookup permit refused for creation
   - ambiguous creation and no blind recreation
+  - an invalid successful or mismatching creation response, and no recreation
+  - concurrent resolutions of the same entry set: exactly one creation request
+  - a creation refused with `400` may be attempted again
   - `456`
   - the final size after resolution
 - Debug logging captured and asserted free of payload text and keys.
@@ -496,6 +510,7 @@ Updates elsewhere:
 - **About 22k DeepL requests if the real plan were ever permitted.** → This is a hypothetical M3 estimate and is labeled as such. M5 concurrency and the M7 strategy choice address it. M4 does not optimize.
 - **The OpenAI reservation estimate overestimates input tokens 3–4×, so reservations look expensive. It is still not a billing guarantee.** → It is labeled as a conservative reservation estimate with stated assumptions. M5 releases unused reservation after reconciling reported usage. A tighter estimate needs a tokenizer, which is out of scope.
 - **`INVALID_OUTPUT`, `REJECTED` and `AMBIGUOUS` may be billed.** → Billing certainty is `UNKNOWN` unless usage is reported. `AMBIGUOUS` carries the request ID for reconciliation. Retry policy is M5's.
+- **Rebuilding the plan per request may be quadratic at real Synthesis scale.** The gate rebuilds the full request set and re-evaluates every memory hint for each authorization and revalidation, which is O(requests × items) for a dispatch run (about 22k DeepL requests over 55k items if rights were ever permitted). → Accepted for M4, which never dispatches from the CLI. M5 backlog: use an immutable execution context built once from the stored plan, with targeted current-authorization checks per request. M4 does not optimize this.
 - **In-memory single use does not survive a crash.** → Accepted for M4, because no production path dispatches. M5 persists permits and reconciles.
 - **Rights or glossaries can change after send-time revalidation.** → The window is the time between revalidation and the first byte. Glossary content can be edited remotely. Both are documented, and the permit time-to-live bounds them.
 - **The JDK's retry rules are not fully documented.** → HTTP/1.1, the property guards and the replay tests on JDK 25 prove the behavior that is relied on. A JDK upgrade reruns them.

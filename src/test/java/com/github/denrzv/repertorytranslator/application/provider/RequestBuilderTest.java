@@ -174,6 +174,20 @@ class RequestBuilderTest {
     }
 
     @Test
+    void requestIdsDependOnTheStoredPlanNotOnCurrentRights() {
+        RequestBuilder.Build permitted = deeplBuild(Contexts.plan().item(List.of("Sleep"), "early")
+                .item(List.of("Head"), "late"));
+        RequestBuilder.Build withdrawn = deeplBuild(Contexts.plan().right(
+                com.github.denrzv.repertorytranslator.domain.source.RightsDecision.DENIED)
+                .item(List.of("Sleep"), "early").item(List.of("Head"), "late"));
+
+        assertThat(withdrawn.requests()).extracting(ProviderRequest::requestId)
+                .hasSize(2).containsExactlyElementsOf(permitted.requests().stream()
+                        .map(ProviderRequest::requestId).toList());
+        assertThat(withdrawn.unbuilt()).isEmpty();
+    }
+
+    @Test
     void glossaryAllowanceIsBudgeted() {
         FakeProvider provider = new FakeProvider(deepl());
         ProviderRequest request = deeplBuild(Contexts.plan()

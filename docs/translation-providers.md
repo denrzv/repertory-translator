@@ -33,7 +33,7 @@ The adapter contracts were checked against the official documentation on **2026-
 - **Other fields.** `split_sentences` `0`, `preserve_formatting` `true`, `show_billed_characters` `true`, the configured `model_type` and, only with a verified glossary, `glossary_id`.
 - **Header.** `Authorization: DeepL-Auth-Key <key>`.
 - **Request grouping.** Items share a request only when they have the same ancestor context and the same glossary entry set. Hints have no channel; affected items record `HINTS_NOT_SUPPORTED`.
-- **Response.** Translations are positional. Their count must equal the request's, and each text must be non-empty. `billed_characters` and `model_type_used` are kept. A billed count that differs from the sent code points is a usage discrepancy.
+- **Response.** Translations are positional. Their count must equal the request's, and each text must be non-empty. `billed_characters` and `model_type_used` are kept, also when a translation's text fails validation. A billed count that differs from the sent code points is a usage discrepancy.
 
 ### DeepL glossaries
 
@@ -42,7 +42,9 @@ A request's transmitted entries form an entry set (`deepl-glossary-v2`): pairs s
 `GlossaryResolver` uses one permit per operation:
 1. **Lookup.** One `GLOSSARY_LOOKUP` request lists glossaries. Candidates are those with the derived name and exactly one dictionary for the pair. More than `maxGlossaryCandidates` gives `GLOSSARY_CONFLICT`.
 2. **Comparison.** One `GLOSSARY_ENTRIES` request per candidate. The retrieved TSV is compared exactly, without trimming or case folding. Exactly one equal candidate is used. None or several give `GLOSSARY_CONFLICT`: the resolver never picks one.
-3. **Creation.** Only when no candidate exists, under its own `GLOSSARY_CREATE` permit. The `201` reply must name the pair and the entry count, otherwise `GLOSSARY_MISMATCH`. An ambiguous creation gives `GLOSSARY_CREATE_UNCERTAIN`. The name is then remembered for the process, and later resolutions give `GLOSSARY_CREATE_UNRESOLVED` without posting again. A later lookup may still find and verify the glossary.
+3. **Creation.** Only when no candidate exists, under its own `GLOSSARY_CREATE` permit. The `201` reply must name the pair and the entry count, otherwise `GLOSSARY_MISMATCH`. A creation whose result cannot be confirmed (timeout, reset, `5xx`, or a successful status with an invalid body) gives `AMBIGUOUS` `GLOSSARY_CREATE_UNCERTAIN`. After any transmitted creation that was not definitively refused (`4xx`, rate limit, glossary limit or refused before sending), a confirmed one included, the derived name stays claimed for the process: later resolutions give `GLOSSARY_CREATE_UNRESOLVED` without posting again. A later lookup may still find and verify the glossary. Persistent reconciliation is M5's.
+
+Resolutions of the same entry set are serialized in the process, from the lookup through any creation, so concurrent resolutions never create the same glossary twice. A lookup permit that expired while waiting is replaced before anything is sent.
 4. **Unrepresentable sets.** Sets with duplicate source terms, invalid terms (surrounding whitespace, control characters, over 1,024 bytes), over 10 MiB or a pair other than EN→RU and DE→RU are not sent as glossaries. Their entries record `GLOSSARY_NOT_APPLIED` with the cause.
 
 **Conflicts and cleanup.** A `GLOSSARY_CONFLICT` means the account holds glossaries with the derived name whose content differs, or several with equal content. Inspect them in the DeepL account and delete the stale ones; the tool never deletes or edits a remote glossary. Glossary operations are treated as unpriced: counted, not reserved.
@@ -127,7 +129,9 @@ The transport never retries, and a permit stays consumed whatever happens. Diagn
 7. **Reservation estimate** for billable sends (`COST_UNKNOWN`, `COST_OVERFLOW`).
 8. **Reservation**, consumed atomically and last, so a refusal never consumes anything (`NO_RESERVATION`, `RESERVATION_SCOPE_MISMATCH`, `CURRENCY_MISMATCH`, `RESERVATION_EXHAUSTED`).
 
-**Permits.** A permit binds the plan ID and digest, snapshot, operation, provider, destination, settings fingerprint, request ID, payload digest, and reservation ID and amount. It expires after `permitTtlSeconds`. `PermitRegistry` consumes a permit once, atomically (`NO_PERMIT`, `PERMIT_ALREADY_USED`). Before sending, the gate rejects expiry (`PERMIT_EXPIRED`) and re-evaluates conditions 2–5 (`AUTHORIZATION_STALE`).
+**Permits.** A permit binds the plan ID and digest, snapshot, operation, provider, destination, settings fingerprint, request ID, payload digest, and reservation ID and amount. It expires after `permitTtlSeconds`. `PermitRegistry` consumes a permit once, atomically (`NO_PERMIT`, `PERMIT_ALREADY_USED`). Before sending, the gate rejects expiry (`PERMIT_EXPIRED`) and re-evaluates conditions 2–5 (`AUTHORIZATION_STALE`). The resulting consumed permit authorizes one transmission attempt: the transport claims it atomically after the binding check and before reading the credential, so presenting it to an adapter again, directly or from several threads, gives `NOT_SENT` `PERMIT_ALREADY_USED` and no second HTTP exchange.
+
+**Request identity.** Requests are built from the items that were eligible when the plan was stored, so request IDs depend only on the stored plan and the settings. Current rights, evidence and glossary approval are checked per request (condition 3), and a right withdrawn after planning is reported as `EXTERNAL_PROCESSING_NOT_PERMITTED`, never as `UNKNOWN_REQUEST`.
 
 **Freshness.** Rights or remote glossary content can still change after that last check. The window ends at the first byte, and the permit time-to-live bounds it.
 
@@ -168,7 +172,7 @@ java -jar $JAR provider preview --plan 1 --provider openai --settings examples/p
 `provider preview` opens the workspace read-only. It builds and prepares every request without sending, and reports:
 - the recorded external-processing right and the settings fingerprint
 - the eligible request count under conditions 2–3
-- each request's items, texts and bytes, its refusals and capability gaps
+- each request's items, texts and bytes (for a DeepL request that needs a glossary, including the reserved 96-byte `glossary_id` allowance), its refusals and capability gaps
 - the glossary the request would need, as `UNRESOLVED` with no ID (no glossary call is made)
 - the reservation estimate, or `PRICE_PROFILE_MISMATCH` naming the mismatching field
 

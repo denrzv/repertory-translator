@@ -74,6 +74,7 @@ Execute plans with bounded concurrency, durable checkpoints and targeted retrans
 - Reserve before dispatch and reconcile usage. Recover ambiguous attempts without blind retries. Test crashes on both sides of persistence.
 - Resume skips valid completed work and isolates stale work. Support targeted correction and rollback without overwriting imported labels.
 - Enforce retry limits and memory-only isolation, including verification and fallback.
+- Technical backlog from the M4 review: the M4 gate rebuilds the full request set and re-evaluates all memory hints for every authorization, which may be quadratic at real Synthesis scale. Use an immutable execution context built once from the stored plan, with targeted current-authorization checks per request.
 
 ### M6 — Check translations and audit existing Russian labels
 

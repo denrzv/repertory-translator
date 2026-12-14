@@ -44,12 +44,18 @@ The `translations` array SHALL be mapped to items by position in the recorded ke
 - **THEN** the outcome is `INVALID_OUTPUT` with reason `CARDINALITY_MISMATCH`
 
 ### Requirement: DeepL usage
-The outcome SHALL report the response's `billed_characters` as the billed characters and each `model_type_used`. Context characters SHALL NOT be counted as billed. When `billed_characters` differs from the code points of the request's texts, the outcome SHALL record a usage discrepancy without failing.
+The outcome SHALL report the response's `billed_characters` as the billed characters and each `model_type_used`, also when a translation's text fails validation. Context characters SHALL NOT be counted as billed. When `billed_characters` differs from the code points of the request's texts, the outcome SHALL record a usage discrepancy without failing.
 
 #### Scenario: Billed characters reported
 - **GIVEN** a response with `billed_characters` 46 for texts of 46 code points and a context of 30 code points
 - **WHEN** the outcome is returned
 - **THEN** its billed characters are 46 and no discrepancy is recorded
+
+#### Scenario: Usage kept when a translation field is invalid
+- **GIVEN** a response `{"translations":[{"text":null,"billed_characters":5}]}`
+- **WHEN** the outcome is returned
+- **THEN** it is `INVALID_OUTPUT` with reason `MALFORMED_RESPONSE`
+- **AND** its billed characters are 5 with billing certainty `USAGE_REPORTED`
 
 #### Scenario: Final body over the limit after glossary resolution
 - **GIVEN** a request whose body is within the limit without `glossary_id` and a configured `maxRequestBytes` that the final body with `glossary_id` exceeds
@@ -139,7 +145,7 @@ When no glossary has the derived name, resolution SHALL create one with `POST /v
 - **AND** the request carries the returned `glossary_id`
 
 ### Requirement: Ambiguous glossary creation
-A creation that times out, loses its connection after sending or receives a `5xx` SHALL give `AMBIGUOUS`. Resolution SHALL NOT create the glossary again in the same process. Its items SHALL NOT be sent with or without a glossary until a later lookup, under new permits, finds the glossary and verifies its content; that decision belongs to M5.
+A creation that times out, loses its connection after sending, receives a `5xx` or receives a successful status with an invalid body SHALL give `AMBIGUOUS` with reason `GLOSSARY_CREATE_UNCERTAIN`; a `201` whose pair or entry count does not match SHALL give `GLOSSARY_MISMATCH`. Its items SHALL NOT be sent with or without a glossary until a later lookup, under new permits, finds the glossary and verifies its content; that decision belongs to M5.
 
 #### Scenario: Creation times out
 - **GIVEN** a stub that receives the creation request and does not answer within the deadline
@@ -148,11 +154,42 @@ A creation that times out, loses its connection after sending or receives a `5xx
 - **AND** the stub records exactly one creation request
 - **AND** no translation request for its items is sent
 
+#### Scenario: Invalid successful creation response
+- **GIVEN** a stub that answers a creation request with `201` and a body without a glossary ID
+- **WHEN** the glossary is resolved twice in the same process with no glossary listed
+- **THEN** the first outcome is `AMBIGUOUS` with reason `GLOSSARY_CREATE_UNCERTAIN`
+- **AND** the second resolution is refused with reason `GLOSSARY_CREATE_UNRESOLVED`
+- **AND** the stub records exactly one creation request
+
+### Requirement: No glossary recreation in the same process
+After any transmitted creation that was not definitively refused (refused before sending, `4xx`, rate limit or glossary limit), including a confirmed one, resolution SHALL NOT create the same glossary again in the same process and SHALL refuse a later creation with `GLOSSARY_CREATE_UNRESOLVED`. A later lookup that finds exactly one content-equal glossary MAY still reuse it.
+
 #### Scenario: No blind recreation
 - **GIVEN** a creation that ended `AMBIGUOUS` and a later lookup in the same process that finds no glossary with the derived name
 - **WHEN** resolution runs again
 - **THEN** no creation request is sent
 - **AND** the resolution is refused with reason `GLOSSARY_CREATE_UNRESOLVED`
+
+#### Scenario: Mismatching created glossary not recreated
+- **GIVEN** a stub that answers a creation request with `201` and an entry count different from the entry set
+- **WHEN** the glossary is resolved twice in the same process with no glossary listed
+- **THEN** the first resolution gives `GLOSSARY_MISMATCH` and the second `GLOSSARY_CREATE_UNRESOLVED`
+- **AND** the stub records exactly one creation request
+
+#### Scenario: Creation refused by the provider may be attempted again
+- **GIVEN** a creation that the provider answered with `400`
+- **WHEN** the glossary is resolved again and the provider now answers `201` with a matching glossary
+- **THEN** the glossary is verified
+- **AND** the stub records two creation requests
+
+### Requirement: Serialized glossary resolution
+Resolutions of the same glossary entry set (the same derived name) SHALL be serialized within the process from the lookup through any creation, so concurrent resolutions never create the same glossary content twice. A lookup permit that expired while waiting SHALL be replaced by a new permit before anything is sent. Persistent reconciliation across processes belongs to M5.
+
+#### Scenario: Concurrent resolutions
+- **GIVEN** 8 threads resolving the same entry set at the same time, and a stub that lists the glossary only after it was created
+- **WHEN** all of them resolve
+- **THEN** the stub records exactly one creation request
+- **AND** every resolution gives the same verified glossary
 
 ### Requirement: DeepL glossary error mapping
 Glossary statuses SHALL map like translation statuses, except that `456` SHALL map to `QUOTA_EXHAUSTED` with reason `GLOSSARY_LIMIT`, because DeepL documents it there as a glossary request or count limit. Every glossary failure SHALL record `X-Trace-ID` and have billing certainty `UNKNOWN`.
@@ -171,6 +208,12 @@ An offline preview SHALL describe each glossary a run would need by language pai
 - **WHEN** the user runs `repertory provider preview --plan 1 --provider deepl --json`
 - **THEN** the report lists one required glossary with 2 entries, its content digest, derived name and status `UNRESOLVED`, and no glossary ID
 - **AND** no connection is opened
+
+#### Scenario: Preview size includes the glossary allowance
+- **GIVEN** a stored permitted synthetic plan whose DeepL request needs a glossary
+- **WHEN** the user previews it with `--show-payload`
+- **THEN** the payload contains no `glossary_id`
+- **AND** the reported request size is the payload size plus the reserved `glossary_id` allowance
 
 ### Requirement: Hints are not sent to DeepL
 DeepL offers no channel for translation hints. Transmitted hints SHALL NOT be sent to DeepL, and each affected item SHALL record reason `HINTS_NOT_SUPPORTED` with the number of hints not sent.

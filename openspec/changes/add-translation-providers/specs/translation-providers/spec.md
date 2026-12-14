@@ -65,7 +65,7 @@ Each item of a request SHALL be addressed by an opaque key unique within the req
 - **AND** each key maps to exactly one effective input ID of its request
 
 ### Requirement: Requests from stored plans
-Requests SHALL be built from a stored plan's `PROVIDER` items whose remote translation is `ELIGIBLE`, once per distinct effective input, in plan order. Items SHALL share a request only when the provider requires nothing they differ in. Each request SHALL respect the provider's hard limits and the configured limits. An item that cannot fit any request alone SHALL be reported as `OVERSIZED` and never truncated.
+Requests SHALL be built from a stored plan's `PROVIDER` items whose remote translation was `ELIGIBLE` when the plan was stored, once per distinct effective input, in plan order. Items SHALL share a request only when the provider requires nothing they differ in. Each request SHALL respect the provider's hard limits and the configured limits. An item that cannot fit any request alone SHALL be reported as `OVERSIZED` and never truncated.
 
 #### Scenario: Shared effective input sent once
 - **GIVEN** two `PROVIDER` items of a stored plan with the same effective input
@@ -80,9 +80,19 @@ Requests SHALL be built from a stored plan's `PROVIDER` items whose remote trans
 - **AND** no request contains a shortened form of it
 
 #### Scenario: Blocked items never become requests
-- **GIVEN** a stored plan whose snapshot does not permit external processing
+- **GIVEN** a stored plan whose snapshot did not permit external processing when the plan was stored
 - **WHEN** requests are built
 - **THEN** no request is built and every provider item is reported with reason `EXTERNAL_PROCESSING_NOT_PERMITTED`
+
+### Requirement: Request identity independent of current authorization
+Grouping, item keys and request IDs SHALL depend only on the immutable stored plan and the settings, not on current rights, evidence or glossary approval. Current authorization SHALL be evaluated separately for each request by the dispatch gate and the preview, and a failing current condition SHALL be reported with its own reason.
+
+#### Scenario: Request IDs stable when rights are withdrawn
+- **GIVEN** a stored plan whose items were eligible when it was stored
+- **AND** the snapshot's external-processing right recorded as `DENIED` afterwards
+- **WHEN** requests are built
+- **THEN** the requests and their IDs equal those built while the right was `PERMITTED`
+- **AND** a permit requested for any of them is refused with reason `EXTERNAL_PROCESSING_NOT_PERMITTED`, not `UNKNOWN_REQUEST`
 
 ### Requirement: Response validation
 A provider response SHALL be accepted only when it maps exactly the request's items, with no missing, duplicate or unexpected item, and every translation is a non-empty string after trimming. Otherwise the outcome SHALL be `INVALID_OUTPUT` with a reason, and the provider's reported usage SHALL still be kept.

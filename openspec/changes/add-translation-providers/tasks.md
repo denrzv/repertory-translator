@@ -212,12 +212,25 @@
   - It prints counts, usage, model or model type and the verified date only.
 
   Verify offline for "Credentials alone do not go online", "Live test without authorization", "Budget above the cap" and "Fixture altered". `./mvnw verify` must report the test skipped even with key variables set. A live run is optional, not required for M4 completion, and happens only after the owner explicitly authorizes paid external requests for that run. If run, its results are recorded in the PR.
-- [ ] 10.2 Record offline evidence:
+- [x] 10.2 Record offline evidence:
   - `provider preview` for `mock`, `deepl` and `openai` against the synthetic permitted plan: request counts, sizes, capability gaps, required glossaries and reservation estimates.
   - With the owner's opt-in, `provider preview --provider deepl` read-only against the real Synthesis plan workspace. It must report the recorded right `UNKNOWN`, 0 eligible requests and every item `EXTERNAL_PROCESSING_NOT_PERMITTED`. Record the hypothetical M3 workload (at least 22,205 DeepL requests) separately as an estimate.
 
   Print counts only and record them in the PR.
+
+  Evidence (2026-12-14, owner opt-in for a local, read-only, counts-only preview; no `--show-payload`, no network request, rights unchanged): the real `synthesis.sqlite` imported with default rights into a temporary workspace outside the repository, a plan created with the example profile (no translation memory built, so 55,318 provider items), then `provider preview --provider deepl --json` with no key variables set. Result: recorded right `UNKNOWN`, plan problem `EXTERNAL_PROCESSING_NOT_PERMITTED`, 0 requests, 0 eligible requests, 55,318 items not sent, all `EXTERNAL_PROCESSING_NOT_PERMITTED`; stderr empty, exit 0. The workspace digest was unchanged by the preview, and the source file's size, modification time and SHA-256 were unchanged. The plan's hypothetical M3 estimate for this run (22,333 context groups, 22,469 requests) is an estimate only. The temporary workspace was deleted.
 - [x] 10.3 Run `openspec validate add-translation-providers --strict`, `./mvnw -B -ntp clean verify` and `gitleaks git --redact .`. Confirm with `git ls-files` that no real data, workspace, settings file with keys or live output is tracked. Record the commands and results.
+
+## 11. Implementation review follow-up (commit `9f46ea8`)
+
+Prerequisite: the independent implementation review of PR #17 (CONDITIONAL GO) and the owner's decisions. Evidence: the targeted tests below fail on `9f46ea8` and pass after the fix; the change-wide checks of 11.6 pass.
+
+- [x] 11.1 MAJOR-01: enforce single use of a `ConsumedPermit` at the final transmission boundary. `ConsumedPermit` carries a one-shot transmission claim that `HttpTransport` takes atomically after the binding check and before the destination, transport and credential checks (`PERMIT_ALREADY_USED`). Expiry, provenance and send-time revalidation stay in `DispatchService`. Verify with "Consumed permit replayed directly against the adapter" (after a success and after `AMBIGUOUS`), "Concurrent direct replay of a consumed permit" (`DeepLReplayTest`) and an OpenAI direct replay (`OpenAiProviderTest`), each asserting exactly one HTTP request.
+- [x] 11.2 MAJOR-02: serialize `GlossaryResolver` per derived name from lookup through creation, replacing a lookup permit that expired while waiting. Keep the derived name claimed after any transmitted creation that was not definitively refused, including an invalid successful (`AMBIGUOUS` `GLOSSARY_CREATE_UNCERTAIN`) or mismatching response. Verify with "Concurrent resolutions", "Invalid successful creation response", "Mismatching created glossary not recreated" and "Creation refused by the provider may be attempted again" (`GlossaryResolverTest`).
+- [x] 11.3 Codex P2: keep DeepL's reported `billed_characters` when a translation's text is invalid ("Usage kept when a translation field is invalid", `DeepLProviderTest`). Codex P2: report preview sizes with the reserved `glossary_id` allowance, without a fabricated ID in the payload ("Preview size includes the glossary allowance", `ProviderPreviewServiceTest`). The earlier Codex P2 on `orTimeout` cancellation was already addressed by task 7.1.
+- [x] 11.4 Owner-accepted deviation from D2: requests are built from the plan's stored eligibility, and current authorization is evaluated per request. Synchronize design D2, the `translation-providers` requirement "Request identity independent of current authorization" and its scenario "Request IDs stable when rights are withdrawn" (`RequestBuilderTest`, `DispatchGateTest.snapshotWithUnknownRights`).
+- [x] 11.5 Record the M5 technical backlog (design Risks, `docs/roadmap.md`): the per-request plan rebuild and hint re-evaluation may be quadratic at real scale; M5 uses an immutable execution context with targeted current-authorization checks. Update `docs/translation-providers.md` for 11.1–11.4.
+- [x] 11.6 Run the targeted regression tests, `./mvnw -B -ntp clean verify`, `openspec validate --all --strict` and `gitleaks git --redact .`, and record the results in the PR.
 
 ## Workflow follow-up
 
