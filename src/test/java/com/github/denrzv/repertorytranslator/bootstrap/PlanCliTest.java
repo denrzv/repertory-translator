@@ -117,6 +117,15 @@ class PlanCliTest {
         JsonNode line = report.get("estimate").get("lines").get(0);
         assertThat(line.get("cost").isString()).as("amounts are decimal strings").isTrue();
         assertThat(report.get("estimate").get("totals").toString()).contains("EXPECTED", "CONSERVATIVE");
+        List<JsonNode> translation = report.get("estimate").get("lines").valueStream()
+                .filter(l -> "translation".equals(l.get("role").stringValue())).toList();
+        assertThat(translation).as("the example bills source text only (M4 task 9.2)").isNotEmpty()
+                .allSatisfy(l -> {
+                    JsonNode volume = l.get("volume");
+                    assertThat(volume.get("billedCharacters").longValue())
+                            .isEqualTo(volume.get("inputCodePoints").get("SOURCE").longValue());
+                    assertThat(volume.get("inputCodePoints").get("CONTEXT").longValue()).isPositive();
+                });
     }
 
     @Test

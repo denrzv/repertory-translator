@@ -187,7 +187,7 @@
 ## 9. Fixtures, examples and documentation
 
 - [x] 9.1 Add `examples/provider-settings.example.json` (placeholders, no keys, no `baseUrl`, the example model name marked as a placeholder) and synthetic provider fixtures under `src/test/resources/providers/`: WireMock bodies citing the documentation they encode, and a synthetic 4-label EN and DE smoke tree with its pinned SHA-256. Verify that `provider list --settings examples/provider-settings.example.json` exits 0, and that `gitleaks git --redact .` finds nothing.
-- [ ] 9.2 Correct `examples/estimate-profile.example.json` so the translation role bills `["SOURCE"]` only, since DeepL does not bill `context` or glossary terms. Update the M3 tests and docs that assert figures derived from the example profile, and note the change in `docs/translation-planning.md`. Verify with the updated `PlanCliTest` and planning scenario tests.
+- [x] 9.2 Correct `examples/estimate-profile.example.json` so the translation role bills `["SOURCE"]` only, since DeepL does not bill `context` or glossary terms. Update the M3 tests and docs that assert figures derived from the example profile, and note the change in `docs/translation-planning.md`. Verify with the updated `PlanCliTest` and planning scenario tests.
 - [ ] 9.3 Re-check, against the official documentation, the open contract points of design.md: the DeepL 50-text cap, DeepL `456` on glossary endpoints and OpenAI `X-Client-Request-Id`. Update the adapter, fixtures and design only if a point is contradicted, and record the URLs and date. Then write `docs/translation-providers.md`:
   - the verified contracts with source URLs and date
   - the settings file and fingerprint

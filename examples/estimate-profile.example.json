@@ -23,8 +23,7 @@
         "perMillion": "20.00"
       },
       "billedComponents": [
-        "SOURCE",
-        "CONTEXT"
+        "SOURCE"
       ]
     },
     "verification": {

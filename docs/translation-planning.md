@@ -101,7 +101,7 @@ Estimates (`estimate-v1`) are computed offline from a local profile and are neve
 
 ### Profile
 
-`examples/estimate-profile.example.json` shows the format. Its provider and model names are placeholders and its prices are fictitious. Every section is optional; decimals are JSON strings. The file is read once (at most 1 MiB), hashed with SHA-256 and parsed strictly: no byte-order mark, duplicate or unknown field, or wrong type.
+`examples/estimate-profile.example.json` shows the format. Its provider and model names are placeholders and its prices are fictitious. Since M4 its translation role bills `["SOURCE"]` only: DeepL bills the characters of the translated texts, not the `context` parameter or glossary terms (see [translation-providers.md](translation-providers.md)). Estimates made with the earlier example, which also billed `CONTEXT`, were higher; profiles you wrote yourself are unaffected. Every section is optional; decimals are JSON strings. The file is read once (at most 1 MiB), hashed with SHA-256 and parsed strictly: no byte-order mark, duplicate or unknown field, or wrong type.
 
 | Section | Fields |
 |---|---|
