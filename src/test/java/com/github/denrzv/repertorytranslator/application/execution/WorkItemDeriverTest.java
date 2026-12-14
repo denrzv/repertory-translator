@@ -2,6 +2,7 @@ package com.github.denrzv.repertorytranslator.application.execution;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 
 import com.github.denrzv.repertorytranslator.adapter.out.deepl.DeepLProvider;
 import com.github.denrzv.repertorytranslator.adapter.out.filesystem.JsonProfileReader;
@@ -39,6 +40,7 @@ import com.github.denrzv.repertorytranslator.support.RecordingCredentials;
 import com.github.denrzv.repertorytranslator.support.TestImports;
 import com.github.denrzv.repertorytranslator.support.TestMemory;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
@@ -73,6 +75,26 @@ class WorkItemDeriverTest {
         String verify = route == Route.UNMATCHED ? "NOT_APPLICABLE" : "ELIGIBLE";
         return new PlanItem(position, rowKey, route, unit, input.effectiveInputId(), local, remote, verify,
                 route == Route.MEMORY ? "reused text" : null, route == Route.MEMORY ? List.of("ev-1") : null);
+    }
+
+    private static RequestItem requestItem(String key, String source, String effectiveInputId, int position) {
+        return new RequestItem(key, effectiveInputId, "en", "ru", Strategy.FLAT_PATH, source, List.of(), List.of(),
+                List.of(), 0, List.of(), List.of(position));
+    }
+
+    private static ExecutionContextContent unmatchedContext(int count) {
+        ProviderContract contract = new ProviderContract(ProviderName.MOCK, "mock-v1", LocalDate.of(2026, 12, 14),
+                List.of("mock-rule-v1"), null);
+        List<PlanItem> items = new ArrayList<>(count);
+        List<EffectiveInput> inputs = new ArrayList<>(count);
+        for (int position = 1; position <= count; position++) {
+            TranslationUnit unit = unit("source-" + position);
+            EffectiveInput input = input("source-" + position);
+            inputs.add(input);
+            items.add(item(position, "row-" + position, Route.UNMATCHED, unit, input));
+        }
+        return new ExecutionContextContent(4, DIGEST, "plan@1", true, 1, 0, ProviderName.MOCK, contract,
+                FINGERPRINT, FINGERPRINT, null, null, items, inputs, List.of(), List.of());
     }
 
     private static ExecutionContextContent allCategoriesContext() {
@@ -138,6 +160,56 @@ class WorkItemDeriverTest {
         assertThat(WorkItemDeriver.derive(content)).isEqualTo(derived);
         assertThatThrownBy(() -> derived.memberships().getFirst().planPositions().add(9))
                 .isInstanceOf(UnsupportedOperationException.class);
+    }
+
+    @Test
+    void workItemMembershipLookupIsBoundedAfterDerivation() {
+        int count = 10_000;
+        ExecutionContextContent content = unmatchedContext(count);
+        WorkItemDeriver.Derived derived = WorkItemDeriver.derive(content);
+
+        assertThat(derived.items()).hasSize(count);
+        assertTimeoutPreemptively(Duration.ofSeconds(5), () -> {
+            for (int round = 0; round < 10; round++) {
+                for (int position = 1; position <= count; position++) {
+                    assertThat(derived.planPositions(position)).containsExactly(position);
+                }
+            }
+        });
+        assertThatThrownBy(() -> derived.planPositions(0))
+                .isInstanceOf(java.util.NoSuchElementException.class);
+        assertThatThrownBy(() -> derived.planPositions(count + 1))
+                .isInstanceOf(java.util.NoSuchElementException.class);
+    }
+
+    @Test
+    void sourceRowsForRequestAreReturnedInPlanOrder() {
+        ProviderContract contract = new ProviderContract(ProviderName.MOCK, "mock-v1", LocalDate.of(2026, 12, 14),
+                List.of("mock-rule-v1"), null);
+        TranslationUnit firstUnit = unit("first");
+        EffectiveInput first = input("first");
+        TranslationUnit secondUnit = unit("second");
+        EffectiveInput second = input("second");
+        TranslationUnit thirdUnit = unit("third");
+        EffectiveInput third = input("third");
+        List<PlanItem> items = List.of(
+                item(1, "row-1", Route.PROVIDER, firstUnit, first),
+                item(2, "row-2", Route.PROVIDER, secondUnit, second),
+                item(3, "row-3", Route.PROVIDER, thirdUnit, third));
+        String requestId = ProviderRequest.id(DIGEST, ProviderName.MOCK, FINGERPRINT, 1);
+        List<RequestItem> requestItems = List.of(
+                requestItem("k1", "third", third.effectiveInputId(), 3),
+                requestItem("k2", "first", first.effectiveInputId(), 1),
+                requestItem("k3", "second", second.effectiveInputId(), 2));
+        ProviderRequest request = new ProviderRequest(requestId, ProviderName.MOCK, 1, "en", "ru", requestItems, null);
+        ExecutionContextContent content = new ExecutionContextContent(4, DIGEST, "plan@1", false, 1, 0,
+                ProviderName.MOCK, contract, FINGERPRINT, FINGERPRINT, null, null, items,
+                List.of(first, second, third), List.of(request), List.of());
+
+        assertThat(content.sourceRowsForRequest(requestId).keySet()).containsExactly(1, 2, 3);
+        assertThat(content.sourceRowsForRequest(requestId)).containsExactly(
+                java.util.Map.entry(1, "row-1"), java.util.Map.entry(2, "row-2"),
+                java.util.Map.entry(3, "row-3"));
     }
 
     @Test

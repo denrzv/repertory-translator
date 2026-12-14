@@ -16,6 +16,7 @@ import com.github.denrzv.repertorytranslator.application.planning.PlanRequest;
 import com.github.denrzv.repertorytranslator.application.planning.PlanService;
 import com.github.denrzv.repertorytranslator.application.planning.ProfileReader;
 import com.github.denrzv.repertorytranslator.application.provider.FakeProvider;
+import com.github.denrzv.repertorytranslator.application.provider.DispatchPlan;
 import com.github.denrzv.repertorytranslator.application.provider.ProviderFactory;
 import com.github.denrzv.repertorytranslator.application.provider.ProviderQueries;
 import com.github.denrzv.repertorytranslator.application.provider.ProviderSettingsReader;
@@ -83,7 +84,8 @@ class ExecutionContextBuilderTest {
     private final ExecutionContextCodec codec = new JsonExecutionContextCodec();
     private final ExecutionContextBuilder builder = new ExecutionContextBuilder(factory, profiles, settingsReader,
             codec);
-    private final ExecutionContextVerifier verifier = new ExecutionContextVerifier(codec, settingsReader, profiles);
+    private final ExecutionContextVerifier verifier = new ExecutionContextVerifier(codec, settingsReader, profiles,
+            factory);
 
     private ExecutionContextBuilder.Build build(long planId, ProviderName provider, ProviderSettingsFile settings) {
         try (ProviderQueries queries = TestMemory.STORAGE.openProviderForRead(workspace)) {
@@ -292,6 +294,78 @@ class ExecutionContextBuilderTest {
     }
 
     @Test
+    void verifiesPinnedSnapshotVersionsAndCurrentRuntimeContract() {
+        ProviderPlans.importTree(workspace, ProviderPlans.PERMITTED);
+        ProviderPlans.Stored plan = ProviderPlans.create(ProviderPlans.DATASET, workspace, PROFILE);
+        ExecutionContextBuilder.Build build = build(plan.planId(), SETTINGS);
+        long runId = stageAndPublish(build);
+
+        Run storedRun;
+        com.github.denrzv.repertorytranslator.domain.execution.ExecutionContext storedContext;
+        try (RunRepository runs = TestMemory.STORAGE.openRunForWrite(workspace);
+                ProviderQueries queries = TestMemory.STORAGE.openProviderForRead(workspace)) {
+            RunRepository.StoredRun stored = runs.load(runId).orElseThrow();
+            storedRun = stored.run();
+            storedContext = stored.context();
+            DispatchPlan original = queries.dispatchPlan(storedRun.planId()).orElseThrow();
+            verifier.verify(storedRun, storedContext, original);
+
+            DispatchPlan otherSnapshot = new DispatchPlan(original.planId(), original.planDigest(), "other@1",
+                    original.datasetId(), original.sourceLanguage(), original.targetLanguage(), original.memoryOnly(),
+                    original.memoryRevision(), original.glossaryVersion(), original.profileSha256(),
+                    original.profileJson());
+            assertThatThrownBy(() -> verifier.verify(storedRun, storedContext, otherSnapshot))
+                    .isInstanceOf(IllegalStateException.class).hasMessageContaining("snapshotRef");
+            DispatchPlan flippedMemoryOnly = new DispatchPlan(original.planId(), original.planDigest(),
+                    original.snapshotRef(), original.datasetId(), original.sourceLanguage(),
+                    original.targetLanguage(), !original.memoryOnly(), original.memoryRevision(),
+                    original.glossaryVersion(), original.profileSha256(), original.profileJson());
+            assertThatThrownBy(() -> verifier.verify(storedRun, storedContext, flippedMemoryOnly))
+                    .isInstanceOf(IllegalStateException.class).hasMessageContaining("memoryOnly");
+            DispatchPlan otherMemory = new DispatchPlan(original.planId(), original.planDigest(),
+                    original.snapshotRef(), original.datasetId(), original.sourceLanguage(),
+                    original.targetLanguage(), original.memoryOnly(), original.memoryRevision() + 1,
+                    original.glossaryVersion(), original.profileSha256(), original.profileJson());
+            assertThatThrownBy(() -> verifier.verify(storedRun, storedContext, otherMemory))
+                    .isInstanceOf(IllegalStateException.class).hasMessageContaining("memory revision");
+            DispatchPlan otherGlossary = new DispatchPlan(original.planId(), original.planDigest(),
+                    original.snapshotRef(), original.datasetId(), original.sourceLanguage(),
+                    original.targetLanguage(), original.memoryOnly(), original.memoryRevision(),
+                    original.glossaryVersion() + 1, original.profileSha256(), original.profileJson());
+            assertThatThrownBy(() -> verifier.verify(storedRun, storedContext, otherGlossary))
+                    .isInstanceOf(IllegalStateException.class).hasMessageContaining("glossary version");
+
+            Run wrongMemory = new Run(storedRun.planId(), storedRun.planDigest(), storedRun.provider(),
+                    storedRun.settingsJson(), storedRun.settingsFingerprint(), storedRun.contractVersion(),
+                    storedRun.concurrency(), storedRun.maxAttempts(), storedRun.retryPolicyIdentity(),
+                    storedRun.memoryRevision() + 1, storedRun.glossaryVersion(), storedRun.profileDigest(),
+                    storedRun.state());
+            assertThatThrownBy(() -> verifier.verify(wrongMemory, storedContext, original))
+                    .isInstanceOf(IllegalStateException.class).hasMessageContaining("run memory revision");
+            Run wrongGlossary = new Run(storedRun.planId(), storedRun.planDigest(), storedRun.provider(),
+                    storedRun.settingsJson(), storedRun.settingsFingerprint(), storedRun.contractVersion(),
+                    storedRun.concurrency(), storedRun.maxAttempts(), storedRun.retryPolicyIdentity(),
+                    storedRun.memoryRevision(), storedRun.glossaryVersion() + 1, storedRun.profileDigest(),
+                    storedRun.state());
+            assertThatThrownBy(() -> verifier.verify(wrongGlossary, storedContext, original))
+                    .isInstanceOf(IllegalStateException.class).hasMessageContaining("run glossary version");
+
+            ProviderFactory driftedFactory = (name, settings) -> {
+                TranslationProvider real = factory.create(name, settings);
+                ProviderContract contract = new ProviderContract(real.contract().provider(),
+                        real.contract().contractVersion(), real.contract().verifiedOn(),
+                        List.of("drifted-rule-v2"), real.contract().promptSha256());
+                return new ContractDriftedProvider(real, contract);
+            };
+            ExecutionContextVerifier drifted = new ExecutionContextVerifier(codec, settingsReader, profiles,
+                    driftedFactory);
+            assertThatThrownBy(() -> drifted.verify(storedRun, storedContext, original))
+                    .isInstanceOf(IllegalStateException.class).hasMessageContaining("runtime")
+                    .hasMessageContaining("contract");
+        }
+    }
+
+    @Test
     void persistedContextContentMustMatchTheRunPlanBinding() throws Exception {
         ProviderPlans.importTree(workspace, ProviderPlans.PERMITTED);
         ProviderPlans.Stored first = ProviderPlans.create(ProviderPlans.DATASET, workspace, PROFILE);
@@ -434,6 +508,48 @@ class ExecutionContextBuilderTest {
 
     private static PlanRequest request(String dataset, Path workspace) {
         return request(dataset, workspace, List.of());
+    }
+
+    /** Reports a changed runtime contract while delegating everything else. */
+    private static final class ContractDriftedProvider implements TranslationProvider {
+
+        private final TranslationProvider delegate;
+        private final ProviderContract contract;
+
+        ContractDriftedProvider(TranslationProvider delegate, ProviderContract contract) {
+            this.delegate = delegate;
+            this.contract = contract;
+        }
+
+        @Override
+        public ProviderContract contract() {
+            return contract;
+        }
+
+        @Override
+        public ProviderSettings settings() {
+            return delegate.settings();
+        }
+
+        @Override
+        public String settingsFingerprint() {
+            return delegate.settingsFingerprint();
+        }
+
+        @Override
+        public long measure(ProviderRequest request) {
+            return delegate.measure(request);
+        }
+
+        @Override
+        public PreparedRequest prepare(ProviderRequest request, VerifiedGlossary glossary) {
+            return delegate.prepare(request, glossary);
+        }
+
+        @Override
+        public ProviderOutcome send(PreparedRequest prepared, ConsumedPermit permit) {
+            return delegate.send(prepared, permit);
+        }
     }
 
     /** Counts provider measurements without changing any provider behaviour. */

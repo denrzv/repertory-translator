@@ -59,16 +59,74 @@ public final class WorkItemDeriver {
     }
 
     /** The immutable work items, their plan-item membership and the complete accounting. */
-    public record Derived(List<WorkItem> items, List<Membership> memberships, Accounting accounting) {
+    public static final class Derived {
 
-        public Derived {
-            items = List.copyOf(items);
-            memberships = List.copyOf(memberships);
+        private final List<WorkItem> items;
+        private final List<Membership> memberships;
+        private final Accounting accounting;
+        private final Map<Integer, Membership> membershipByPosition;
+
+        public Derived(List<WorkItem> items, List<Membership> memberships, Accounting accounting) {
+            this.items = List.copyOf(items);
+            this.memberships = List.copyOf(memberships);
+            this.accounting = accounting;
+            this.membershipByPosition = indexMemberships(this.memberships);
+        }
+
+        private static Map<Integer, Membership> indexMemberships(List<Membership> memberships) {
+            Map<Integer, Membership> index = new java.util.HashMap<>();
+            for (Membership membership : memberships) {
+                int position = membership.workItemPosition();
+                if (position < 1 || position > memberships.size()) {
+                    throw new IllegalArgumentException("work item position " + position + " is out of range");
+                }
+                if (index.putIfAbsent(position, membership) != null) {
+                    throw new IllegalArgumentException("duplicate work item position " + position);
+                }
+            }
+            for (int position = 1; position <= memberships.size(); position++) {
+                if (!index.containsKey(position)) {
+                    throw new IllegalArgumentException("missing work item position " + position);
+                }
+            }
+            return java.util.Collections.unmodifiableMap(index);
+        }
+
+        public List<WorkItem> items() {
+            return items;
+        }
+
+        public List<Membership> memberships() {
+            return memberships;
+        }
+
+        public Accounting accounting() {
+            return accounting;
         }
 
         public List<Integer> planPositions(int workItemPosition) {
-            return memberships.stream().filter(m -> m.workItemPosition() == workItemPosition).findFirst()
-                    .map(Membership::planPositions).orElseThrow();
+            Membership membership = membershipByPosition.get(workItemPosition);
+            if (membership == null) {
+                throw new java.util.NoSuchElementException("unknown work item position " + workItemPosition);
+            }
+            return membership.planPositions();
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof Derived that && items.equals(that.items)
+                    && memberships.equals(that.memberships) && accounting.equals(that.accounting);
+        }
+
+        @Override
+        public int hashCode() {
+            return java.util.Objects.hash(items, memberships, accounting);
+        }
+
+        @Override
+        public String toString() {
+            return "Derived[items=" + items.size() + ", memberships=" + memberships.size() + ", accounting="
+                    + accounting + "]";
         }
     }
 

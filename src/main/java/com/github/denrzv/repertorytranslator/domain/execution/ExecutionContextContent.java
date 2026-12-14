@@ -412,10 +412,10 @@ public final class ExecutionContextContent {
         if (request == null) {
             throw new IllegalArgumentException("unknown request " + requestId);
         }
-        Map<Integer, String> rows = new LinkedHashMap<>();
+        Map<Integer, String> rows = new java.util.TreeMap<>();
         request.items().forEach(item -> item.planPositions().forEach(position -> rows.put(position,
                 planItemByPosition.get(position).rowKey())));
-        return Collections.unmodifiableMap(rows);
+        return Collections.unmodifiableMap(new LinkedHashMap<>(rows));
     }
 
     /** The request ID that carries a provider plan item, if any. */
