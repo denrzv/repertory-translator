@@ -27,7 +27,7 @@
 
 ## 2. Request building
 
-- [ ] 2.1 Add `application.provider.RequestBuilder`. It:
+- [x] 2.1 Add `application.provider.RequestBuilder`. It:
   - reads a stored plan's `PROVIDER` items in plan order
   - keeps one request item per distinct effective input
   - groups by the provider's grouping key (DeepL: language pair, ancestor chain and glossary set; OpenAI and mock: language pair)
@@ -37,7 +37,7 @@
   - records omitted hints and glossary entries not applied
 
   Verify with unit tests for "Shared effective input sent once", "Keys are request-local", "Rebuilt requests are identical", "Omitted inputs recorded", "Siblings share one request", "Different contexts are split", "51 siblings" and "Oversized item reported, not truncated".
-- [ ] 2.2 Add `PlanDispatchContext` loading for a stored plan:
+- [x] 2.2 Add `PlanDispatchContext` loading for a stored plan:
   - the plan digest and snapshot ID
   - the snapshot's current rights and the memory-only flag
   - per-item eligibility under the current right

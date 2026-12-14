@@ -17,4 +17,11 @@ public interface ProfileReader {
      *     code 3)
      */
     LoadedProfile read(Path file);
+
+    /**
+     * Parses the canonical profile JSON pinned with a stored plan, with the same strict rules.
+     *
+     * @throws com.github.denrzv.repertorytranslator.application.importing.InputRejected when it is malformed
+     */
+    LoadedProfile parse(String canonicalJson);
 }

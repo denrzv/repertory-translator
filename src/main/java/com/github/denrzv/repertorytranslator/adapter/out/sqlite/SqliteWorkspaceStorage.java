@@ -13,12 +13,14 @@ import com.github.denrzv.repertorytranslator.application.memory.MemoryStore;
 import com.github.denrzv.repertorytranslator.application.planning.PlanQueries;
 import com.github.denrzv.repertorytranslator.application.planning.PlanStorage;
 import com.github.denrzv.repertorytranslator.application.planning.PlanStore;
+import com.github.denrzv.repertorytranslator.application.provider.ProviderQueries;
+import com.github.denrzv.repertorytranslator.application.provider.ProviderStorage;
 import java.nio.file.Path;
 import java.time.Clock;
 
 /** Opens SQLite workspace stores for imports and memory writes, and read-only queries for reports. */
 public final class SqliteWorkspaceStorage implements SnapshotStoreFactory, SnapshotQueriesFactory, MemoryStorage,
-        GlossaryStorage, PlanStorage {
+        GlossaryStorage, PlanStorage, ProviderStorage {
 
     private final SqliteWorkspace workspace;
     private final Clock clock;
@@ -66,5 +68,10 @@ public final class SqliteWorkspaceStorage implements SnapshotStoreFactory, Snaps
     @Override
     public PlanQueries openPlanForRead(Path workspaceDirectory) {
         return new SqlitePlanQueries(workspace.openForRead(workspaceDirectory));
+    }
+
+    @Override
+    public ProviderQueries openProviderForRead(Path workspaceDirectory) {
+        return new SqliteProviderQueries(workspace.openForRead(workspaceDirectory));
     }
 }
