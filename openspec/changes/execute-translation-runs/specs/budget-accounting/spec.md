@@ -15,7 +15,7 @@ Reservations SHALL be persisted in the workspace, scoped to one plan ID and dige
 - **THEN** the reservation still exists with its balances intact
 
 ### Requirement: Ledger balances without double counting
-A reservation SHALL expose four balances — `available`, `outstanding`, `settled` and `unresolved` — related by `available = budget − settled − outstanding − unresolved`. `outstanding`, `settled` and `unresolved` SHALL be non-negative; `available` MAY become negative when settled cost exceeds the seeded budget. A change SHALL move an amount between exactly two of `outstanding`, `settled` and `unresolved`.
+A reservation SHALL expose four balances — `available`, `outstanding`, `settled` and `unresolved` — related by `available = budget − settled − outstanding − unresolved`. `outstanding`, `settled` and `unresolved` SHALL be non-negative; `available` MAY become negative when settled cost exceeds the seeded budget.
 
 #### Scenario: Balances reconcile to the budget
 - **GIVEN** a reservation of 0.100000 USD with 0.020000 settled, 0.010000 outstanding and 0.005000 unresolved

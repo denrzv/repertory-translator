@@ -55,9 +55,10 @@ State transitions (terminal states in bold):
 | WorkItem | |
 |---|---|
 | `PENDING` → `IN_FLIGHT` | pre-dispatch commit |
-| `IN_FLIGHT` → **`SUCCEEDED`** / **`FAILED`** / **`UNRESOLVED`** / **`STALE`** | post-response commit |
+| `IN_FLIGHT` → **`SUCCEEDED`** / **`FAILED`** / `UNRESOLVED` / **`STALE`** | post-response commit |
 | `IN_FLIGHT` → `RETRY_WAIT` | retryable outcome with retries remaining |
 | `RETRY_WAIT` → `IN_FLIGHT` (new attempt) / **`FAILED`** (limit) | retry dispatch or limit |
+| `UNRESOLVED` → **`FAILED`** | owner reconciliation; no translation result |
 
 | Attempt | |
 |---|---|
@@ -68,20 +69,19 @@ State transitions (terminal states in bold):
 |---|---|
 | `ACTIVE` → **`COMPLETED`** | every work item terminal, no unresolved charge |
 | `ACTIVE` → **`UNRESOLVED`** | work ends with a held charge |
-| `ACTIVE` → **`CANCELLED`** | owner cancels; completed work and accounting kept |
 
 A `RETRYABLE` attempt places its work item in `RETRY_WAIT` without terminating it (run-execution "Work item and attempt states").
 
 ### D4 — Run state machine
 
-Run states `ACTIVE`, `COMPLETED`, `UNRESOLVED`, `CANCELLED`. `run start` refuses a plan whose `PROVIDER` items are not `ELIGIBLE` (snapshot right not `PERMITTED`); a memory-only plan runs locally with no dispatch (cli-contract "Run start refuses a non-dispatchable plan"). Each attempt transitions its work item within the two transactions of D5; the run's own state is derived from its work items and the ledger, and the terminal `COMPLETED`/`UNRESOLVED` decision is committed when work ends. `COMPLETED` does not imply all items succeeded. A crash mid-run leaves the run `ACTIVE` with committed `IN_FLIGHT` attempts, which `run resume` reconciles. `CANCELLED` stops further dispatch and leaves completed work and accounting intact.
+Run states `ACTIVE`, `COMPLETED`, `UNRESOLVED`. `run start` refuses a plan whose `PROVIDER` items are not `ELIGIBLE` (snapshot right not `PERMITTED`); a memory-only plan runs locally with no dispatch (cli-contract "Run start refuses a non-dispatchable plan"). Each attempt transitions its work item within the two transactions of D5; the run's own state is derived from its work items and the ledger, and the terminal `COMPLETED`/`UNRESOLVED` decision is committed when work ends. `COMPLETED` does not imply all items succeeded. A crash mid-run leaves the run `ACTIVE` with committed `IN_FLIGHT` attempts, which `run resume` reconciles.
 
 ### D5 — Atomic transaction boundaries
 
 Two short transactions per external operation, strictly outside HTTP:
 
 1. **Pre-dispatch.** Atomically: consume the reservation estimate, commit the `Attempt` (`IN_FLIGHT`) with its request ID and reservation ID, and transition the work item `PENDING` → `IN_FLIGHT`. Only then may a byte be sent.
-2. **Post-response.** Atomically: record the outcome, append the usage and accounting events, reconcile the reservation (D6), insert the candidate(s) and the selection, and transition the work item to a terminal state.
+2. **Post-response.** Atomically: record the outcome, append the usage and accounting events, reconcile the reservation (D6), insert the candidate(s) and the selection, and transition the work item according to the outcome (`SUCCEEDED`, `FAILED`, `UNRESOLVED` or `RETRY_WAIT`).
 
 Crash matrix (run-execution "Crash recovery on both sides of persistence"):
 
@@ -89,7 +89,7 @@ Crash matrix (run-execution "Crash recovery on both sides of persistence"):
 |---|---|
 | Before the pre-dispatch transaction commits | work item stays `PENDING`; nothing was sent; dispatch normally |
 | After it commits, before/after send, before outcome | attempt `IN_FLIGHT`; not re-dispatched; reconciled by request ID (D6) |
-| After the post-response transaction commits | work item terminal; skipped |
+| After the post-response transaction commits | work item in its post-outcome state: terminal and skipped, or `RETRY_WAIT` and retried after its delay |
 
 The in-memory `PermitRegistry` still enforces single use within a process; the committed `Attempt` plus reconciliation enforces it across restarts (dispatch-authorization "Single-use permits").
 
@@ -126,7 +126,7 @@ The owner reconciles each unresolved attempt via `run reconcile` (D12) with a re
 
 ### D8 — Candidate and selection persistence
 
-`translation_candidate` rows are immutable and content-addressed by a candidate ID. Provenance fields per run-execution "Candidate persistence and provenance": plan ID + digest, run ID, attempt ID, request ID, provider + contract version, settings fingerprint, model/model type, effective input ID, unit ID, snapshot + row key, target text, quality state, created time, and evidence IDs for `APPLY` items. Quality states follow `docs/translation-quality.md`: `MACHINE_TRANSLATED` for provider results and `FAILED` for no valid result. Candidates are immutable, so staleness is a derived status or an append-only status event, never an in-place mutation; execution states are kept separate from quality states, and reused `MEMORY` evidence keeps its original quality and provenance. Mock output is recorded with its mock origin and is never indistinguishable from a real translation. `active_translation` keeps an append-only selection history per (snapshot, row key, target language); selecting never writes `source_rubric.supplied_ru`. `run rollback` appends a revert and refuses to overwrite a selection made by a later run.
+`translation_candidate` rows are immutable and content-addressed by a candidate ID. Provenance fields per run-execution "Candidate persistence and provenance": plan ID + digest, run ID, attempt ID, request ID, provider + contract version, settings fingerprint, model/model type, effective input ID, unit ID, snapshot + row key, target text, quality state, created time, and evidence IDs for `APPLY` items. Quality states follow `docs/translation-quality.md`: `MACHINE_TRANSLATED` for provider results and `FAILED` for no valid result. Candidates are immutable, so staleness is a derived status or an append-only status event, never an in-place mutation; execution states are kept separate from quality states, and reused `MEMORY` evidence keeps its original quality and provenance. Mock output is recorded with its mock origin and is never indistinguishable from a real translation. `active_translation` keeps an append-only selection history per (snapshot, row key, target language); selecting never writes `source_rubric.supplied_ru`. `run rollback` restores the selection immediately preceding the selection being reverted and refuses to overwrite a selection made by a later run.
 
 ### D9 — Retry policy
 

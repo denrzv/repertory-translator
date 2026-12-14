@@ -12,7 +12,7 @@ The gate SHALL NOT authorize a payload supplied by the caller. It SHALL take the
 - **AND** no reservation amount is consumed
 
 ### Requirement: Single-use permits
-A permit SHALL be consumed atomically before any byte is transmitted, whatever the outcome. Presenting a consumed permit again SHALL give `NOT_SENT` with reason `PERMIT_ALREADY_USED` and SHALL send nothing, also after an `AMBIGUOUS` outcome. When several threads present the same permit at the same time, exactly one SHALL proceed. Single use SHALL also hold across restarts: a run SHALL NOT re-dispatch a request whose attempt is already recorded.
+A permit SHALL be consumed atomically before any byte is transmitted, whatever the outcome. Presenting a consumed permit again SHALL give `NOT_SENT` with reason `PERMIT_ALREADY_USED` and SHALL send nothing, also after an `AMBIGUOUS` outcome. When several threads present the same permit at the same time, exactly one SHALL proceed. Single use SHALL also hold across restarts, per attempt not per request: a recorded attempt SHALL NOT be re-dispatched, and a retry SHALL create a new attempt.
 
 #### Scenario: Sequential replay
 - **GIVEN** a permit already used for a request that ended `REJECTED`

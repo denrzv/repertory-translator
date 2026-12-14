@@ -20,7 +20,7 @@ A run SHALL execute exactly one published plan, named by its plan ID and expecte
 - **THEN** it is refused with exit code 2 and no run is created
 
 ### Requirement: Run states
-A run SHALL have one persisted state from `ACTIVE`, `COMPLETED`, `UNRESOLVED` and `CANCELLED`. `ACTIVE` means work remains or the run was interrupted. `COMPLETED` means every work item is terminal and every charge is reconciled; it SHALL NOT imply that every translation succeeded. `UNRESOLVED` means at least one attempt is held for reconciliation. `CANCELLED` means the owner stopped it and no further work dispatches.
+A run SHALL have one persisted state from `ACTIVE`, `COMPLETED` and `UNRESOLVED`. `ACTIVE` means work remains or the run was interrupted and is resumable. `COMPLETED` means every work item is terminal and every charge is reconciled; it SHALL NOT imply that every translation succeeded. `UNRESOLVED` means at least one attempt is held for reconciliation.
 
 #### Scenario: Completed run may contain failures
 - **GIVEN** a run whose work items are all terminal, one `SUCCEEDED` and one `FAILED`
@@ -32,12 +32,6 @@ A run SHALL have one persisted state from `ACTIVE`, `COMPLETED`, `UNRESOLVED` an
 - **GIVEN** a run with one `SUCCEEDED` work item and one attempt whose outcome is `AMBIGUOUS`
 - **WHEN** the run finishes its remaining work
 - **THEN** its state is `UNRESOLVED`, not `COMPLETED`
-
-#### Scenario: Cancelled run keeps completed work
-- **GIVEN** a run with completed work that the owner cancels
-- **WHEN** the cancellation commits
-- **THEN** no further work dispatches
-- **AND** the completed candidates and accounting are unchanged
 
 ### Requirement: Immutable execution context built once
 At run start the executor SHALL build, once, an execution context from the stored plan and the provider's deterministic request builder, holding the ordered requests, their request IDs and mappings, and each item's frozen hints and glossary entries. The context SHALL be stored, never mutated, and verified against its stored digest and plan binding when loaded. Later memory, glossary or rights changes SHALL NOT change it.
@@ -85,7 +79,7 @@ The executor SHALL keep at most the configured number of external requests in fl
 - **AND** the run records concurrency 2
 
 ### Requirement: Work item and attempt states
-A work item SHALL be in one of `PENDING`, `IN_FLIGHT`, `RETRY_WAIT`, `SUCCEEDED`, `FAILED`, `UNRESOLVED` or `STALE`, and an attempt SHALL be in one of `IN_FLIGHT`, `SUCCEEDED`, `FAILED`, `RETRYABLE` or `UNRESOLVED`. A `RETRYABLE` attempt SHALL put its work item in `RETRY_WAIT` without terminating it, and each retry SHALL create a new attempt and a new permit.
+A work item SHALL be in one of `PENDING`, `IN_FLIGHT`, `RETRY_WAIT`, `SUCCEEDED`, `FAILED`, `UNRESOLVED` or `STALE`, and an attempt SHALL be in one of `IN_FLIGHT`, `SUCCEEDED`, `FAILED`, `RETRYABLE` or `UNRESOLVED`. A `RETRYABLE` attempt SHALL put its work item in `RETRY_WAIT` without terminating it, and each retry SHALL create a new attempt and a new permit. An `UNRESOLVED` work item SHALL transition to `FAILED` when the owner reconciles the charge, with no translation result.
 
 #### Scenario: Retry-wait does not terminate the work item
 - **GIVEN** a work item whose attempt ended `RETRYABLE` with retries remaining
@@ -97,6 +91,12 @@ A work item SHALL be in one of `PENDING`, `IN_FLIGHT`, `RETRY_WAIT`, `SUCCEEDED`
 - **GIVEN** a `RETRY_WAIT` work item at its attempt limit
 - **WHEN** the run processes it
 - **THEN** the work item is `FAILED` and no further attempt is created
+
+#### Scenario: Reconciliation fails the work item without a translation
+- **GIVEN** an `UNRESOLVED` work item whose charge the owner reconciles
+- **WHEN** the reconciliation commits
+- **THEN** the work item is `FAILED`
+- **AND** no candidate is produced
 
 ### Requirement: Deterministic resume order
 The executor SHALL process work items in plan order and SHALL resume non-terminal items in the same order, skipping terminal items without re-dispatching them. Re-running a completed run with unchanged inputs SHALL dispatch nothing.
@@ -110,7 +110,7 @@ The executor SHALL process work items in plan order and SHALL resume non-termina
 ### Requirement: Atomic transaction boundaries
 For each external operation the executor SHALL write in exactly two short transactions, never spanning an HTTP exchange:
 - a pre-dispatch transaction that atomically consumes the reservation, commits the `IN_FLIGHT` attempt and transitions the work item to `IN_FLIGHT`;
-- a post-response transaction that atomically records the outcome, the usage event, the reservation reconciliation, the candidates and the selection history, and transitions the work item to a terminal state.
+- a post-response transaction that atomically records the outcome, the usage event, the reservation reconciliation, the candidates and the selection history, and transitions the work item according to the outcome.
 
 #### Scenario: Pre-dispatch transaction is atomic
 - **GIVEN** a run about to dispatch a request
@@ -126,7 +126,7 @@ For each external operation the executor SHALL write in exactly two short transa
 A crash SHALL leave the run recoverable without loss or duplication:
 - before the pre-dispatch transaction commits, the work item stays `PENDING` and nothing is sent;
 - after it commits, the attempt is `IN_FLIGHT` and SHALL NOT be re-dispatched on resume;
-- after the post-response transaction commits, the work item is terminal and is skipped on resume.
+- after the post-response transaction commits, the work item holds its post-outcome state — terminal and skipped on resume, or `RETRY_WAIT` and retried after its delay.
 
 #### Scenario: Crash before the pre-dispatch transaction commits
 - **GIVEN** a process killed before committing the pre-dispatch transaction
@@ -172,6 +172,12 @@ Retry SHALL follow the outcome classification, not billing certainty alone. `RAT
 - **WHEN** the run retries it after the delay
 - **THEN** the retry reserves a fresh estimate and creates a new attempt and permit
 - **AND** the previous unknown charge remains held
+
+#### Scenario: Known rejection differs from unknown execution
+- **GIVEN** a `RATE_LIMITED` outcome, a known refusal with unknown billing, and an `AMBIGUOUS` outcome whose execution is unknown
+- **WHEN** the run decides what to do
+- **THEN** the `RATE_LIMITED` request is retried after its delay
+- **AND** the `AMBIGUOUS` request is never retried without reconciliation
 
 #### Scenario: Transient retry bounded
 - **GIVEN** a provider that answers `429` and a max-attempts of 2
@@ -252,7 +258,7 @@ Resume SHALL revalidate pending and in-flight work against the current workspace
 - **AND** items whose inputs did not change are processed normally
 
 ### Requirement: Targeted correction and rollback
-`run rollback` SHALL revert an active candidate to an earlier selected candidate, or to no candidate, chosen deterministically as the most recent selection at or before the target run, by appending to the selection history, without changing the supplied label or any candidate. It SHALL NOT silently overwrite a candidate selected by a later run. Targeted correction SHALL be a new run over a filtered plan.
+`run rollback` SHALL restore the selection immediately preceding the selection being reverted — the most recent prior selection for that row, or no candidate — by appending to the selection history, without changing the supplied label or any candidate. It SHALL NOT silently overwrite a candidate selected by a later run. Targeted correction SHALL be a new run over a filtered plan.
 
 #### Scenario: Rollback preserves history
 - **GIVEN** a row with active candidate B selected after candidate A
@@ -281,6 +287,12 @@ The permit, no-blind-retry, retry-limit, transaction-boundary and persistence gu
 - **GIVEN** a DeepL run whose glossary lookup is authorized
 - **WHEN** the lookup is dispatched
 - **THEN** it is counted in the outcome and consumes no reservation
+
+#### Scenario: Uncertain glossary creation creates no charge
+- **GIVEN** a DeepL glossary creation that ends `GLOSSARY_CREATE_UNCERTAIN`
+- **WHEN** its outcome is persisted
+- **THEN** no accounting event and no unresolved charge is recorded
+- **AND** the entry set is reconciled by a later lookup, never by a financial charge
 
 #### Scenario: Glossary operation has its own attempt
 - **GIVEN** a DeepL run whose glossary creation times out (`GLOSSARY_CREATE_UNCERTAIN`)
