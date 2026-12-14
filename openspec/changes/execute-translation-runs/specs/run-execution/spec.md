@@ -109,7 +109,7 @@ Work item categories SHALL be disjoint and cover every scheduled plan item exact
 - **AND** the scheduled count equals dispatched + applied + oversized + blocked + unmatched
 
 ### Requirement: Sequential execution
-The executor SHALL process pending external work in plan order, one external operation at a time. M5 Lite SHALL NOT run concurrent requests and SHALL expose no concurrency tuning; it reuses the existing mock, DeepL and OpenAI adapters and the fail-closed dispatch gate.
+The executor SHALL process pending external work in plan order, one external operation at a time. M5 Lite SHALL NOT run concurrent requests and SHALL expose no concurrency tuning; DeepL is the sole real MVP provider, the mock is the offline provider, and the delivered OpenAI adapter remains dormant.
 
 #### Scenario: Requests are sent one at a time in plan order
 - **GIVEN** a run with several provider requests
@@ -118,7 +118,7 @@ The executor SHALL process pending external work in plan order, one external ope
 - **AND** requests are dispatched in plan order
 
 ### Requirement: Work item and attempt states
-A work item SHALL be in one of `PENDING`, `IN_FLIGHT`, `SUCCEEDED`, `FAILED`, `UNRESOLVED` or `STALE` during M5 Lite (the legacy `RETRY_WAIT` value remains in the schema but is never entered); an attempt SHALL be in one of `IN_FLIGHT`, `SUCCEEDED`, `FAILED` or `UNRESOLVED`. An `UNRESOLVED` work item SHALL transition to `FAILED` when the owner reconciles the charge, with no translation result.
+A work item SHALL be in one of `PENDING`, `IN_FLIGHT`, `SUCCEEDED`, `FAILED`, `UNRESOLVED` or `STALE` during M5 Lite (the legacy `RETRY_WAIT` value remains in the schema but is never entered); an attempt SHALL be in one of `IN_FLIGHT`, `SUCCEEDED`, `FAILED` or `UNRESOLVED`. Owner reconciliation SHALL atomically mark an `UNRESOLVED` attempt and work item `FAILED` and recompute run state, with no translation result and with its original failure reason preserved.
 
 #### Scenario: Failed outcome terminates the work item
 - **GIVEN** a provider request that ends with a non-ambiguous failure outcome
@@ -126,10 +126,10 @@ A work item SHALL be in one of `PENDING`, `IN_FLIGHT`, `SUCCEEDED`, `FAILED`, `U
 - **THEN** the work item is `FAILED` with its reason
 - **AND** no retry attempt is scheduled
 
-#### Scenario: Reconciliation fails the work item without a translation
-- **GIVEN** an `UNRESOLVED` work item whose charge the owner reconciles
+#### Scenario: Reconciliation fails the attempt and work item without a translation
+- **GIVEN** an `UNRESOLVED` attempt and work item whose charge the owner reconciles
 - **WHEN** the reconciliation commits
-- **THEN** the work item is `FAILED`
+- **THEN** the attempt and work item are `FAILED` and the run state is recomputed atomically
 - **AND** no candidate is produced
 
 ### Requirement: Deterministic resume order
@@ -278,6 +278,21 @@ A run SHALL be owned by at most one executing process at a time. Mutating run co
 - **THEN** it exits with code 3, stating the workspace is in use
 - **AND** the first process's writes are unchanged
 
+### Requirement: Mock resume and interrupted mock attempts
+Mock execution is local and SHALL NOT require an external opt-in or budget. Resume SHALL continue pending mock work without an opt-in. An interrupted mock attempt SHALL NOT be resent and SHALL recover terminally without leaving an unresolved financial state.
+
+#### Scenario: Mock resume needs no opt-in
+- **GIVEN** a mock run with pending mock work or an interrupted mock attempt
+- **WHEN** the run resumes without `--opt-in`
+- **THEN** it processes pending mock work and continues normally
+- **AND** no external opt-in is required
+
+#### Scenario: Interrupted mock attempt recovers terminally
+- **GIVEN** a mock attempt committed `IN_FLIGHT` before a crash
+- **WHEN** the run resumes
+- **THEN** the attempt is not resent and becomes `FAILED` with reason `IN_FLIGHT_RECOVERY`
+- **AND** the work item is `FAILED` and no unresolved financial charge exists
+
 ### Requirement: External glossaries disabled in M5 Lite
 The M5 Lite execution path SHALL NOT perform any external glossary lookup, entry retrieval or creation and SHALL NOT persist or reconcile remote glossary state. A DeepL request that requires an external glossary SHALL remain refused without altering approved request content: it SHALL NOT be sent without the required glossary or with entries silently stripped.
 
@@ -288,7 +303,7 @@ The M5 Lite execution path SHALL NOT perform any external glossary lookup, entry
 - **AND** no `glossary_resolution` row is created
 
 ### Requirement: Bounded execution reads
-The execution hot path SHALL reuse the verified session context and read only bounded, indexed data. Targeted authorization SHALL read only the request's plan items, relevant evidence and referenced active glossary entries. Individual work items SHALL be read by identity, pending work queried directly, and run-state checks SHALL use indexed work-item queries rather than full scans after each response. Candidate selection queries SHALL be bounded by run and row, not scan growing history.
+The execution hot path SHALL reuse the verified session context and read only bounded, indexed data: targeted authorization reads only the request's plan items, relevant evidence and referenced active glossary entries; work-item membership is derived once per session; work items are read by identity with indexed state queries; candidate selection queries are bounded by run and row.
 
 #### Scenario: Session reuses the verified context
 - **GIVEN** a run with several provider responses
@@ -306,3 +321,8 @@ The execution hot path SHALL reuse the verified session context and read only bo
 - **WHEN** one response is persisted or the run state is checked
 - **THEN** the work item is read by identity and run state uses indexed existence queries
 - **AND** no full work-item list is scanned after the response
+
+#### Scenario: Membership is derived once per session
+- **GIVEN** a run with several `MEMORY` apply items
+- **WHEN** the session applies them
+- **THEN** work-item membership is derived once for the session and reused for each item

@@ -54,6 +54,12 @@ public interface RunTransactionRepository {
     void recordAttemptOutcome(AttemptRef ref, AttemptOutcome outcome);
 
     /**
+     * Marks an {@code UNRESOLVED} attempt {@code FAILED} after owner reconciliation, preserving its recorded
+     * failure kind and reason. Repeating the reconciliation is a no-op.
+     */
+    void reconcileAttempt(AttemptRef ref);
+
+    /**
      * Moves a work item from {@code expectedFrom} to {@code to} with its terminal reason. Repeating the identical
      * target state and reason is a no-op; any other current state is refused.
      */

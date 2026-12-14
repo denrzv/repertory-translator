@@ -5,6 +5,8 @@ import com.github.denrzv.repertorytranslator.application.accounting.ReservationL
 import com.github.denrzv.repertorytranslator.domain.accounting.MoneyRules;
 import com.github.denrzv.repertorytranslator.domain.estimate.Money;
 import com.github.denrzv.repertorytranslator.domain.execution.AttemptRef;
+import com.github.denrzv.repertorytranslator.domain.execution.RunState;
+import com.github.denrzv.repertorytranslator.domain.execution.WorkItemState;
 import java.util.Objects;
 import java.util.Optional;
 
@@ -18,6 +20,7 @@ public final class ReconcileService {
 
     public static final String REASON_REQUIRED = "a reason is required";
     public static final String CONFLICT = "conflicting repeated reconciliation decision for attempt ";
+    public static final String OWNER_RECONCILED = "OWNER_RECONCILED";
 
     public enum Decision {
         SETTLE,
@@ -36,6 +39,25 @@ public final class ReconcileService {
     /** The applied or idempotently repeated decision. */
     public record Result(AttemptRef attemptRef, String reservationId, Decision decision, Money settledAmount,
             Money releasedAmount, boolean alreadyApplied) {
+    }
+
+    /**
+     * Applies owner reconciliation atomically on one run transaction: financial settlement, attempt and work-item
+     * failure, and run-state recomputation. It never creates a translation candidate or changes source data.
+     */
+    public Result reconcile(ExecutionTransaction transaction, long runId, Request request) {
+        Objects.requireNonNull(transaction, "transaction");
+        Objects.requireNonNull(request, "request");
+        if (request.attemptRef().runId() != runId) {
+            throw new IllegalArgumentException("attempt does not belong to run " + runId);
+        }
+        Result result = reconcile(transaction.ledger(), request);
+        transaction.runs().reconcileAttempt(request.attemptRef());
+        transaction.runs().transitionWorkItem(runId, request.attemptRef().workItemPosition(),
+                WorkItemState.UNRESOLVED, WorkItemState.FAILED, OWNER_RECONCILED);
+        RunState state = RunOrchestrator.computeRunState(transaction, runId, result.reservationId());
+        transaction.runs().updateRunState(runId, state);
+        return result;
     }
 
     /** Reconciles the held charge on the caller-owned transaction. */

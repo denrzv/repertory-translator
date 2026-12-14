@@ -22,6 +22,10 @@ public final class ResumeService {
         this.orchestrator = Objects.requireNonNull(orchestrator, "orchestrator");
     }
 
+    /** The started run and the outcome of its first sequential execution pass. */
+    public record StartedRun(RunOrchestrator.Started started, RunOrchestrator.ExecutionReport report) {
+    }
+
     /** Starts and publishes a run while holding the workspace lock for the whole operation. */
     public RunOrchestrator.Started start(RunOrchestrator.StartRequest request) {
         Objects.requireNonNull(request, "request");
@@ -29,10 +33,30 @@ public final class ResumeService {
                 RunRepository::recoverAbandonedWork, (runs, lock) -> orchestrator.start(request));
     }
 
+    /** Starts a run and executes its first sequential pass under one workspace lock. */
+    public StartedRun startAndExecute(RunOrchestrator.StartRequest request, OptIn optIn) {
+        Objects.requireNonNull(request, "request");
+        return mutation.run(WorkspaceMutation.Target.existing(request.workspace()), runStorage::openRunForWrite,
+                RunRepository::recoverAbandonedWork, (runs, lock) -> {
+                    RunOrchestrator.Started started = orchestrator.start(request);
+                    RunOrchestrator.ExecutionReport report = orchestrator.resume(request.workspace(),
+                            started.runId(), optIn);
+                    return new StartedRun(started, report);
+                });
+    }
+
     /** Resumes a run while holding the workspace lock for the whole execution. */
     public RunOrchestrator.ExecutionReport resume(Path workspace, long runId, OptIn optIn) {
         Objects.requireNonNull(workspace, "workspace");
         return mutation.run(WorkspaceMutation.Target.existing(workspace), runStorage::openRunForWrite,
                 RunRepository::recoverAbandonedWork, (runs, lock) -> orchestrator.resume(workspace, runId, optIn));
+    }
+
+    /** Reconciles one unresolved charge under the workspace lock for the whole operation. */
+    public ReconcileService.Result reconcile(Path workspace, long runId, ReconcileService.Request request) {
+        Objects.requireNonNull(workspace, "workspace");
+        Objects.requireNonNull(request, "request");
+        return mutation.run(WorkspaceMutation.Target.existing(workspace), runStorage::openRunForWrite,
+                RunRepository::recoverAbandonedWork, (runs, lock) -> orchestrator.reconcile(workspace, runId, request));
     }
 }

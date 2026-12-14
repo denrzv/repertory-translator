@@ -144,7 +144,7 @@ public final class RunOrchestrator {
     }
 
     private record Verified(long runId, Path workspace, ExecutionContextContent content, DispatchPlan plan, Run run,
-            ProviderSettingsFile settings, TranslationProvider provider) {
+            ProviderSettingsFile settings, TranslationProvider provider, WorkItemDeriver.Derived derived) {
     }
 
     private record PreDispatch(AttemptRef ref, DispatchGate gate, Authorized authorized) {
@@ -186,6 +186,7 @@ public final class RunOrchestrator {
     private final ExecutionContextVerifier verifier;
     private final PlanContextLoader planContexts;
     private final UsageReconciler usageReconciler;
+    private final ReconcileService reconcileService = new ReconcileService();
 
     public RunOrchestrator(ExecutionStorage storage, RunStorage runStorage, ProviderStorage providerStorage,
             ProviderFactory providerFactory, ProfileReader profiles, ProviderSettingsReader settingsReader,
@@ -208,7 +209,12 @@ public final class RunOrchestrator {
     /** Validates the plan, builds the immutable context, stages work items and publishes run and reservation. */
     public Started start(StartRequest request) {
         Objects.requireNonNull(request, "request");
-        Money budget = request.budget() == null ? null : reservations.parseBudget(request.budget());
+        Money budget;
+        try {
+            budget = request.budget() == null ? null : reservations.parseBudget(request.budget());
+        } catch (IllegalArgumentException e) {
+            throw new InvalidRequest(e.getMessage(), e);
+        }
         ExecutionContextBuilder.Build build;
         ExecutionContextContent content;
         try (ProviderQueries queries = providerStorage.openProviderForRead(request.workspace())) {
@@ -288,12 +294,45 @@ public final class RunOrchestrator {
         requireTranslationOnlyOptIn(optIn);
         List<WorkItem> pending = storage.inExecutionTransaction(workspace,
                 tx -> tx.runs().pendingWorkItems(runId));
-        boolean externalPending = pending.stream().anyMatch(item -> item.kind() == WorkItemKind.DISPATCH);
+        boolean externalPending = pending.stream().anyMatch(item -> item.kind() == WorkItemKind.DISPATCH)
+                && verified.run().provider() != ProviderName.MOCK;
         if (externalPending && !coversTranslation(optIn, verified)) {
             throw new InvalidRequest("run resume requires a fresh --opt-in for external translation work");
         }
         recoverInFlight(verified);
         return processPending(verified, optIn, pending);
+    }
+
+    /** Reconciles one unresolved attempt atomically with its work item and run state. */
+    public ReconcileService.Result reconcile(Path workspace, long runId, ReconcileService.Request request) {
+        Objects.requireNonNull(workspace, "workspace");
+        Objects.requireNonNull(request, "request");
+        if (request.attemptRef().runId() != runId) {
+            throw new InvalidRequest("attempt does not belong to run " + runId);
+        }
+        try {
+            return storage.inExecutionTransaction(workspace, tx -> {
+                if (tx.runs().attempt(request.attemptRef()).isEmpty()
+                        || tx.runs().workItem(runId, request.attemptRef().workItemPosition()).isEmpty()) {
+                    throw new InvalidRequest("unknown attempt " + formatAttempt(request.attemptRef()));
+                }
+                return reconcileService.reconcile(tx, runId, request);
+            });
+        } catch (IllegalArgumentException e) {
+            throw new InvalidRequest(e.getMessage(), e);
+        } catch (IllegalStateException e) {
+            String message = e.getMessage();
+            if (message != null && (message.startsWith("conflicting") || message.contains("has no held charge")
+                    || message.startsWith("attempt "))) {
+                throw new InvalidRequest(message, e);
+            }
+            throw e;
+        }
+    }
+
+    /** Formats an attempt reference as {@code runId:position:sequence:OPERATION}. */
+    public static String formatAttempt(AttemptRef ref) {
+        return ref.runId() + ":" + ref.workItemPosition() + ":" + ref.sequence() + ":" + ref.operation().name();
     }
 
     private static void requireTranslationOnlyOptIn(OptIn optIn) {
@@ -312,18 +351,33 @@ public final class RunOrchestrator {
         return storage.inExecutionTransaction(verified.workspace(), tx -> {
             List<AttemptRef> attempts = tx.runs().inFlightAttempts(verified.runId());
             for (AttemptRef ref : attempts) {
-                usageReconciler.holdInFlight(tx.ledger(), ref);
-                tx.runs().recordAttemptOutcome(ref, new RunTransactionRepository.AttemptOutcome(
-                        AttemptState.UNRESOLVED, FailureKind.AMBIGUOUS, REASON_IN_FLIGHT_RECOVERY,
-                        BillingCertainty.UNKNOWN, null, null, null));
-                tx.runs().transitionWorkItem(verified.runId(), ref.workItemPosition(), WorkItemState.IN_FLIGHT,
-                        WorkItemState.UNRESOLVED, REASON_IN_FLIGHT_RECOVERY);
+                recoverOneInFlight(tx, verified.runId(), ref);
             }
             if (!attempts.isEmpty()) {
                 updateRunState(tx, verified.runId(), reservationId(verified.runId()));
             }
             return attempts.size();
         });
+    }
+
+    private void recoverOneInFlight(ExecutionTransaction tx, long runId, AttemptRef ref) {
+        AttemptAccounting accounting = tx.ledger().accounting(ref);
+        boolean reserved = accounting.reservationId() != null
+                && accounting.phase() == AttemptAccounting.Phase.RESERVED;
+        if (reserved) {
+            usageReconciler.holdInFlight(tx.ledger(), ref);
+            tx.runs().recordAttemptOutcome(ref, new RunTransactionRepository.AttemptOutcome(
+                    AttemptState.UNRESOLVED, FailureKind.AMBIGUOUS, REASON_IN_FLIGHT_RECOVERY,
+                    BillingCertainty.UNKNOWN, null, null, null));
+            tx.runs().transitionWorkItem(runId, ref.workItemPosition(), WorkItemState.IN_FLIGHT,
+                    WorkItemState.UNRESOLVED, REASON_IN_FLIGHT_RECOVERY);
+            return;
+        }
+        tx.runs().recordAttemptOutcome(ref, new RunTransactionRepository.AttemptOutcome(
+                AttemptState.FAILED, FailureKind.AMBIGUOUS, REASON_IN_FLIGHT_RECOVERY,
+                BillingCertainty.UNKNOWN, null, null, null));
+        tx.runs().transitionWorkItem(runId, ref.workItemPosition(), WorkItemState.IN_FLIGHT,
+                WorkItemState.FAILED, REASON_IN_FLIGHT_RECOVERY);
     }
 
     private ExecutionReport processPending(Verified verified, OptIn optIn, List<WorkItem> workItems) {
@@ -483,7 +537,7 @@ public final class RunOrchestrator {
     }
 
     private void applyMemory(Verified verified, WorkItem workItem) {
-        List<PlanItem> planItems = planItemsFor(verified.content(), workItem);
+        List<PlanItem> planItems = planItemsFor(verified.content(), verified.derived(), workItem);
         if (planItems.size() != 1) {
             throw new IllegalStateException("an APPLY work item must cover exactly one plan item");
         }
@@ -496,8 +550,9 @@ public final class RunOrchestrator {
         persistMemoryCandidate(verified, workItem, planItem);
     }
 
-    private static List<PlanItem> planItemsFor(ExecutionContextContent content, WorkItem workItem) {
-        return WorkItemDeriver.derive(content).planPositions(workItem.position()).stream()
+    private static List<PlanItem> planItemsFor(ExecutionContextContent content, WorkItemDeriver.Derived derived,
+            WorkItem workItem) {
+        return derived.planPositions(workItem.position()).stream()
                 .map(position -> content.planItem(position).orElseThrow(
                         () -> new IllegalStateException("work item maps to an unknown plan item " + position)))
                 .toList();
@@ -588,7 +643,7 @@ public final class RunOrchestrator {
         return state;
     }
 
-    private RunState computeRunState(ExecutionTransaction tx, long runId, String reservationId) {
+    static RunState computeRunState(ExecutionTransaction tx, long runId, String reservationId) {
         boolean unresolved = tx.runs().hasUnresolvedWorkItem(runId) || hasUnresolvedCharge(tx, reservationId);
         if (unresolved) {
             return RunState.UNRESOLVED;
@@ -740,7 +795,8 @@ public final class RunOrchestrator {
         }
         ProviderSettingsFile settings = settingsReader.parse(stored.settingsJson());
         TranslationProvider provider = providerFactory.create(stored.provider(), settings);
-        return new Verified(runId, workspace, content, plan, stored, settings, provider);
+        return new Verified(runId, workspace, content, plan, stored, settings, provider,
+                WorkItemDeriver.derive(content));
     }
 
     private Run readRun(Path workspace, long runId) {

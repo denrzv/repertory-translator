@@ -4,6 +4,8 @@ import com.github.denrzv.repertorytranslator.application.accounting.AccountingSt
 import com.github.denrzv.repertorytranslator.application.coverage.SnapshotQueries;
 import com.github.denrzv.repertorytranslator.application.coverage.SnapshotQueriesFactory;
 import com.github.denrzv.repertorytranslator.application.execution.ExecutionStorage;
+import com.github.denrzv.repertorytranslator.application.execution.RunQueries;
+import com.github.denrzv.repertorytranslator.application.execution.RunQueryStorage;
 import com.github.denrzv.repertorytranslator.application.execution.RunRepository;
 import com.github.denrzv.repertorytranslator.application.execution.RunStorage;
 import com.github.denrzv.repertorytranslator.application.importing.SnapshotStore;
@@ -24,7 +26,8 @@ import java.time.Clock;
 
 /** Opens SQLite workspace stores for imports and memory writes, and read-only queries for reports. */
 public final class SqliteWorkspaceStorage implements SnapshotStoreFactory, SnapshotQueriesFactory, MemoryStorage,
-        GlossaryStorage, PlanStorage, ProviderStorage, RunStorage, AccountingStorage, ExecutionStorage {
+        GlossaryStorage, PlanStorage, ProviderStorage, RunStorage, RunQueryStorage, AccountingStorage,
+        ExecutionStorage {
 
     private final SqliteWorkspace workspace;
     private final Clock clock;
@@ -82,6 +85,11 @@ public final class SqliteWorkspaceStorage implements SnapshotStoreFactory, Snaps
     @Override
     public RunRepository openRunForWrite(Path workspaceDirectory) {
         return new SqliteRunStore(workspace.openForWrite(workspaceDirectory), clock);
+    }
+
+    @Override
+    public RunQueries openRunForRead(Path workspaceDirectory) {
+        return new SqliteRunQueries(workspace.openForRead(workspaceDirectory));
     }
 
     /**

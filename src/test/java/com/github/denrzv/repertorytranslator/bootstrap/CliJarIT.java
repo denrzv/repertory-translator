@@ -304,6 +304,42 @@ class CliJarIT {
     }
 
     @Test
+    void mockRunStatusAndExportAreOfflineAndRedacted() throws Exception {
+        String workspace = workDir.resolve("ws").toString();
+        String input = Path.of("examples/rubrics.jsonl").toAbsolutePath().toString();
+        String output = workDir.resolve("results.jsonl").toString();
+        assertThat(run(IMPORT, "--adapter", "jsonl", DATASET, "synthetic-en", "--input", input, "--workspace",
+                workspace, "--rights", "external-processing=permitted").exitCode()).isZero();
+        assertThat(run("plan", "create", DATASET, "synthetic-en", "--workspace", workspace, JSON).exitCode())
+                .isZero();
+        Map<String, String> sentinels = Map.of("DEEPL_AUTH_KEY", CREDENTIAL_SENTINEL, "OPENAI_API_KEY",
+                CREDENTIAL_SENTINEL);
+
+        Result started = run(sentinels, NO_NETWORK, "run", "start", "--plan", "1", "--provider", "mock",
+                "--workspace", workspace, JSON);
+        Result status = run(sentinels, NO_NETWORK, "run", "status", "--run", "1", "--workspace", workspace,
+                JSON);
+        Result exported = run(sentinels, NO_NETWORK, "run", "export", "--run", "1", "--output", output,
+                "--workspace", workspace, JSON);
+        Result resumed = run(sentinels, NO_NETWORK, "run", "resume", "--run", "1", "--workspace", workspace,
+                JSON);
+
+        for (Result result : List.of(started, status, exported, resumed)) {
+            assertThat(result.exitCode()).as(result.err()).isZero();
+            assertThat(result.err()).isEmpty();
+            assertThat(result.out()).doesNotContain(CREDENTIAL_SENTINEL, "Head", "Pain", "Stitching",
+                    "MOCK[");
+        }
+        assertThat(MAPPER.readTree(started.out()).get("state").stringValue()).isEqualTo("COMPLETED");
+        assertThat(MAPPER.readTree(status.out()).get("state").stringValue()).isEqualTo("COMPLETED");
+        assertThat(MAPPER.readTree(exported.out()).get("exported").intValue()).isEqualTo(3);
+        assertThat(MAPPER.readTree(exported.out()).get("notice").stringValue())
+                .contains("must not be redistributed");
+        assertThat(MAPPER.readTree(resumed.out()).get("dispatched").intValue()).isZero();
+        assertThat(Files.readAllLines(Path.of(output))).hasSize(3);
+    }
+
+    @Test
     void rejectedInputExitsThree() throws Exception {
         String input = Path.of("src/test/resources/fixtures/jsonl/error-wrong-type.jsonl").toAbsolutePath().toString();
 

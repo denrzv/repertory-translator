@@ -41,7 +41,7 @@ Full-plan loading remains only at `run start` (`requireDispatchable`) where whol
 
 ### D3 — Work items, sequential execution and states
 
-Work-item categories remain disjoint and complete (Groups 3–4). M5 Lite processes pending `DISPATCH` items in plan order, one at a time; no concurrent scheduler and no new concurrency option. Existing persisted `concurrency`/`max_attempts` columns remain for forward compatibility; Lite writes/uses sequential, non-retry semantics (concurrency 1, max attempts 1 at CLI integration).
+Work-item categories remain disjoint and complete (Groups 3–4). M5 Lite processes pending work in plan order, one operation at a time; no concurrent scheduler and no new concurrency option. Existing persisted `concurrency`/`max_attempts` columns remain for forward compatibility; Lite writes/uses sequential, non-retry semantics (concurrency 1, max attempts 1 at CLI integration). Work-item membership is derived once in the verified execution session and reused for local `MEMORY` application instead of being derived per item.
 
 States:
 - Work item: `PENDING` → `IN_FLIGHT` → `SUCCEEDED` / `FAILED` / `UNRESOLVED`; `STALE` for blocked pending work whose inputs changed; `UNMATCHED`/`APPLY` for memory-only/local work. `RETRY_WAIT` remains in schema/domain but Lite never schedules it.
@@ -50,11 +50,11 @@ States:
 
 ### D4 — Resume, ownership and crash recovery
 
-Resume loads the session context once, verifies settings/fingerprint/contract/context/pricing, requires a fresh explicit `--opt-in` for any external work, processes non-terminal work in plan order, skips terminal items, and refuses to re-dispatch any `IN_FLIGHT` attempt. An ambiguous attempt becomes `UNRESOLVED` with its request/trace IDs and remains held; resume never resends it. Mutating run commands hold the workspace lock for the run duration (single-run ownership) and refuse a second process.
+Resume loads the session context once, verifies settings/fingerprint/contract/context/pricing, requires a fresh explicit `--opt-in` only for pending external work, processes non-terminal work in plan order, skips terminal items, and refuses to re-dispatch any `IN_FLIGHT` attempt. An ambiguous external attempt becomes `UNRESOLVED` with its request/trace IDs and its reserve held; resume never resends it. Mock runs are local: resume needs no opt-in, and an interrupted mock attempt recovers terminally as `FAILED` with reason `IN_FLIGHT_RECOVERY` without a financial hold. Mutating run commands (start, resume, reconcile) hold the workspace lock for the run duration and refuse a second process. Owner reconciliation atomically marks an unresolved attempt and its work item `FAILED` and recomputes run state, never creating a candidate.
 
 Crash semantics remain the accepted two-transaction model:
 - crash before pre-dispatch commit: item stays `PENDING`, nothing sent;
-- crash after pre-dispatch commit: attempt `IN_FLIGHT`, never re-dispatched; resume reconciles;
+- crash after pre-dispatch commit: attempt `IN_FLIGHT`, never re-dispatched; resume reconciles (billable reserve held or mock terminally failed);
 - crash after post-response commit: post-outcome state is durable, terminal items skipped.
 
 ### D5 — Atomic checkpoints, bounded storage reads and ledger
@@ -69,7 +69,7 @@ Persistent ledger, reserve/settle/hold/release/hold resolution, owner reconcile,
 
 ### D6 — No automatic retry and disabled external glossaries
 
-Automatic retry/backoff is deferred. Any non-success outcome except `AMBIGUOUS` terminates FAILED with its reason; `AMBIGUOUS` holds the reserve and marks an `UNRESOLVED` attempt/work item. No retry attempts, backoff or jitter are scheduled in M5 Lite.
+Automatic retry/backoff is deferred. Any non-success outcome except `AMBIGUOUS` terminates FAILED with its reason; `AMBIGUOUS` holds the reserve and marks an `UNRESOLVED` attempt/work item. No retry attempts, backoff or jitter are scheduled in M5 Lite. DeepL is the sole real MVP provider, mock is for offline tests, and the delivered OpenAI adapter stays dormant.
 
 External DeepL glossaries are explicitly disabled in the Lite execution path:
 - No `GLOSSARY_LOOKUP`, `GLOSSARY_ENTRIES` or `GLOSSARY_CREATE` external operations are dispatched; the `glossary_resolution` table stays inert.
@@ -83,13 +83,13 @@ Candidates remain immutable, content-addressed rows with basic provenance: plan 
 ### D8 — CLI and export
 
 Minimal command group:
-- `run start --plan <id> --provider mock|deepl|openai [--settings <file>] [--budget <CUR>:<amount>] [--opt-in <operations>] [--json]`
-- `run resume --run <id> [--opt-in <operations>] [--json]`
-- `run status --run <id> [--json]` (read-only: state, counts, four balances, unresolved IDs/amounts)
-- `run reconcile --run <id> --attempt <id> --decision settle|release [--amount <CUR>:<amt>] --reason <text> [--json]`
-- `run export --run <id> --output <file> [--json]` — deterministic JSONL of successful candidates only, atomic write outside workspace, never overwrites an existing file, no workspace mutation.
+- `run start --plan <id> --provider mock|deepl [--settings <file>] [--budget <CUR>:<amount>] [--opt-in <operations>] [--json]` — starts and executes the first sequential pass under the workspace lock. Paid execution on a dispatchable plan requires settings, budget and translation-only opt-in before starting; OpenAI is refused as dormant; mock needs no budget or opt-in.
+- `run resume --run <id> [--opt-in <operations>] [--json]` — holds the workspace lock; external pending work requires fresh opt-in, mock does not.
+- `run status --run <id> [--json]` (read-only: state, scheduled items, candidate count, work-item counts, failures, four balances, unresolved charges and IDs/amounts)
+- `run reconcile --run <id> --attempt <id> --decision settle|release [--amount <CUR>:<amt>] --reason <text> [--json]` — holds the workspace lock and atomically updates ledger, attempt, work item and run state without creating a translation result.
+- `run export --run <id> --output <file> [--json]` — deterministic JSONL of successful candidates only, atomic no-overwrite write outside the workspace, no workspace mutation, summary with partial coverage and redistribution restriction count/notice.
 
-Deferred: `run list`, `run rollback`, `run status --jsonl`, extended reports. Diagnostics remain redacted; amounts are decimal strings.
+`RunStatusService`/`RunQueries` provide read-only indexed status queries on a read-only connection; `JsonlRunExportWriter` reuses the atomic hard-link publication pattern. Deferred: `run list`, `run rollback`, `run status --jsonl`, extended reports. Diagnostics remain redacted; amounts are decimal strings.
 
 ### D9 — Schema (V005 retained + V006 indexes)
 

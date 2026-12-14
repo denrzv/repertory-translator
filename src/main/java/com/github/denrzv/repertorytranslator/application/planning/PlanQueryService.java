@@ -52,6 +52,13 @@ public final class PlanQueryService {
         }
     }
 
+    public StoredPlan plan(long planId, Path workspace) {
+        try (PlanQueries queries = storage.openPlanForRead(workspace)) {
+            return queries.consistent(() -> queries.plan(planId)
+                    .orElseThrow(() -> new InvalidRequest("unknown plan " + planId)));
+        }
+    }
+
     public List<StoredPlan> list(Path workspace) {
         try (PlanQueries queries = storage.openPlanForRead(workspace)) {
             return queries.consistent(queries::plans);

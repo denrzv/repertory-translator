@@ -194,6 +194,31 @@ final class SqliteRunTransactionRepository implements RunTransactionRepository {
         }
     }
 
+    @Override
+    public void reconcileAttempt(AttemptRef ref) {
+        Objects.requireNonNull(ref, "ref");
+        StoredAttempt current = attempt(ref).orElseThrow(
+                () -> new IllegalArgumentException("unknown attempt " + ref));
+        if (current.state() == AttemptState.FAILED) {
+            return;
+        }
+        if (current.state() != AttemptState.UNRESOLVED) {
+            throw new IllegalStateException("attempt " + ref + " is not unresolved");
+        }
+        try (PreparedStatement s = connection.prepareStatement("UPDATE translation_attempt SET state = 'FAILED'"
+                + " WHERE run_id = ? AND position = ? AND sequence = ? AND operation = ? AND state = 'UNRESOLVED'")) {
+            s.setLong(1, ref.runId());
+            s.setInt(2, ref.workItemPosition());
+            s.setInt(3, ref.sequence());
+            s.setString(4, ref.operation().name());
+            if (s.executeUpdate() != 1) {
+                throw new IllegalStateException("conflicting reconciliation of attempt " + ref);
+            }
+        } catch (SQLException e) {
+            throw failure("cannot reconcile attempt " + ref, e);
+        }
+    }
+
     private static boolean sameOutcome(StoredAttempt current, AttemptOutcome outcome) {
         return current.state() == outcome.state() && current.failureKind() == outcome.failureKind()
                 && Objects.equals(current.reason(), outcome.reason())

@@ -30,7 +30,7 @@ The root help SHALL list the `import`, `coverage`, `memory`, `glossary`, `plan`,
 ## ADDED Requirements
 
 ### Requirement: Run command group
-`repertory run` SHALL group only `start`, `resume`, `status`, `reconcile` and `export`. `run start` requires `--plan` and `--provider`; `run resume` requires `--run` and a fresh `--opt-in` for external work. `start`, `resume` and `reconcile` write under the workspace lock; `status` is read-only; `export` writes only its output file outside the workspace. M5 Lite exposes no concurrency, retry, rollback, list or external-glossary options.
+`repertory run` SHALL group only `start`, `resume`, `status`, `reconcile` and `export`. `run start` requires `--plan` and `--provider` (`mock` or `deepl`); `run resume` requires `--run` and a fresh `--opt-in` for pending external work. `start`, `resume` and `reconcile` hold the workspace lock; `status` is read-only; `export` writes only its output file outside the workspace.
 
 #### Scenario: Run group help
 - **WHEN** the user runs `repertory run --help`
@@ -43,14 +43,33 @@ The root help SHALL list the `import`, `coverage`, `memory`, `glossary`, `plan`,
 - **THEN** no external request is dispatched
 - **AND** the process exits with code 2
 
+#### Scenario: Mock resume needs no opt-in
+- **GIVEN** a mock run with pending mock work or an interrupted mock attempt
+- **WHEN** the user runs `repertory run resume --run 1` without `--opt-in`
+- **THEN** the run resumes locally and exits with code 0
+- **AND** no external request is sent
+
 #### Scenario: Run status is read-only
 - **GIVEN** a workspace with one run
 - **WHEN** the user runs `repertory run status --run 1`
 - **THEN** the workspace database is byte-for-byte unchanged
 - **AND** the process exits with code 0
 
+### Requirement: Paid start preflight
+Before starting paid execution on a dispatchable DeepL plan, `run start` SHALL require `--settings`, `--budget <CUR>:<amount>` and a translation-only `--opt-in`; missing or invalid paid preflight options SHALL exit 2 and create no run. `run start` SHALL refuse the dormant OpenAI provider and allow mock offline without budget or opt-in.
+
+#### Scenario: Paid start needs budget and opt-in
+- **GIVEN** a dispatchable permitted plan
+- **WHEN** the user runs `repertory run start --plan 1 --provider deepl --settings <file>` without budget or opt-in
+- **THEN** stderr names the missing budget or opt-in requirement
+- **AND** the process exits with code 2 and creates no run
+
+#### Scenario: Dormant OpenAI is refused
+- **WHEN** the user runs `repertory run start --plan 1 --provider openai`
+- **THEN** the process exits with code 2 and creates no run
+
 ### Requirement: Run reconcile command
-`repertory run reconcile --run <id> --attempt <id> --decision settle|release [--amount <CUR>:<amt>] --reason <text>` SHALL apply one financial settlement to an unresolved attempt and record the decision, amount and reason. A `settle` decision SHALL require an amount and a non-empty reason SHALL be required; reconciliation SHALL NOT create a translation result.
+`repertory run reconcile --run <id> --attempt <id> --decision settle|release [--amount <CUR>:<amt>] --reason <text>` SHALL apply one financial settlement to an unresolved attempt and atomically mark the unresolved attempt and work item `FAILED` and recompute run state. A `settle` decision requires an amount and a non-empty reason is required; reconciliation SHALL NOT create a translation result.
 
 #### Scenario: Settle requires an amount
 - **GIVEN** an unresolved attempt
@@ -65,10 +84,10 @@ The root help SHALL list the `import`, `coverage`, `memory`, `glossary`, `plan`,
 - **AND** the process exits with code 2 and no accounting changes
 
 #### Scenario: Reconcile records the decision
-- **GIVEN** an unresolved charge and a `settle` decision with an amount and reason
+- **GIVEN** an unresolved charge and a `release` or `settle` decision with a reason
 - **WHEN** the user runs `repertory run reconcile`
-- **THEN** the amount moves from `unresolved` to `settled`
-- **AND** the decision, amount and reason are recorded and the accounting is idempotent
+- **THEN** accounting is updated idempotently and the attempt and work item are `FAILED`
+- **AND** the run state is recomputed atomically without creating a candidate
 
 ### Requirement: Run start refuses a non-dispatchable plan
 `run start` SHALL refuse, with exit code 3 and no run created, a plan that has `PROVIDER` items whose remote translation is not `ELIGIBLE` because the snapshot's recorded external-processing right is not `PERMITTED`, naming the reason. A memory-only plan SHALL run as a local-only run with no external dispatch.
@@ -86,7 +105,7 @@ The root help SHALL list the `import`, `coverage`, `memory`, `glossary`, `plan`,
 - **AND** it performs no external dispatch and needs no reservation or opt-in
 
 ### Requirement: Run output
-Every `run` subcommand SHALL print human-readable output by default and exactly one JSON document with `--json`. `run status --json` reports state, work-item counts, the four balances and unresolved charges with IDs and amounts; `run status --jsonl` is not offered. Passing both `--json` and `--jsonl` exits with code 2. Amounts are decimal strings and diagnostics omit source, translation, glossary term and hint text.
+Every `run` subcommand SHALL print human-readable output by default and exactly one JSON document with `--json`. `run status --json` reports state, scheduled plan items, candidate count, work-item counts by kind and state, failures, the four balances and unresolved charges with IDs and amounts; `run status --jsonl` is not offered. Passing both `--json` and `--jsonl` exits with code 2. Amounts are decimal strings and diagnostics omit source, translation, glossary term and hint text.
 
 #### Scenario: JSON run status
 - **GIVEN** a run with work items
@@ -99,7 +118,7 @@ Every `run` subcommand SHALL print human-readable output by default and exactly 
 - **THEN** the process exits with code 2
 
 ### Requirement: Minimal successful-result JSONL export
-`repertory run export --run <id> --output <file> [--json]` SHALL write deterministic UTF-8 JSONL with one object per successful candidate: candidate and run IDs, snapshot reference, row key, target language, target text, origin, provider/model where applicable and quality. Failed, unresolved and unmatched items are omitted. The file SHALL be written atomically outside the workspace without overwriting or changing the workspace.
+`repertory run export --run <id> --output <file> [--json]` SHALL write deterministic UTF-8 JSONL with one object per successful candidate: candidate/run IDs, snapshot reference, row key, target language, target text, origin, provider/model, quality and provenance. Failed, unresolved and unmatched items are omitted; the summary reports partial coverage and redistribution restrictions. The file SHALL be written atomically outside the workspace without overwriting it or changing the workspace.
 
 #### Scenario: Export writes only successful results
 - **GIVEN** a run with one successful translation and one failed item
@@ -112,6 +131,12 @@ Every `run` subcommand SHALL print human-readable output by default and exactly 
 - **WHEN** `repertory run export` runs
 - **THEN** it refuses with exit code 2 or 3 as applicable
 - **AND** the existing file and workspace are unchanged
+
+#### Scenario: Partial coverage is reported
+- **GIVEN** a run with one successful item and one failed or unmatched item
+- **WHEN** the run is exported
+- **THEN** only the successful candidate is in the JSONL file
+- **AND** the summary reports partial coverage and the failed or unmatched accounting
 
 ### Requirement: Export rights restriction
 As with memory export, a run export SHALL be a local transfer file. The export summary SHALL report the number of exported results whose source snapshot redistribution right is not `PERMITTED` and SHALL state that those results must not be redistributed. Export SHALL NOT omit or upgrade that restriction.

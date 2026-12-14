@@ -645,6 +645,80 @@ class RunOrchestratorTest {
     }
 
     @Test
+    void mockResumeNeedsNoOptInAndSkipsCompletedWork() throws IOException {
+        List<String> rows = new ArrayList<>();
+        rows.add(row("mock-resume", "root", "1", null, "Root"));
+        for (int i = 1; i <= 50; i++) {
+            rows.add(row("mock-resume", "r" + i, Integer.toString(i + 1), "1", "Child " + i));
+        }
+        long planId = importAndPlan("mock-resume", rows.toArray(String[]::new));
+        FaultingExecutionStorage storage = new FaultingExecutionStorage(TestMemory.STORAGE);
+        RunOrchestrator orchestrator = orchestrator(storage);
+        RunOrchestrator.Started started = orchestrator.start(new RunOrchestrator.StartRequest(planId, null,
+                ProviderName.MOCK, null, null, workspace));
+        storage.resetCalls();
+        storage.beforeCall(4, () -> {
+            throw new IllegalStateException("simulated crash before second mock pre-dispatch");
+        });
+        assertThatThrownBy(() -> orchestrator.execute(workspace, started.runId(), null))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("simulated crash");
+        assertThat(rows("SELECT state FROM work_item WHERE run_id = " + started.runId() + " ORDER BY position"))
+                .containsExactly("SUCCEEDED", "PENDING");
+
+        storage.clearFaults();
+        ResumeService resume = new ResumeService(TestMemory.mutation(), TestMemory.STORAGE, orchestrator);
+        RunOrchestrator.ExecutionReport report = resume.resume(workspace, started.runId(), null);
+
+        assertThat(report.state()).isEqualTo(RunState.COMPLETED);
+        assertThat(report.dispatched()).isEqualTo(1);
+        assertThat(rows("SELECT count(*) FROM translation_candidate WHERE run_id = " + started.runId()))
+                .containsExactly("51");
+    }
+
+    @Test
+    void interruptedMockAttemptRecoversTerminallyWithoutFinancialHold() throws IOException {
+        long planId = singleRowPlan("mock-interrupted");
+        stubSuccess();
+        AtomicBoolean failSend = new AtomicBoolean(true);
+        AtomicInteger sendCalls = new AtomicInteger();
+        ProviderFactory base = factory();
+        ProviderFactory failingFactory = (name, settings) -> {
+            if (name == ProviderName.MOCK) {
+                return new FailingProvider(new MockProvider(settings.dispatch()), failSend, sendCalls);
+            }
+            return base.create(name, settings);
+        };
+        RunOrchestrator orchestrator = new RunOrchestrator(TestMemory.STORAGE, TestMemory.STORAGE,
+                TestMemory.STORAGE, failingFactory, new JsonProfileReader(), new JsonProviderSettingsReader(),
+                new JsonExecutionContextCodec(), credentials, TestImports.CLOCK);
+        RunOrchestrator.Started started = orchestrator.start(new RunOrchestrator.StartRequest(planId, null,
+                ProviderName.MOCK, null, null, workspace));
+
+        assertThatThrownBy(() -> orchestrator.execute(workspace, started.runId(), null))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("send crashed");
+        assertThat(rows("SELECT state FROM work_item WHERE run_id = " + started.runId())).containsExactly("IN_FLIGHT");
+        assertThat(rows("SELECT state FROM translation_attempt WHERE run_id = " + started.runId()))
+                .containsExactly("IN_FLIGHT");
+        assertThat(rows("SELECT count(*) FROM budget_reservation")).containsExactly("0");
+
+        failSend.set(false);
+        ResumeService resume = new ResumeService(TestMemory.mutation(), TestMemory.STORAGE, orchestrator);
+        RunOrchestrator.ExecutionReport report = resume.resume(workspace, started.runId(), null);
+
+        assertThat(report.state()).isEqualTo(RunState.COMPLETED);
+        assertThat(report.dispatched()).isZero();
+        assertThat(sendCalls.get()).isEqualTo(1);
+        assertThat(rows("SELECT state || '|' || failure_kind || '|' || reason FROM translation_attempt WHERE run_id = "
+                + started.runId())).containsExactly("FAILED|AMBIGUOUS|IN_FLIGHT_RECOVERY");
+        assertThat(rows("SELECT state || '|' || terminal_reason FROM work_item WHERE run_id = " + started.runId()))
+                .containsExactly("FAILED|IN_FLIGHT_RECOVERY");
+        assertThat(rows("SELECT count(*) FROM translation_candidate")).containsExactly("0");
+        assertThat(rows("SELECT count(*) FROM accounting_event")).containsExactly("0");
+        assertThat(rows("SELECT state FROM translation_run WHERE run_id = " + started.runId()))
+                .containsExactly("COMPLETED");
+    }
+
+    @Test
     void deeplRequestRequiringExternalGlossaryIsRefusedWithoutAlteringContext() throws IOException {
         Path input = data.resolve("glossary.jsonl");
         Files.writeString(input, row("glossary", "r1", "1", null, "Sleep") + "\n");
@@ -835,6 +909,11 @@ class RunOrchestratorTest {
             @Override
             public void recordAttemptOutcome(AttemptRef ref, AttemptOutcome outcome) {
                 delegate.recordAttemptOutcome(ref, outcome);
+            }
+
+            @Override
+            public void reconcileAttempt(AttemptRef ref) {
+                delegate.reconcileAttempt(ref);
             }
 
             @Override
