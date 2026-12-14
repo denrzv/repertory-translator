@@ -154,7 +154,7 @@ A `glossary_resolution` table keyed by the entry-set content digest (`deepl-glos
 
 | Table | Key | Contents and invariants |
 |---|---|---|
-| `translation_run` | `run_id` (`AUTOINCREMENT`) | `plan_id` (FK), plan digest, provider, `settings_json` (full effective settings, no credentials) and `settings_fingerprint`, contract version, `status` (`STAGING`/`PUBLISHED` → run states), `concurrency`, `max_attempts`, retry-policy identity, pinned memory revision and glossary version, profile digest, `context_json` and `context_digest`, `created_at` |
+| `translation_run` | `run_id` (`AUTOINCREMENT`) | `plan_id` (FK), plan digest, provider, `settings_json` (full effective settings, no credentials) and `settings_fingerprint`, contract version, `status` (`STAGING`/`PUBLISHED` visibility) and `state` (`ACTIVE`/`COMPLETED`/`UNRESOLVED`), `concurrency`, `max_attempts`, retry-policy identity, pinned memory revision and glossary version, profile digest, `context_json` and `context_digest`, `created_at` |
 | `work_item` | `(run_id, position)` | kind, request ID or effective input ID, state, current attempt sequence, terminal reason |
 | `translation_attempt` | `(run_id, position, seq)` | state, operation, request ID, reservation ID + reserved amount, outcome, billing certainty, retry count, next retry time, provider trace/request IDs, timestamps |
 | `translation_candidate` | `candidate_id` | provenance fields of D8; immutable |

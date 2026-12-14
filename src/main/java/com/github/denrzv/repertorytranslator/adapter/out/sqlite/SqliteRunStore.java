@@ -1,0 +1,147 @@
+package com.github.denrzv.repertorytranslator.adapter.out.sqlite;
+
+import com.github.denrzv.repertorytranslator.application.execution.RunRepository;
+import com.github.denrzv.repertorytranslator.domain.execution.ExecutionContext;
+import com.github.denrzv.repertorytranslator.domain.execution.Run;
+import com.github.denrzv.repertorytranslator.domain.execution.WorkItem;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.time.Clock;
+import java.util.List;
+
+/**
+ * Run writes on the locked connection (execute-translation-runs, design D11). The run and its execution context are
+ * staged, its work items are written in batches of at most {@value RunRepository#BATCH_SIZE}, each committed, and
+ * the run is published in one short transaction. Candidates, attempts, usage and accounting rows are written by
+ * later groups.
+ */
+final class SqliteRunStore implements RunRepository {
+
+    private static final String INSERT_RUN = "INSERT INTO translation_run (plan_id, plan_digest, provider,"
+            + " settings_json, settings_fingerprint, contract_version, status, state, concurrency, max_attempts,"
+            + " retry_policy_identity, memory_revision, glossary_version, profile_digest, context_json,"
+            + " context_digest, created_at)"
+            + " VALUES (?, ?, ?, ?, ?, ?, 'STAGING', 'ACTIVE', ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+    private static final String INSERT_WORK_ITEM = "INSERT INTO work_item (run_id, position, kind, target_id, state)"
+            + " VALUES (?, ?, ?, ?, ?)";
+
+    private final Connection connection;
+    private final Clock clock;
+
+    SqliteRunStore(Connection connection, Clock clock) {
+        this.connection = connection;
+        this.clock = clock;
+        try {
+            connection.setAutoCommit(false);
+        } catch (SQLException e) {
+            throw failure("cannot configure the workspace connection", e);
+        }
+    }
+
+    @Override
+    public int recoverAbandonedWork() {
+        return new SqliteSnapshotStore(connection, clock).removeAbandonedStaging();
+    }
+
+    @Override
+    public long stage(Run run, ExecutionContext context) {
+        if (run.planId() != context.planId() || !run.planDigest().equals(context.planDigest())) {
+            throw new IllegalArgumentException("the execution context is not bound to the run's plan");
+        }
+        return write("cannot stage the run", () -> {
+            try (PreparedStatement s = connection.prepareStatement(INSERT_RUN + " RETURNING run_id")) {
+                int i = 1;
+                s.setLong(i++, run.planId());
+                s.setString(i++, run.planDigest());
+                s.setString(i++, run.provider().id());
+                s.setString(i++, run.settingsJson());
+                s.setString(i++, run.settingsFingerprint());
+                s.setString(i++, run.contractVersion());
+                s.setInt(i++, run.concurrency());
+                s.setInt(i++, run.maxAttempts());
+                s.setString(i++, run.retryPolicyIdentity());
+                s.setLong(i++, run.memoryRevision());
+                s.setLong(i++, run.glossaryVersion());
+                s.setString(i++, run.profileDigest());
+                s.setString(i++, context.contextJson());
+                s.setString(i++, context.contextDigest());
+                s.setString(i, clock.instant().toString());
+                try (ResultSet keys = s.executeQuery()) {
+                    keys.next();
+                    return keys.getLong(1);
+                }
+            }
+        });
+    }
+
+    @Override
+    public void writeWorkItems(long runId, List<WorkItem> items) {
+        if (items.size() > BATCH_SIZE) {
+            throw new IllegalArgumentException("a work item batch holds at most " + BATCH_SIZE + " items");
+        }
+        write("cannot write work items", () -> {
+            try (PreparedStatement s = connection.prepareStatement(INSERT_WORK_ITEM)) {
+                for (WorkItem item : items) {
+                    s.setLong(1, runId);
+                    s.setInt(2, item.position());
+                    s.setString(3, item.kind().name());
+                    s.setString(4, item.targetId());
+                    s.setString(5, item.state().name());
+                    s.addBatch();
+                }
+                s.executeBatch();
+            }
+            return null;
+        });
+    }
+
+    @Override
+    public void publish(long runId) {
+        write("cannot publish the run", () -> {
+            try (PreparedStatement s = connection.prepareStatement(
+                    "UPDATE translation_run SET status = 'PUBLISHED' WHERE run_id = ? AND status = 'STAGING'")) {
+                s.setLong(1, runId);
+                if (s.executeUpdate() != 1) {
+                    throw new SQLException("run " + runId + " is not staging");
+                }
+            }
+            return null;
+        });
+    }
+
+    @Override
+    public void close() {
+        SqliteWorkspace.closeQuietly(connection);
+    }
+
+    /** One write transaction. */
+    private <T> T write(String failureMessage, Read<T> step) {
+        try {
+            T result = step.run();
+            connection.commit();
+            return result;
+        } catch (SQLException e) {
+            rollbackQuietly();
+            throw failure(failureMessage, e);
+        }
+    }
+
+    private void rollbackQuietly() {
+        try {
+            connection.rollback();
+        } catch (SQLException ignored) {
+            // The original failure is reported instead.
+        }
+    }
+
+    private static IllegalStateException failure(String message, Throwable cause) {
+        return new IllegalStateException(message, cause);
+    }
+
+    @FunctionalInterface
+    private interface Read<T> {
+        T run() throws SQLException;
+    }
+}

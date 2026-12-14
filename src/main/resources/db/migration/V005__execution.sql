@@ -1,0 +1,153 @@
+-- M5 resumable execution and budget accounting (execute-translation-runs, design D11). Applied scripts are never edited.
+-- Runs are staged and published like plans. Recovery deletes only STAGING run rows and their work items. Candidates,
+-- attempts, usage events, accounting events, selections and resolution rows are append-only. Monetary columns store
+-- scale-6 integer minor units (never floating point); balances are a projection of accounting_event. No source,
+-- memory, glossary or plan table is changed.
+
+CREATE TABLE translation_run (
+    run_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    plan_id INTEGER NOT NULL REFERENCES translation_plan (plan_id),
+    plan_digest TEXT NOT NULL CHECK (length(plan_digest) = 64),
+    provider TEXT NOT NULL CHECK (provider IN ('mock', 'deepl', 'openai')),
+    settings_json TEXT NOT NULL,
+    settings_fingerprint TEXT NOT NULL CHECK (length(settings_fingerprint) = 64),
+    contract_version TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('STAGING', 'PUBLISHED')),
+    state TEXT NOT NULL CHECK (state IN ('ACTIVE', 'COMPLETED', 'UNRESOLVED')),
+    concurrency INTEGER NOT NULL CHECK (concurrency BETWEEN 1 AND 16),
+    max_attempts INTEGER NOT NULL CHECK (max_attempts BETWEEN 1 AND 10),
+    retry_policy_identity TEXT NOT NULL,
+    memory_revision INTEGER NOT NULL CHECK (memory_revision >= 0),
+    glossary_version INTEGER NOT NULL CHECK (glossary_version >= 0),
+    profile_digest TEXT NOT NULL CHECK (length(profile_digest) = 64),
+    context_json TEXT NOT NULL,
+    context_digest TEXT NOT NULL CHECK (length(context_digest) = 64),
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX translation_run_status ON translation_run (status, run_id);
+
+CREATE TABLE work_item (
+    run_id INTEGER NOT NULL REFERENCES translation_run (run_id),
+    position INTEGER NOT NULL CHECK (position >= 1),
+    kind TEXT NOT NULL CHECK (kind IN ('DISPATCH', 'APPLY', 'BLOCKED', 'OVERSIZED', 'UNMATCHED')),
+    target_id TEXT NOT NULL,
+    state TEXT NOT NULL CHECK (state IN ('PENDING', 'IN_FLIGHT', 'RETRY_WAIT', 'SUCCEEDED', 'FAILED',
+        'UNRESOLVED', 'STALE')),
+    terminal_reason TEXT,
+    PRIMARY KEY (run_id, position)
+);
+
+CREATE TABLE translation_attempt (
+    run_id INTEGER NOT NULL,
+    position INTEGER NOT NULL,
+    sequence INTEGER NOT NULL CHECK (sequence >= 1),
+    state TEXT NOT NULL CHECK (state IN ('IN_FLIGHT', 'SUCCEEDED', 'FAILED', 'RETRYABLE', 'UNRESOLVED')),
+    operation TEXT NOT NULL CHECK (operation IN ('TRANSLATE', 'GLOSSARY_LOOKUP', 'GLOSSARY_ENTRIES',
+        'GLOSSARY_CREATE')),
+    request_id TEXT NOT NULL,
+    reservation_id TEXT,
+    reserved_amount_minor INTEGER,
+    failure_kind TEXT CHECK (failure_kind IS NULL OR failure_kind IN ('NOT_SENT', 'REJECTED', 'RATE_LIMITED',
+        'QUOTA_EXHAUSTED', 'INVALID_OUTPUT', 'AMBIGUOUS')),
+    reason TEXT,
+    billing_certainty TEXT NOT NULL CHECK (billing_certainty IN ('NOT_TRANSMITTED', 'USAGE_REPORTED', 'UNKNOWN')),
+    retry_count INTEGER NOT NULL CHECK (retry_count >= 0),
+    next_retry_time TEXT,
+    provider_request_id TEXT,
+    trace_id TEXT,
+    PRIMARY KEY (run_id, position, sequence),
+    FOREIGN KEY (run_id, position) REFERENCES work_item (run_id, position)
+);
+
+CREATE TABLE translation_candidate (
+    candidate_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    plan_id INTEGER NOT NULL REFERENCES translation_plan (plan_id),
+    plan_digest TEXT NOT NULL CHECK (length(plan_digest) = 64),
+    run_id INTEGER NOT NULL REFERENCES translation_run (run_id),
+    position INTEGER NOT NULL,
+    attempt_sequence INTEGER NOT NULL CHECK (attempt_sequence >= 1),
+    request_id TEXT NOT NULL,
+    provider TEXT NOT NULL CHECK (provider IN ('mock', 'deepl', 'openai')),
+    contract_version TEXT NOT NULL,
+    settings_fingerprint TEXT NOT NULL CHECK (length(settings_fingerprint) = 64),
+    model_type TEXT NOT NULL,
+    effective_input_id TEXT NOT NULL CHECK (length(effective_input_id) = 64),
+    unit_id TEXT NOT NULL CHECK (length(unit_id) = 64),
+    snapshot_id INTEGER NOT NULL,
+    row_key TEXT NOT NULL,
+    target_text TEXT NOT NULL,
+    quality TEXT NOT NULL CHECK (quality IN ('MACHINE_TRANSLATED', 'FAILED')),
+    evidence_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (snapshot_id, row_key) REFERENCES source_rubric (snapshot_id, row_key),
+    FOREIGN KEY (unit_id) REFERENCES translation_unit (unit_id),
+    FOREIGN KEY (effective_input_id) REFERENCES effective_input (effective_input_id)
+);
+
+CREATE INDEX translation_candidate_run ON translation_candidate (run_id, position);
+
+CREATE TABLE active_translation (
+    snapshot_id INTEGER NOT NULL,
+    row_key TEXT NOT NULL,
+    target_language TEXT NOT NULL,
+    sequence INTEGER NOT NULL CHECK (sequence >= 1),
+    candidate_id INTEGER REFERENCES translation_candidate (candidate_id),
+    run_id INTEGER NOT NULL REFERENCES translation_run (run_id),
+    selected_at TEXT NOT NULL,
+    PRIMARY KEY (snapshot_id, row_key, target_language, sequence),
+    FOREIGN KEY (snapshot_id, row_key) REFERENCES source_rubric (snapshot_id, row_key)
+);
+
+CREATE TABLE usage_event (
+    run_id INTEGER NOT NULL REFERENCES translation_run (run_id),
+    sequence INTEGER NOT NULL CHECK (sequence >= 1),
+    request_id TEXT NOT NULL,
+    operation TEXT NOT NULL CHECK (operation IN ('TRANSLATE', 'GLOSSARY_LOOKUP', 'GLOSSARY_ENTRIES',
+        'GLOSSARY_CREATE')),
+    provider TEXT NOT NULL CHECK (provider IN ('mock', 'deepl', 'openai')),
+    contract_version TEXT NOT NULL,
+    settings_fingerprint TEXT NOT NULL CHECK (length(settings_fingerprint) = 64),
+    reserved_amount_minor INTEGER NOT NULL,
+    currency TEXT NOT NULL,
+    reported_usage TEXT NOT NULL,
+    billing_certainty TEXT NOT NULL CHECK (billing_certainty IN ('NOT_TRANSMITTED', 'USAGE_REPORTED', 'UNKNOWN')),
+    failure_kind TEXT CHECK (failure_kind IS NULL OR failure_kind IN ('NOT_SENT', 'REJECTED', 'RATE_LIMITED',
+        'QUOTA_EXHAUSTED', 'INVALID_OUTPUT', 'AMBIGUOUS')),
+    provider_request_id TEXT,
+    trace_id TEXT,
+    recorded_at TEXT NOT NULL,
+    PRIMARY KEY (run_id, sequence)
+);
+
+CREATE TABLE budget_reservation (
+    reservation_id TEXT PRIMARY KEY NOT NULL,
+    plan_id INTEGER NOT NULL REFERENCES translation_plan (plan_id),
+    plan_digest TEXT NOT NULL CHECK (length(plan_digest) = 64),
+    provider TEXT NOT NULL CHECK (provider IN ('mock', 'deepl', 'openai')),
+    operation TEXT NOT NULL CHECK (operation IN ('TRANSLATE', 'GLOSSARY_LOOKUP', 'GLOSSARY_ENTRIES',
+        'GLOSSARY_CREATE')),
+    currency TEXT NOT NULL,
+    budget_minor INTEGER NOT NULL CHECK (budget_minor >= 0),
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE accounting_event (
+    reservation_id TEXT NOT NULL REFERENCES budget_reservation (reservation_id),
+    sequence INTEGER NOT NULL CHECK (sequence >= 1),
+    kind TEXT NOT NULL CHECK (kind IN ('RESERVE', 'RELEASE', 'SETTLE', 'HOLD', 'RESOLVE')),
+    amount_minor INTEGER NOT NULL CHECK (amount_minor >= 0),
+    currency TEXT NOT NULL,
+    attempt_ref TEXT,
+    reason TEXT,
+    recorded_at TEXT NOT NULL,
+    PRIMARY KEY (reservation_id, sequence)
+);
+
+CREATE TABLE glossary_resolution (
+    content_digest TEXT PRIMARY KEY NOT NULL CHECK (length(content_digest) = 64),
+    claimed INTEGER NOT NULL CHECK (claimed IN (0, 1)),
+    glossary_id TEXT,
+    verified_at TEXT,
+    attempt_ref TEXT
+);

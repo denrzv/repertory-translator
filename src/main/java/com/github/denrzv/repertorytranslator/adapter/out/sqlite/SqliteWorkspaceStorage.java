@@ -2,6 +2,8 @@ package com.github.denrzv.repertorytranslator.adapter.out.sqlite;
 
 import com.github.denrzv.repertorytranslator.application.coverage.SnapshotQueries;
 import com.github.denrzv.repertorytranslator.application.coverage.SnapshotQueriesFactory;
+import com.github.denrzv.repertorytranslator.application.execution.RunRepository;
+import com.github.denrzv.repertorytranslator.application.execution.RunStorage;
 import com.github.denrzv.repertorytranslator.application.importing.SnapshotStore;
 import com.github.denrzv.repertorytranslator.application.glossary.GlossaryQueries;
 import com.github.denrzv.repertorytranslator.application.glossary.GlossaryStorage;
@@ -20,7 +22,7 @@ import java.time.Clock;
 
 /** Opens SQLite workspace stores for imports and memory writes, and read-only queries for reports. */
 public final class SqliteWorkspaceStorage implements SnapshotStoreFactory, SnapshotQueriesFactory, MemoryStorage,
-        GlossaryStorage, PlanStorage, ProviderStorage {
+        GlossaryStorage, PlanStorage, ProviderStorage, RunStorage {
 
     private final SqliteWorkspace workspace;
     private final Clock clock;
@@ -73,5 +75,10 @@ public final class SqliteWorkspaceStorage implements SnapshotStoreFactory, Snaps
     @Override
     public ProviderQueries openProviderForRead(Path workspaceDirectory) {
         return new SqliteProviderQueries(workspace.openForRead(workspaceDirectory));
+    }
+
+    @Override
+    public RunRepository openRunForWrite(Path workspaceDirectory) {
+        return new SqliteRunStore(workspace.openForWrite(workspaceDirectory), clock);
     }
 }

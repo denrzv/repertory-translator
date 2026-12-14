@@ -76,6 +76,12 @@ public final class SqliteSnapshotStore implements SnapshotStore {
             rollbackQuietly();
             throw failure("cannot remove staging plans", e);
         }
+        try {
+            SqliteRecovery.removeStagingRuns(connection);
+        } catch (SQLException e) {
+            rollbackQuietly();
+            throw failure("cannot remove staging runs", e);
+        }
         return abandoned.size();
     }
 
