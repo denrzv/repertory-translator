@@ -1,6 +1,6 @@
 # Delivery roadmap
 
-Use milestone order. Each issue describes a delivery outcome. Split large issues into smaller reviewed OpenSpec changes when needed. Source discovery is complete for the inspected snapshots.
+Follow delivery order M0–M5, M7 Pilot, M6 Lite, optional M8, then post-MVP M9. DeepL is the only real MVP provider; keep the delivered OpenAI adapter dormant and mock for offline tests. Each issue describes a user outcome, not necessarily new code. Prefer existing commands and small experiments; target 3–5 tasks and at most 30 KB of active OpenSpec artifacts for future changes, with justified owner-approved exceptions. Source discovery is complete.
 
 | Stage | Issue | Suggested first change |
 |---|---|---|
@@ -9,11 +9,11 @@ Use milestone order. Each issue describes a delivery outcome. Split large issues
 | M2 | [#8 Build contextual translation memory and glossary](https://github.com/denrzv/repertory-translator/issues/8) | `translation-memory` |
 | M3 | [#9 Plan translation and estimate costs offline](https://github.com/denrzv/repertory-translator/issues/9) | `translation-planning` |
 | M4 | [#3 Implement mock, DeepL and OpenAI provider adapters](https://github.com/denrzv/repertory-translator/issues/3) | `add-translation-providers` |
-| M5 | [#4 Implement resumable execution and budget accounting](https://github.com/denrzv/repertory-translator/issues/4) | `execute-translation-runs` |
-| M6 | [#5 Check translations and audit existing Russian labels](https://github.com/denrzv/repertory-translator/issues/5) | `check-localization-quality` |
-| M7 | [#6 Benchmark providers and pilot Synthesis Sleep](https://github.com/denrzv/repertory-translator/issues/6) | `benchmark-synthesis-sleep` |
-| M8 | [#7 Export JSONL and SQLite localization sidecars](https://github.com/denrzv/repertory-translator/issues/7) | `export-localizations` |
-| M9 | [#10 Add OOREP SQLite adapter for Publicum and Kent DE](https://github.com/denrzv/repertory-translator/issues/10) | `import-oorep` |
+| M5 Lite | [#4 Safe sequential translation pipeline](https://github.com/denrzv/repertory-translator/issues/4) | `execute-translation-runs` |
+| M7 Pilot | [#6 Evaluate DeepL quality](https://github.com/denrzv/repertory-translator/issues/6) | Existing CLI; no new code by default |
+| M6 Lite | [#5 Validate and flag quality concerns](https://github.com/denrzv/repertory-translator/issues/5) | `check-localization-quality` |
+| M8 conditional | [#7 Usable localization sidecar](https://github.com/denrzv/repertory-translator/issues/7) | `export-localizations` if needed |
+| M9 post-MVP | [#10 OOREP adapters](https://github.com/denrzv/repertory-translator/issues/10) | `import-oorep` after approval |
 
 ## Acceptance by stage
 
@@ -66,50 +66,36 @@ Use a common provider port and test adapters offline.
 
 Status: complete. Specified in `openspec/specs/` (`translation-providers`, `dispatch-authorization`, `deepl-provider`, `openai-provider`, `cli-contract`); change archived at [`2026-12-14-add-translation-providers`](../openspec/changes/archive/2026-12-14-add-translation-providers). Contracts, gate and transport rules: [translation-providers.md](translation-providers.md).
 
-### M5 — Implement resumable execution and budget accounting
+### M5 Lite — Safe sequential translation pipeline (#4)
 
-Execute plans with bounded concurrency, durable checkpoints and targeted retranslation.
+- Complete the approved active change with sequential execution, exclusive workspace ownership, verified resume, atomic checkpoints and persistent accounting.
+- Preserve rights, explicit opt-in, budget control, local MEMORY revalidation, provenance and source immutability. No blind resend of ambiguous attempts.
+- Deliver start/resume/status/reconcile/export and deterministic local JSONL; verify offline end-to-end and crash recovery.
+- Defer concurrent scheduling, automatic retries, advanced rollback, external DeepL glossary lifecycle and extra reporting. Explicitly disable remote glossaries without silently altering approved requests. No new OpenAI work.
 
-- Persist candidates, evidence, selection history and usage atomically in short transactions outside HTTP calls.
-- Reserve before dispatch and reconcile usage. Recover ambiguous attempts without blind retries. Test crashes on both sides of persistence.
-- Resume skips valid completed work and isolates stale work. Support targeted correction and rollback without overwriting imported labels.
-- Enforce retry limits and memory-only isolation, including verification and fallback.
-- Technical backlog from the M4 review: the M4 gate rebuilds the full request set and re-evaluates all memory hints for every authorization, which may be quadratic at real Synthesis scale. Use an immutable execution context built once from the stored plan, with targeted current-authorization checks per request.
+### M7 Pilot — Evaluate DeepL quality (#6)
 
-### M6 — Check translations and audit existing Russian labels
+After #4, before #5. Use existing commands and a concise local report, not a benchmark engine.
 
-Run independent quality checks with bounded repair and optional review.
+- Fixed sample of about 80 labels: for permitted Synthesis, 40 natural gaps and 40 held-out controls, with no reference leakage through TM, glossary or context. Otherwise use synthetic or explicitly permitted material.
+- Record coverage, latency, usage, estimated cost and observed terminology/context errors. Assess a small representative subset where possible; agreement is not accuracy.
+- Decide whether DeepL is adequate and which checks are necessary. No full-chapter run or new production code required. Rights, opt-in and budget remain mandatory for any external request.
 
-- Check structure and coverage for every result. Flag polarity, laterality, time, negation, unexpected scripts and context conflicts.
-- Verify high-risk items and reproducibly sample others. Bound repair, record unresolved findings, and cap optional human review independently.
-- Audit imported labels separately in read-only mode. No automatic edits or human verification by inference.
-- Test with synthetic faults and offline verifiers.
+### M6 Lite — Essential translation checks (#5)
 
-### M7 — Benchmark providers and pilot Synthesis Sleep
+After #6. Reuse existing structural checks, flag detectable semantic risks informed by the pilot, provide a basic report and optional bounded review. Test synthetic faults offline. No mandatory paid LLM verifier, automated repair or audit of existing supplied labels. Do not equate heuristic checks with human or clinical validation.
 
-Use the completed discovery and local-only controls.
+### M8 conditional — Usable localization sidecar (#7)
 
-- Exercise a deterministic synthetic benchmark in CI. For a permitted local pilot use 40 natural gaps and 40 held-out controls. Prevent glossary, cache and TM leakage.
-- Compare critical errors, coverage, unresolved findings, cost and latency. Separate agreement from accuracy.
-- Account for 587 missing labels in Sleep while preserving 2,341 existing labels on the inspected snapshot. Then evaluate the top 100 main gaps.
-- Record offline evidence separately from any real run. Real data stays local unless rights, explicit authorization and budget allow transmission.
+After #5. Verify the M5 JSONL output, keys, provenance, coverage and quality flags. Add a minimal SQLite sidecar only if needed. Preserve rights, stable source-row identity, checksums, atomic no-overwrite output, explicit partial status and readback. No release-management framework.
 
-### M8 — Export JSONL and SQLite localization sidecars
+### M9 post-MVP — OOREP adapters (#10)
 
-Build both deliverable formats with manifest, quality and usage reports.
+Only after the Synthesis workflow yields usable localization and the owner approves a further source. Reuse inspected projections for Publicum and Kent DE, preserve flat paths, duplicate paths, zero IDs, sentinels, language scope and raw links. Report orphan/repeated links. Start with one source at a time; no cross-source alignment or Boericke prose.
 
-- Export deterministic ordered JSONL and logically reproducible SQLite. Check parity with source keys, history references, provenance and statuses.
-- Preserve colliding native IDs and explicit failures. Reject incomplete release exports unless explicitly partial.
-- Verify checksums, atomic writes, no input overwrite, schema versions and repeatable readback.
+### Deferred enhancements
 
-### M9 — Add OOREP SQLite adapter for Publicum and Kent DE
-
-Reuse the inspected SQLite projection. Defer Boericke prose.
-
-- Support flat paths without inventing parent rows. Preserve zero IDs, duplicate paths, chapter sentinels and raw links.
-- Join by dataset and rubric ID. Verify snapshot inventory and report orphan and repeated links separately.
-- Test punctuation and malformed paths with synthetic cases. Compare full-path and chapter-context planning for Publicum Sleep.
-- Use separate source scopes for EN and DE. Keep alignment and inferred corrections out of this change.
+Only revisit after concrete user need or measured limitation: concurrency, automatic retries, advanced rollback and correction workflows, remote glossary lifecycle, external semantic verification/repair, audit of existing translations, extended reporting and additional providers. Do not implement as part of MVP.
 
 ## Beyond M9
 
