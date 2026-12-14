@@ -90,6 +90,10 @@ class RunOrchestratorTest {
     private static final String USAGE_SNAPSHOT = "SELECT * FROM usage_event" + ORDER_BY_USAGE;
     private static final String SELECTION_SNAPSHOT = "SELECT * FROM active_translation" + ORDER_BY_SEQUENCE;
     private static final String ZERO_BALANCES = "0|0|0";
+    private static final String SETTLED_500_BALANCES = "0|500|0";
+    private static final String PENDING_STATE = "PENDING";
+    private static final String TRANSLATION_ATTEMPT_COUNT = "SELECT count(*) FROM translation_attempt";
+    private static final String ACCOUNTING_EVENT_COUNT = "SELECT count(*) FROM accounting_event";
     private static final String ZERO_HOLD_DATASET = "zero-hold";
     private static final String THREE_HUNDRED_MICRO_EUR = "EUR:0.000300";
     private static final String CONFLICT_REASON = "conflict";
@@ -280,7 +284,7 @@ class RunOrchestratorTest {
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("memory revision");
         assertThat(server.getAllServeEvents()).isEmpty();
         assertThat(rows("SELECT state FROM work_item WHERE run_id = " + started.runId()))
-                .containsExactly("PENDING");
+                .containsExactly(PENDING_STATE);
     }
 
     @Test
@@ -308,7 +312,7 @@ class RunOrchestratorTest {
                 .containsExactly("500");
         assertThat(rows("SELECT outstanding_minor || '|' || settled_minor || '|' || unresolved_minor"
                 + " FROM budget_ledger_projection WHERE reservation_id = '" + started.reservationId() + "'"))
-                .containsExactly("0|500|0");
+                .containsExactly(SETTLED_500_BALANCES);
         assertThat(rows("SELECT origin || '|' || quality || '|' || provider || '|' || model_type || '|' ||"
                 + " length(settings_fingerprint) FROM translation_candidate WHERE run_id = " + started.runId()))
                 .containsExactly("PROVIDER|MACHINE_TRANSLATED|deepl|quality_optimized|64");
@@ -333,9 +337,9 @@ class RunOrchestratorTest {
 
         assertThat(server.getAllServeEvents()).isEmpty();
         assertThat(rows("SELECT state FROM work_item WHERE run_id = " + started.runId()))
-                .containsExactly("PENDING");
-        assertThat(rows("SELECT count(*) FROM translation_attempt")).containsExactly("0");
-        assertThat(rows("SELECT count(*) FROM accounting_event")).containsExactly("0");
+                .containsExactly(PENDING_STATE);
+        assertThat(rows(TRANSLATION_ATTEMPT_COUNT)).containsExactly("0");
+        assertThat(rows(ACCOUNTING_EVENT_COUNT)).containsExactly("0");
         assertThat(rows("SELECT outstanding_minor || '|' || settled_minor FROM budget_ledger_projection"))
                 .containsExactly("0|0");
     }
@@ -538,8 +542,8 @@ class RunOrchestratorTest {
         assertThat(server.getAllServeEvents()).isEmpty();
         assertThat(rows("SELECT state || '|' || terminal_reason FROM work_item WHERE run_id = "
                 + started.runId())).containsExactly("FAILED|RESERVATION_EXHAUSTED");
-        assertThat(rows("SELECT count(*) FROM translation_attempt")).containsExactly("0");
-        assertThat(rows("SELECT count(*) FROM accounting_event")).containsExactly("0");
+        assertThat(rows(TRANSLATION_ATTEMPT_COUNT)).containsExactly("0");
+        assertThat(rows(ACCOUNTING_EVENT_COUNT)).containsExactly("0");
         assertThat(rows("SELECT outstanding_minor || '|' || settled_minor || '|' || unresolved_minor"
                 + " FROM budget_ledger_projection")).containsExactly(ZERO_BALANCES);
         assertThat(report.state()).isEqualTo(RunState.COMPLETED);
@@ -621,7 +625,7 @@ class RunOrchestratorTest {
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("simulated crash");
         assertThat(server.getAllServeEvents()).hasSize(1);
         assertThat(rows("SELECT state FROM work_item WHERE run_id = " + started.runId() + ORDER_BY_POSITION))
-                .containsExactly("SUCCEEDED", "PENDING");
+                .containsExactly("SUCCEEDED", PENDING_STATE);
 
         storage.clearFaults();
         ResumeService resume = new ResumeService(TestMemory.mutation(), TestMemory.STORAGE, orchestrator);
@@ -652,8 +656,8 @@ class RunOrchestratorTest {
 
         assertThatThrownBy(() -> orchestrator.execute(workspace, started.runId(), optIn(started)))
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("injected");
-        assertThat(rows("SELECT count(*) FROM translation_attempt")).containsExactly("0");
-        assertThat(rows("SELECT state FROM work_item WHERE run_id = " + started.runId())).containsExactly("PENDING");
+        assertThat(rows(TRANSLATION_ATTEMPT_COUNT)).containsExactly("0");
+        assertThat(rows("SELECT state FROM work_item WHERE run_id = " + started.runId())).containsExactly(PENDING_STATE);
 
         storage.clearFaults();
         ResumeService resume = new ResumeService(TestMemory.mutation(), TestMemory.STORAGE, orchestrator);
@@ -662,6 +666,41 @@ class RunOrchestratorTest {
         assertThat(report.state()).isEqualTo(RunState.COMPLETED);
         assertThat(server.getAllServeEvents()).hasSize(1);
         assertThat(rows("SELECT state FROM work_item WHERE run_id = " + started.runId())).containsExactly("SUCCEEDED");
+    }
+
+    @Test
+    void missingCredentialStopsPassWithoutSideEffectsAndResumesOnceAfterCorrection() throws IOException {
+        long planId = singleRowPlan("missing-credential");
+        stubSuccess();
+        credentials = new RecordingCredentials(false);
+        RunOrchestrator missing = orchestrator();
+        RunOrchestrator.Started started = missing.start(startRequest(planId));
+
+        assertThatThrownBy(() -> missing.execute(workspace, started.runId(), optIn(started)))
+                .isInstanceOf(InvalidRequest.class)
+                .hasMessageContaining("NO_CREDENTIAL")
+                .hasMessageContaining("resume");
+        assertThat(server.getAllServeEvents()).isEmpty();
+        assertThat(attemptStates(started.runId())).isEmpty();
+        assertThat(rows(ACCOUNTING_EVENT_COUNT)).containsExactly("0");
+        assertThat(ledgerBalances()).containsExactly(ZERO_BALANCES);
+        assertThat(workItemStates(started.runId())).containsExactly(PENDING_STATE);
+        assertThat(runState(started.runId())).isEqualTo(RunState.ACTIVE);
+
+        credentials = new RecordingCredentials(true);
+        RunOrchestrator corrected = orchestrator();
+        ResumeService resume = new ResumeService(TestMemory.mutation(), TestMemory.STORAGE, corrected);
+        RunOrchestrator.ExecutionReport report = resume.resume(workspace, started.runId(), optIn(started));
+
+        assertThat(report.state()).isEqualTo(RunState.COMPLETED);
+        assertThat(report.dispatched()).isEqualTo(1);
+        assertThat(report.succeeded()).isEqualTo(1);
+        assertThat(server.getAllServeEvents()).hasSize(1);
+        server.verify(1, postRequestedFor(urlEqualTo(TRANSLATE_URL)));
+        assertThat(workItemStates(started.runId())).containsExactly(SUCCEEDED_STATE);
+        assertThat(attemptStates(started.runId())).containsExactly(SUCCEEDED_STATE);
+        assertThat(ledgerBalances()).containsExactly(SETTLED_500_BALANCES);
+        assertThat(candidateCounts(started.runId())).containsExactly("1");
     }
 
     @Test
@@ -873,7 +912,7 @@ class RunOrchestratorTest {
         assertThatThrownBy(() -> orchestrator.execute(workspace, started.runId(), null))
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("simulated crash");
         assertThat(rows("SELECT state FROM work_item WHERE run_id = " + started.runId() + ORDER_BY_POSITION))
-                .containsExactly("SUCCEEDED", "PENDING");
+                .containsExactly("SUCCEEDED", PENDING_STATE);
 
         storage.clearFaults();
         ResumeService resume = new ResumeService(TestMemory.mutation(), TestMemory.STORAGE, orchestrator);
@@ -923,7 +962,7 @@ class RunOrchestratorTest {
         assertThat(rows("SELECT state || '|' || terminal_reason FROM work_item WHERE run_id = " + started.runId()))
                 .containsExactly("FAILED|IN_FLIGHT_RECOVERY");
         assertThat(rows("SELECT count(*) FROM translation_candidate")).containsExactly("0");
-        assertThat(rows("SELECT count(*) FROM accounting_event")).containsExactly("0");
+        assertThat(rows(ACCOUNTING_EVENT_COUNT)).containsExactly("0");
         assertThat(rows("SELECT state FROM translation_run WHERE run_id = " + started.runId()))
                 .containsExactly("COMPLETED");
     }
@@ -953,7 +992,7 @@ class RunOrchestratorTest {
                 .containsExactly("FAILED|GLOSSARY_NOT_VERIFIED");
         assertThat(rows("SELECT count(*) FROM translation_candidate")).containsExactly("0");
         assertThat(rows("SELECT count(*) FROM glossary_resolution")).containsExactly("0");
-        assertThat(rows("SELECT count(*) FROM translation_attempt")).containsExactly("0");
+        assertThat(rows(TRANSLATION_ATTEMPT_COUNT)).containsExactly("0");
         assertThat(rows("SELECT context_json || '|' || context_digest FROM translation_run WHERE run_id = "
                 + started.runId())).containsExactly(contextBefore);
     }

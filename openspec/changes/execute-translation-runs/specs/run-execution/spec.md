@@ -278,6 +278,11 @@ A run SHALL be owned by at most one executing process at a time. Mutating run co
 - **THEN** it exits with code 3, stating the workspace is in use
 - **AND** the first process's writes are unchanged
 
+#### Scenario: Missing credential before dispatch
+- **WHEN** the gate refuses a pending request solely for `NO_CREDENTIAL`
+- **THEN** the pass stops without a committed attempt, charge or transmission
+- **AND** the item stays `PENDING` for explicit resume with a credential and fresh opt-in
+
 ### Requirement: Mock resume and interrupted mock attempts
 Mock execution is local and SHALL NOT require an external opt-in or budget. Resume SHALL continue pending mock work without an opt-in. An interrupted mock attempt SHALL NOT be resent and SHALL recover terminally without leaving an unresolved financial state.
 

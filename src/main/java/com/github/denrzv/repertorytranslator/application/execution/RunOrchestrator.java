@@ -103,6 +103,7 @@ public final class RunOrchestrator {
     public static final String REASON_MEMORY_EVIDENCE_LANGUAGE_MISMATCH = "MEMORY_EVIDENCE_LANGUAGE_MISMATCH";
     public static final String REASON_MEMORY_EVIDENCE_FORM_CHANGED = "MEMORY_EVIDENCE_FORM_CHANGED";
     public static final String REASON_MEMORY_EVIDENCE_CAPPED = "MEMORY_EVIDENCE_CAPPED_BY_POLICY";
+    private static final String NO_CREDENTIAL_MESSAGE = "NO_CREDENTIAL: configure the provider credential and resume run ";
 
     /** The options of {@code run start}; {@code expectedPlanDigest} and {@code budget} may be null. */
     public record StartRequest(long planId, String expectedPlanDigest, ProviderName provider,
@@ -458,6 +459,9 @@ public final class RunOrchestrator {
             pre = storage.inExecutionTransaction(verified.workspace(), tx -> preDispatchBillable(tx, verified, workItem,
                     request, prepared, estimate, optIn, reservationId));
         } catch (GateRefused refused) {
+            if (refused.refusal().reasons().equals(List.of(RefusalReason.NO_CREDENTIAL))) {
+                throw new InvalidRequest(NO_CREDENTIAL_MESSAGE + verified.runId());
+            }
             recordRefusal(verified, workItem, refused.refusal().refusals());
             return Optional.empty();
         }
