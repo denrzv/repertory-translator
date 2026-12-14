@@ -145,6 +145,74 @@ class DeepLReplayTest {
                         .isEqualTo(OutcomeReason.PERMIT_ALREADY_USED));
     }
 
+    private com.github.denrzv.repertorytranslator.domain.provider.ConsumedPermit consume(Authorized authorized) {
+        com.github.denrzv.repertorytranslator.domain.provider.ConsumedPermit consumed = registry.consume(
+                authorized.permit()).consumed();
+        assertThat(consumed).isNotNull();
+        return consumed;
+    }
+
+    @Test
+    void consumedPermitReplayedDirectlyAgainstTheAdapter() {
+        stubs.server.stubFor(post(urlEqualTo(DeepLStubs.TRANSLATE)).willReturn(okJson(
+                "{\"translations\":[{\"text\":\"рано\",\"billed_characters\":5}]}")));
+        Authorized authorized = authorize();
+        var consumed = consume(authorized);
+
+        ProviderOutcome first = stubs.provider.send(authorized.prepared(), consumed);
+        ProviderOutcome.Failed second = failed(stubs.provider.send(authorized.prepared(), consumed));
+
+        assertThat(first).isInstanceOf(ProviderOutcome.Translated.class);
+        assertThat(second.kind()).isEqualTo(FailureKind.NOT_SENT);
+        assertThat(second.reason()).isEqualTo(OutcomeReason.PERMIT_ALREADY_USED);
+        stubs.server.verify(1, anyRequestedFor(anyUrl()));
+    }
+
+    @Test
+    void consumedPermitReplayedDirectlyAfterAnAmbiguousOutcome() {
+        stubs.server.stubFor(post(urlEqualTo(DeepLStubs.TRANSLATE)).willReturn(okJson("{\"translations\":[]}")
+                .withFixedDelay(3_000)));
+        Authorized authorized = authorize();
+        var consumed = consume(authorized);
+
+        ProviderOutcome.Failed first = failed(stubs.provider.send(authorized.prepared(), consumed));
+        ProviderOutcome.Failed second = failed(stubs.provider.send(authorized.prepared(), consumed));
+
+        assertThat(first.kind()).isEqualTo(FailureKind.AMBIGUOUS);
+        assertThat(second.kind()).isEqualTo(FailureKind.NOT_SENT);
+        assertThat(second.reason()).isEqualTo(OutcomeReason.PERMIT_ALREADY_USED);
+        stubs.server.verify(1, anyRequestedFor(anyUrl()));
+    }
+
+    @Test
+    void consumedPermitReplayedConcurrentlyAgainstTheAdapter() throws Exception {
+        stubs.server.stubFor(post(urlEqualTo(DeepLStubs.TRANSLATE)).willReturn(okJson(
+                "{\"translations\":[{\"text\":\"рано\",\"billed_characters\":5}]}")));
+        Authorized authorized = authorize();
+        var consumed = consume(authorized);
+        CountDownLatch start = new CountDownLatch(1);
+        List<Future<ProviderOutcome>> futures = new ArrayList<>();
+        List<ProviderOutcome> outcomes = new ArrayList<>();
+        try (ExecutorService pool = Executors.newFixedThreadPool(16)) {
+            for (int i = 0; i < 16; i++) {
+                futures.add(pool.submit(() -> {
+                    start.await();
+                    return stubs.provider.send(authorized.prepared(), consumed);
+                }));
+            }
+            start.countDown();
+            for (Future<ProviderOutcome> future : futures) {
+                outcomes.add(future.get());
+            }
+        }
+
+        stubs.server.verify(1, anyRequestedFor(anyUrl()));
+        assertThat(outcomes).filteredOn(o -> o instanceof ProviderOutcome.Translated).hasSize(1);
+        assertThat(outcomes).filteredOn(o -> o instanceof ProviderOutcome.Failed).hasSize(15)
+                .allSatisfy(o -> assertThat(((ProviderOutcome.Failed) o).reason())
+                        .isEqualTo(OutcomeReason.PERMIT_ALREADY_USED));
+    }
+
     @Test
     void lookupPermitUsedForCreation() {
         PlanDispatchContext glossaryPlan = Contexts.plan().role(ROLE).item(List.of("Sleep"), "early", List.of(),

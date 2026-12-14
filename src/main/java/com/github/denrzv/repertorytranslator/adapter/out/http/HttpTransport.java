@@ -34,8 +34,10 @@ import org.slf4j.LoggerFactory;
 
 /**
  * The hardened transport shared by the DeepL and OpenAI adapters (design D6). One {@link #exchange} transmits one
- * prepared request at most once, after checking, in this order: the permit binding, the destination, the JVM
- * transport properties; only then is the credential read. The client is HTTP/1.1 only, never follows redirects,
+ * prepared request at most once, after checking, in this order: the permit binding, the consumed permit's single
+ * transmission claim (so a consumed permit replayed directly against the adapter, sequentially or concurrently,
+ * never yields a second exchange), the destination, the JVM transport properties; only then is the credential
+ * read. The client is HTTP/1.1 only, never follows redirects,
  * uses no proxy, no authenticator and the default TLS context, and is built lazily at the first transmission. The
  * response is read through the JDK's limiting subscriber and the total deadline covers headers and body; at the
  * deadline the still-pending exchange is cancelled. Diagnostics name the request ID, status and reason only.
@@ -106,6 +108,9 @@ public final class HttpTransport implements AutoCloseable {
         }
         if (!permit.permit().covers(prepared, fingerprint)) {
             return Optional.of(OutcomeReason.PERMIT_BINDING_MISMATCH);
+        }
+        if (!permit.claimTransmission()) {
+            return Optional.of(OutcomeReason.PERMIT_ALREADY_USED);
         }
         if (!policy.allows(prepared.destination())) {
             return Optional.of(OutcomeReason.UNTRUSTED_DESTINATION);

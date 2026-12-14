@@ -103,6 +103,21 @@ class OpenAiProviderTest {
     }
 
     @Test
+    void consumedPermitAuthorizesOneExchange() {
+        reply(500, "{}");
+        PreparedRequest prepared = stubs.provider.prepare(OpenAiStubs.request("early"), null);
+        var consumed = TestPermits.consumed(prepared);
+
+        ProviderOutcome.Failed first = failed(stubs.provider.send(prepared, consumed));
+        ProviderOutcome.Failed replay = failed(stubs.provider.send(prepared, consumed));
+
+        assertThat(first.kind()).isNotEqualTo(FailureKind.NOT_SENT);
+        assertThat(replay.kind()).isEqualTo(FailureKind.NOT_SENT);
+        assertThat(replay.reason()).isEqualTo(OutcomeReason.PERMIT_ALREADY_USED);
+        stubs.server.verify(1, anyRequestedFor(anyUrl()));
+    }
+
+    @Test
     void optionalSettingsOnlyWhenConfigured() {
         try (OpenAiStubs configured = new OpenAiStubs(OpenAiStubs.settings("low", new BigDecimal("0.2")))) {
             JsonNode body = MAPPER.readTree(configured.provider.prepare(OpenAiStubs.request("early"), null).body());
