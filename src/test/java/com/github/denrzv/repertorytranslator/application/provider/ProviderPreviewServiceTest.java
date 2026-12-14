@@ -1,0 +1,181 @@
+package com.github.denrzv.repertorytranslator.application.provider;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import com.github.denrzv.repertorytranslator.adapter.out.deepl.DeepLProvider;
+import com.github.denrzv.repertorytranslator.adapter.out.filesystem.JsonProfileReader;
+import com.github.denrzv.repertorytranslator.adapter.out.http.OfficialDestinations;
+import com.github.denrzv.repertorytranslator.adapter.out.mock.MockProvider;
+import com.github.denrzv.repertorytranslator.adapter.out.openai.OpenAiProvider;
+import com.github.denrzv.repertorytranslator.application.importing.ImportRequest;
+import com.github.denrzv.repertorytranslator.application.importing.InvalidRequest;
+import com.github.denrzv.repertorytranslator.domain.provider.DeepLSettings;
+import com.github.denrzv.repertorytranslator.domain.provider.DispatchSettings;
+import com.github.denrzv.repertorytranslator.domain.provider.GateRefusal.Refusal;
+import com.github.denrzv.repertorytranslator.domain.provider.OpenAiSettings;
+import com.github.denrzv.repertorytranslator.domain.provider.ProviderName;
+import com.github.denrzv.repertorytranslator.domain.provider.ProviderSettingsFile;
+import com.github.denrzv.repertorytranslator.domain.provider.RefusalReason;
+import com.github.denrzv.repertorytranslator.domain.provider.RequestItem;
+import com.github.denrzv.repertorytranslator.domain.source.RightsDecision;
+import com.github.denrzv.repertorytranslator.support.ProviderPlans;
+import com.github.denrzv.repertorytranslator.support.RecordingCredentials;
+import com.github.denrzv.repertorytranslator.support.TestImports;
+import com.github.denrzv.repertorytranslator.support.TestMemory;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Clock;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+/** Task 8.2: provider previews over synthetic plans, read-only and without sending. */
+class ProviderPreviewServiceTest {
+
+    static final ProviderSettingsFile SETTINGS = new ProviderSettingsFile(DispatchSettings.DEFAULT, null,
+            new DeepLSettings(DeepLSettings.Plan.PRO, "quality_optimized", 50, 131_072, true, 3, 10, 30, 60,
+                    1_048_576),
+            new OpenAiSettings("example-model", 2000, 50, 200_000, 50L, null, null, null, 10, 120, 180, 1_048_576));
+    private static final String SIBLINGS = "preview-siblings";
+
+    @TempDir
+    Path workspace;
+    @TempDir
+    Path files;
+
+    private final RecordingCredentials credentials = new RecordingCredentials();
+
+    /** Real adapters whose send is never reached; a credential read is recorded. */
+    private final ProviderFactory factory = (name, settings) -> switch (name) {
+        case MOCK -> new MockProvider(settings.dispatch());
+        case DEEPL -> new DeepLProvider(settings.deepl(), settings.dispatch(), new OfficialDestinations(),
+                credentials, Clock.systemUTC());
+        case OPENAI -> new OpenAiProvider(settings.openai(), settings.dispatch(), new OfficialDestinations(),
+                credentials, Clock.systemUTC());
+    };
+
+    private final ProviderPreviewService service = new ProviderPreviewService(TestMemory.STORAGE,
+            new PlanContextLoader(new JsonProfileReader()), factory);
+
+    private ProviderPreview preview(long planId, ProviderName provider, boolean payload) {
+        return service.preview(new ProviderPreviewService.Request(planId, provider,
+                provider == ProviderName.MOCK ? null : SETTINGS, payload, workspace));
+    }
+
+    @Test
+    void previewOfAnUnpermittedPlan() {
+        ProviderPlans.importTree(workspace);
+        ProviderPlans.Stored plan = ProviderPlans.create(ProviderPlans.DATASET, workspace,
+                ProviderPlans.EXAMPLE_PROFILE);
+
+        ProviderPreview preview = preview(plan.planId(), ProviderName.DEEPL, false);
+
+        assertThat(preview.externalProcessing()).isEqualTo(RightsDecision.UNKNOWN);
+        assertThat(preview.eligibleRequests()).isZero();
+        assertThat(preview.requests()).isEmpty();
+        assertThat(preview.notBuilt()).isNotEmpty().allSatisfy(n -> assertThat(n.reason())
+                .isEqualTo(RefusalReason.EXTERNAL_PROCESSING_NOT_PERMITTED.name()));
+        assertThat(preview.planProblems()).extracting(Refusal::reason)
+                .containsExactly(RefusalReason.EXTERNAL_PROCESSING_NOT_PERMITTED);
+        assertThat(credentials.reads()).isZero();
+    }
+
+    @Test
+    void priceRoleForAnotherProvider() {
+        ProviderPlans.importTree(workspace, ProviderPlans.PERMITTED);
+        ProviderPlans.Stored plan = ProviderPlans.create(ProviderPlans.DATASET, workspace,
+                ProviderPlans.EXAMPLE_PROFILE);
+
+        ProviderPreview preview = preview(plan.planId(), ProviderName.DEEPL, false);
+
+        assertThat(preview.eligibleRequests()).isEqualTo(preview.requests().size()).isPositive();
+        assertThat(preview.requests()).allSatisfy(r -> {
+            assertThat(r.estimate()).isNull();
+            assertThat(r.costRefusals()).anySatisfy(c -> {
+                assertThat(c.reason()).isEqualTo(RefusalReason.PRICE_PROFILE_MISMATCH);
+                assertThat(c.detail()).contains("provider");
+            });
+            assertThat(r.payload()).isNull();
+        });
+    }
+
+    @Test
+    void matchingPriceRoleGivesEstimates() throws IOException {
+        Path profile = files.resolve("deepl-profile.json");
+        Files.writeString(profile, Files.readString(ProviderPlans.EXAMPLE_PROFILE)
+                .replace("\"example-mt\"", "\"deepl\"").replace("\"example-mt-model\"", "\"quality_optimized\""));
+        ProviderPlans.importTree(workspace, ProviderPlans.PERMITTED);
+        ProviderPlans.Stored plan = ProviderPlans.create(ProviderPlans.DATASET, workspace, profile);
+
+        ProviderPreview preview = preview(plan.planId(), ProviderName.DEEPL, false);
+
+        assertThat(preview.requests()).isNotEmpty().allSatisfy(r -> {
+            assertThat(r.costRefusals()).isEmpty();
+            assertThat(r.estimate().amount().currency()).isEqualTo("EUR");
+            assertThat(r.estimate().assumptions()).contains(ReservationEstimate.DEEPL_CHARACTERS);
+        });
+    }
+
+    @Test
+    void previewOfARequestWithGlossaryEntries() {
+        ProviderPlans.importTree(workspace, ProviderPlans.PERMITTED);
+        ProviderPlans.approve(workspace, "stitching pain", "колющая боль");
+        ProviderPlans.approve(workspace, "night", "ночью");
+        ProviderPlans.Stored plan = ProviderPlans.create(ProviderPlans.DATASET, workspace, null);
+
+        ProviderPreview preview = preview(plan.planId(), ProviderName.DEEPL, false);
+
+        List<ProviderPreview.Glossary> glossaries = preview.requests().stream().map(ProviderPreview.Request::glossary)
+                .filter(g -> g != null && g.entries() == 2).toList();
+        assertThat(glossaries).hasSize(1).first().satisfies(g -> {
+            assertThat(g.status()).isEqualTo(ProviderPreview.UNRESOLVED);
+            assertThat(g.contentDigest()).hasSize(64);
+            assertThat(g.derivedName()).startsWith("repertory-");
+        });
+        assertThat(credentials.reads()).as("no credential read, so no connection").isZero();
+    }
+
+    @Test
+    void deeplPreviewOfSiblingsWithHints() {
+        TestMemory.importMemoryFixture("mem-a", workspace, ProviderPlans.PERMITTED, "cross-dataset-reuse=permitted");
+        TestMemory.build("mem-a", workspace);
+        TestImports.importService().importSnapshot(new ImportRequest("jsonl", SIBLINGS,
+                Path.of("src/test/resources/providers/" + SIBLINGS + ".jsonl"), workspace, null, null,
+                List.of(ProviderPlans.PERMITTED)));
+        ProviderPlans.Stored plan = ProviderPlans.create(SIBLINGS, workspace, null);
+
+        ProviderPreview deepl = preview(plan.planId(), ProviderName.DEEPL, false);
+        ProviderPreview openAi = preview(plan.planId(), ProviderName.OPENAI, true);
+
+        assertThat(deepl.requests()).singleElement().satisfies(r -> {
+            assertThat(r.texts()).isEqualTo(3);
+            assertThat(r.gaps()).singleElement().satisfies(g -> {
+                assertThat(g.gap()).isEqualTo(RequestItem.HINTS_NOT_SUPPORTED);
+                assertThat(g.count()).isEqualTo(1);
+            });
+        });
+        assertThat(openAi.requests()).singleElement().satisfies(r -> {
+            assertThat(r.gaps()).isEmpty();
+            assertThat(r.payload()).contains("беспокойный", "restless");
+        });
+    }
+
+    @Test
+    void mockNeedsNoSettingsOthersDoAndUnknownPlan() {
+        ProviderPlans.importTree(workspace, ProviderPlans.PERMITTED);
+        ProviderPlans.Stored plan = ProviderPlans.create(ProviderPlans.DATASET, workspace, null);
+
+        ProviderPreview mock = preview(plan.planId(), ProviderName.MOCK, false);
+        assertThat(mock.requests()).isNotEmpty().allSatisfy(r -> {
+            assertThat(r.estimate()).isNull();
+            assertThat(r.costRefusals()).isEmpty();
+        });
+        assertThatThrownBy(() -> service.preview(new ProviderPreviewService.Request(plan.planId(),
+                ProviderName.OPENAI, null, false, workspace))).isInstanceOf(InvalidRequest.class)
+                .hasMessageContaining("--settings");
+        assertThatThrownBy(() -> preview(99, ProviderName.MOCK, false)).isInstanceOf(InvalidRequest.class)
+                .hasMessageContaining("unknown plan 99");
+    }
+}

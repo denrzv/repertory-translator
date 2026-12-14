@@ -6,18 +6,20 @@ import com.github.denrzv.repertorytranslator.adapter.out.http.OfficialDestinatio
 import com.github.denrzv.repertorytranslator.adapter.out.http.TransportLimits;
 import com.github.denrzv.repertorytranslator.application.provider.CredentialSource;
 import com.github.denrzv.repertorytranslator.application.provider.DestinationPolicy;
+import com.github.denrzv.repertorytranslator.application.provider.ProviderCatalog;
 import com.github.denrzv.repertorytranslator.application.provider.TranslationProvider;
 import com.github.denrzv.repertorytranslator.domain.planning.Strategy;
 import com.github.denrzv.repertorytranslator.domain.provider.ConsumedPermit;
 import com.github.denrzv.repertorytranslator.domain.provider.DeepLSettings;
 import com.github.denrzv.repertorytranslator.domain.provider.Destination;
-import com.github.denrzv.repertorytranslator.domain.provider.FailureKind;
 import com.github.denrzv.repertorytranslator.domain.provider.DispatchSettings;
+import com.github.denrzv.repertorytranslator.domain.provider.FailureKind;
 import com.github.denrzv.repertorytranslator.domain.provider.GlossaryEntrySet;
 import com.github.denrzv.repertorytranslator.domain.provider.Operation;
 import com.github.denrzv.repertorytranslator.domain.provider.OutcomeReason;
 import com.github.denrzv.repertorytranslator.domain.provider.PreparedRequest;
 import com.github.denrzv.repertorytranslator.domain.provider.ProviderContract;
+import com.github.denrzv.repertorytranslator.domain.provider.ProviderName;
 import com.github.denrzv.repertorytranslator.domain.provider.ProviderOutcome;
 import com.github.denrzv.repertorytranslator.domain.provider.ProviderRequest;
 import com.github.denrzv.repertorytranslator.domain.provider.ProviderSettings;
@@ -222,5 +224,18 @@ public final class DeepLProvider implements TranslationProvider {
             root.put("glossary_id", glossary.glossaryId());
         }
         return mapper.writeValueAsBytes(root);
+    }
+
+    /** The catalog entry: both plan hosts, items grouped by context and glossary entry set, no hint channel. */
+    public static ProviderCatalog.Entry catalogEntry() {
+        List<String> destinations = new ArrayList<>();
+        for (String host : List.of(DeepLSettings.PRO_HOST, DeepLSettings.FREE_HOST)) {
+            destinations.add("https://" + host + OfficialDestinations.TRANSLATE_PATH);
+            destinations.add("https://" + host + OfficialDestinations.GLOSSARIES_PATH);
+        }
+        return new ProviderCatalog.Entry(ProviderName.DEEPL,
+                CONTRACT_VERSION, VERIFIED_ON, List.of(CONTRACT_VERSION, CONTEXT_RULE, GlossaryEntrySet.VERSION),
+                destinations, null, "items sharing one ancestor context and one glossary entry set, positional",
+                false, true, DeepLSettings.MAX_TEXTS, DeepLSettings.MAX_BYTES);
     }
 }

@@ -6,6 +6,7 @@ import com.github.denrzv.repertorytranslator.adapter.out.http.OfficialDestinatio
 import com.github.denrzv.repertorytranslator.adapter.out.http.TransportLimits;
 import com.github.denrzv.repertorytranslator.application.provider.CredentialSource;
 import com.github.denrzv.repertorytranslator.application.provider.DestinationPolicy;
+import com.github.denrzv.repertorytranslator.application.provider.ProviderCatalog;
 import com.github.denrzv.repertorytranslator.application.provider.TranslationProvider;
 import com.github.denrzv.repertorytranslator.domain.planning.EffectiveInput;
 import com.github.denrzv.repertorytranslator.domain.provider.ConsumedPermit;
@@ -16,6 +17,7 @@ import com.github.denrzv.repertorytranslator.domain.provider.OpenAiSettings;
 import com.github.denrzv.repertorytranslator.domain.provider.Operation;
 import com.github.denrzv.repertorytranslator.domain.provider.PreparedRequest;
 import com.github.denrzv.repertorytranslator.domain.provider.ProviderContract;
+import com.github.denrzv.repertorytranslator.domain.provider.ProviderName;
 import com.github.denrzv.repertorytranslator.domain.provider.ProviderOutcome;
 import com.github.denrzv.repertorytranslator.domain.provider.ProviderRequest;
 import com.github.denrzv.repertorytranslator.domain.provider.ProviderSettings;
@@ -199,5 +201,14 @@ public final class OpenAiProvider implements TranslationProvider {
         }
         schema.put("additionalProperties", false);
         return text;
+    }
+
+    /** The catalog entry: the Responses endpoint, any items keyed by a strict schema, with OpenAI's retention. */
+    public static ProviderCatalog.Entry catalogEntry() {
+        return new ProviderCatalog.Entry(ProviderName.OPENAI,
+                CONTRACT_VERSION, VERIFIED_ON, List.of(CONTRACT_VERSION, PROMPT_VERSION),
+                List.of("https://" + OpenAiSettings.HOST + OfficialDestinations.RESPONSES_PATH),
+                ProviderCatalog.OPENAI_RETENTION, "any items per request, keyed by a strict JSON schema", true,
+                true, OpenAiSettings.MAX_ITEMS, OpenAiSettings.MAX_BYTES);
     }
 }

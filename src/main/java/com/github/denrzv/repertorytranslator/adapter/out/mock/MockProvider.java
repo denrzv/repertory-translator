@@ -1,5 +1,6 @@
 package com.github.denrzv.repertorytranslator.adapter.out.mock;
 
+import com.github.denrzv.repertorytranslator.application.provider.ProviderCatalog;
 import com.github.denrzv.repertorytranslator.application.provider.TranslationProvider;
 import com.github.denrzv.repertorytranslator.domain.provider.ConsumedPermit;
 import com.github.denrzv.repertorytranslator.domain.provider.Destination;
@@ -10,6 +11,7 @@ import com.github.denrzv.repertorytranslator.domain.provider.Operation;
 import com.github.denrzv.repertorytranslator.domain.provider.OutcomeReason;
 import com.github.denrzv.repertorytranslator.domain.provider.PreparedRequest;
 import com.github.denrzv.repertorytranslator.domain.provider.ProviderContract;
+import com.github.denrzv.repertorytranslator.domain.provider.ProviderName;
 import com.github.denrzv.repertorytranslator.domain.provider.ProviderOutcome;
 import com.github.denrzv.repertorytranslator.domain.provider.ProviderRequest;
 import com.github.denrzv.repertorytranslator.domain.provider.ProviderSettings;
@@ -178,5 +180,12 @@ public final class MockProvider implements TranslationProvider {
             item.context().forEach(context::add);
         }
         return Objects.requireNonNull(mapper.writeValueAsBytes(root));
+    }
+
+    /** The catalog entry: local only, any items keyed, hints and glossary entries accepted as data. */
+    public static ProviderCatalog.Entry catalogEntry() {
+        return new ProviderCatalog.Entry(ProviderName.MOCK,
+                CONTRACT_VERSION, VERIFIED_ON, List.of(CONTRACT_VERSION), List.of(), null,
+                "any items per request, keyed", true, true, MockSettings.MAX_ITEMS, MockSettings.MAX_BYTES);
     }
 }

@@ -170,8 +170,8 @@
 
 ## 8. Settings, catalog and CLI
 
-- [ ] 8.1 Add `adapter.out.filesystem.JsonProviderSettingsReader` (`repertory-provider-settings` v1, strict parsing, 1 MiB cap, credential-named fields rejected without echo, `baseUrl` rejected as unknown) and `adapter.out.environment` credential lookup. Verify with unit tests for "Credential in a settings file", "Base URL in settings", unknown fields, duplicates, a byte-order mark, wrong types and the size cap.
-- [ ] 8.2 Add `ProviderCatalog` and `ProviderPreviewService`.
+- [x] 8.1 Add `adapter.out.filesystem.JsonProviderSettingsReader` (`repertory-provider-settings` v1, strict parsing, 1 MiB cap, credential-named fields rejected without echo, `baseUrl` rejected as unknown) and `adapter.out.environment` credential lookup. Verify with unit tests for "Credential in a settings file", "Base URL in settings", unknown fields, duplicates, a byte-order mark, wrong types and the size cap.
+- [x] 8.2 Add `ProviderCatalog` and `ProviderPreviewService`.
   - `ProviderCatalog` holds, per provider, the contract version, the verified date `2026-12-13`, rule versions, official destinations, the OpenAI retention statement, and grouping and limit capabilities.
   - `ProviderPreviewService` uses a read-only workspace and runs `RequestBuilder` and `prepare` without `send`. It applies D9 conditions 2–3 and the price-role check, and reports the recorded right and eligible request count, capability gaps, `UNRESOLVED` glossaries with no lookup, and per-request reservation estimates or `PRICE_PROFILE_MISMATCH`.
 
