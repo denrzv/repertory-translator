@@ -22,9 +22,11 @@ import com.github.denrzv.repertorytranslator.application.planning.PlanRequest;
 import com.github.denrzv.repertorytranslator.application.planning.PlanService;
 import com.github.denrzv.repertorytranslator.application.provider.ProviderFactory;
 import com.github.denrzv.repertorytranslator.application.provider.TranslationProvider;
+import com.github.denrzv.repertorytranslator.domain.execution.Attempt;
 import com.github.denrzv.repertorytranslator.domain.execution.AttemptRef;
 import com.github.denrzv.repertorytranslator.domain.execution.AttemptState;
 import com.github.denrzv.repertorytranslator.domain.execution.RunState;
+import com.github.denrzv.repertorytranslator.domain.execution.WorkItem;
 import com.github.denrzv.repertorytranslator.domain.execution.WorkItemState;
 import com.github.denrzv.repertorytranslator.domain.provider.ConsumedPermit;
 import com.github.denrzv.repertorytranslator.domain.provider.DeepLSettings;
@@ -53,8 +55,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.SQLException;
 import java.time.Clock;
+import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Optional;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -493,6 +498,45 @@ class RunOrchestratorTest {
     }
 
     @Test
+    void executionReusesVerifiedContextAndDoesNotScanWorkItemsPerResponse() throws IOException {
+        List<String> rows = new ArrayList<>();
+        rows.add(row("many", "root", "1", null, "Root"));
+        for (int i = 1; i < 120; i++) {
+            rows.add(row("many", "r" + i, Integer.toString(i + 1), "1", "label " + i));
+        }
+        long planId = importAndPlan("many", rows.toArray(String[]::new));
+        CountingRunStorage runStorage = new CountingRunStorage(TestMemory.STORAGE);
+        AtomicInteger providerCreates = new AtomicInteger();
+        ProviderFactory baseFactory = factory();
+        ProviderFactory countingFactory = (name, settings) -> {
+            providerCreates.incrementAndGet();
+            return baseFactory.create(name, settings);
+        };
+        CountingExecutionStorage executionStorage = new CountingExecutionStorage(TestMemory.STORAGE);
+        RunOrchestrator orchestrator = new RunOrchestrator(executionStorage, runStorage, TestMemory.STORAGE,
+                countingFactory, new JsonProfileReader(), new JsonProviderSettingsReader(),
+                new JsonExecutionContextCodec(), credentials, TestImports.CLOCK);
+        RunOrchestrator.Started started = orchestrator.start(new RunOrchestrator.StartRequest(planId, null,
+                ProviderName.MOCK, null, null, workspace));
+        runStorage.loads = 0;
+        providerCreates.set(0);
+        executionStorage.reset();
+        OptIn optIn = new OptIn(ProviderName.MOCK, started.planId(), started.planDigest(),
+                EnumSet.of(Operation.TRANSLATE));
+
+        RunOrchestrator.ExecutionReport report = orchestrator.execute(workspace, started.runId(), optIn);
+
+        assertThat(report.state()).isEqualTo(RunState.COMPLETED);
+        assertThat(report.dispatched()).isEqualTo(3);
+        assertThat(runStorage.loads).as("context loaded once for the session and once for the final state")
+                .isLessThanOrEqualTo(2);
+        assertThat(providerCreates.get()).as("provider built once for the session verification").isLessThanOrEqualTo(2);
+        assertThat(executionStorage.fullWorkItemScans).as("no full work-item scan after a response").isZero();
+        assertThat(executionStorage.pendingWorkItemQueries).isEqualTo(1);
+        assertThat(executionStorage.individualWorkItemReads).isEqualTo(3);
+    }
+
+    @Test
     void mockDispatchRecordsMockCandidateWithoutExternalRequest() throws IOException {
         long planId = singleRowPlan("mock");
         RunOrchestrator orchestrator = orchestrator();
@@ -509,6 +553,172 @@ class RunOrchestratorTest {
                 + " WHERE run_id = " + started.runId())).containsExactly("MOCK|MACHINE_TRANSLATED|mock");
         assertThat(rows("SELECT outstanding_minor || '|' || settled_minor || '|' || unresolved_minor"
                 + " FROM budget_ledger_projection")).containsExactly("0|0|0");
+    }
+
+    /** Counts run loads through the run storage. */
+    private static final class CountingRunStorage implements RunStorage {
+
+        private final RunStorage delegate;
+        private int loads;
+
+        CountingRunStorage(RunStorage delegate) {
+            this.delegate = delegate;
+        }
+
+        @Override
+        public RunRepository openRunForWrite(Path workspace) {
+            RunRepository runs = delegate.openRunForWrite(workspace);
+            return new RunRepository() {
+                @Override
+                public int recoverAbandonedWork() {
+                    return runs.recoverAbandonedWork();
+                }
+
+                @Override
+                public long stage(com.github.denrzv.repertorytranslator.domain.execution.Run run,
+                        com.github.denrzv.repertorytranslator.domain.execution.ExecutionContext context) {
+                    return runs.stage(run, context);
+                }
+
+                @Override
+                public void writeWorkItems(long runId, List<WorkItem> items) {
+                    runs.writeWorkItems(runId, items);
+                }
+
+                @Override
+                public void publish(long runId) {
+                    runs.publish(runId);
+                }
+
+                @Override
+                public Optional<StoredRun> load(long runId) {
+                    loads++;
+                    return runs.load(runId);
+                }
+
+                @Override
+                public void close() {
+                    runs.close();
+                }
+            };
+        }
+    }
+
+    /** Counts work-item repository calls inside execution transactions. */
+    private static final class CountingExecutionStorage implements ExecutionStorage {
+
+        private final ExecutionStorage delegate;
+        private int fullWorkItemScans;
+        private int pendingWorkItemQueries;
+        private int individualWorkItemReads;
+
+        CountingExecutionStorage(ExecutionStorage delegate) {
+            this.delegate = delegate;
+        }
+
+        void reset() {
+            fullWorkItemScans = 0;
+            pendingWorkItemQueries = 0;
+            individualWorkItemReads = 0;
+        }
+
+        @Override
+        public <T> T inExecutionTransaction(Path workspace, Transaction<T> work) {
+            return delegate.inExecutionTransaction(workspace, tx -> work.run(new ExecutionTransaction() {
+                @Override
+                public com.github.denrzv.repertorytranslator.application.accounting.ReservationLedger ledger() {
+                    return tx.ledger();
+                }
+
+                @Override
+                public RunTransactionRepository runs() {
+                    return new CountingRuns(tx.runs());
+                }
+
+                @Override
+                public CandidateRepository candidates() {
+                    return tx.candidates();
+                }
+            }));
+        }
+
+        private final class CountingRuns implements RunTransactionRepository {
+
+            private final RunTransactionRepository delegate;
+
+            CountingRuns(RunTransactionRepository delegate) {
+                this.delegate = delegate;
+            }
+
+            @Override
+            public void publish(long runId, List<WorkItem> expectedItems) {
+                delegate.publish(runId, expectedItems);
+            }
+
+            @Override
+            public int nextAttemptSequence(long runId, int position, Operation operation) {
+                return delegate.nextAttemptSequence(runId, position, operation);
+            }
+
+            @Override
+            public void insertAttempt(AttemptRef ref, Attempt attempt) {
+                delegate.insertAttempt(ref, attempt);
+            }
+
+            @Override
+            public Optional<StoredAttempt> attempt(AttemptRef ref) {
+                return delegate.attempt(ref);
+            }
+
+            @Override
+            public void recordAttemptOutcome(AttemptRef ref, AttemptOutcome outcome) {
+                delegate.recordAttemptOutcome(ref, outcome);
+            }
+
+            @Override
+            public void transitionWorkItem(long runId, int position, WorkItemState expectedFrom, WorkItemState to,
+                    String terminalReason) {
+                delegate.transitionWorkItem(runId, position, expectedFrom, to, terminalReason);
+            }
+
+            @Override
+            public List<WorkItem> workItems(long runId) {
+                fullWorkItemScans++;
+                return delegate.workItems(runId);
+            }
+
+            @Override
+            public Optional<WorkItem> workItem(long runId, int position) {
+                individualWorkItemReads++;
+                return delegate.workItem(runId, position);
+            }
+
+            @Override
+            public List<WorkItem> pendingDispatchWorkItems(long runId) {
+                pendingWorkItemQueries++;
+                return delegate.pendingDispatchWorkItems(runId);
+            }
+
+            @Override
+            public boolean hasUnresolvedWorkItem(long runId) {
+                return delegate.hasUnresolvedWorkItem(runId);
+            }
+
+            @Override
+            public boolean hasNonTerminalWorkItem(long runId) {
+                return delegate.hasNonTerminalWorkItem(runId);
+            }
+
+            @Override
+            public void updateRunState(long runId, RunState state) {
+                delegate.updateRunState(runId, state);
+            }
+
+            @Override
+            public long snapshotId(String snapshotRef) {
+                return delegate.snapshotId(snapshotRef);
+            }
+        }
     }
 
     private static final class Observation {

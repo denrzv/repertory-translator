@@ -3,7 +3,7 @@
 ## MODIFIED Requirements
 
 ### Requirement: Shared mutation lifecycle
-Every mutating command (`import`, `memory build`, `memory import`, `memory evidence`, `memory policy set`, `glossary approve`, `glossary retire`, `plan create`, `run start`, `run resume`, `run reconcile`, `run rollback`) SHALL: check input and output paths; acquire the workspace lock; create or open the workspace where allowed; check and apply migrations; recover abandoned work; perform its writes; and publish in one final short transaction. Nothing SHALL be written before the lock is held.
+Every mutating command (`import`, `memory build`, `memory import`, `memory evidence`, `memory policy set`, `glossary approve`, `glossary retire`, `plan create`, `run start`, `run resume`, `run reconcile`) SHALL: check input and output paths; acquire the workspace lock; create or open the workspace where allowed; check and apply migrations; recover abandoned work; perform its writes; and publish in one final short transaction. Nothing SHALL be written before the lock is held.
 
 #### Scenario: Locked workspace refused by every mutating command
 - **GIVEN** a separate process holding the workspace lock
@@ -58,3 +58,18 @@ Run creation SHALL stage the run and its work items, verify complete staged work
 - **WHEN** the request is in flight
 - **THEN** no workspace transaction is open
 - **AND** the pre-dispatch attempt was committed before the send, while the outcome, candidate and usage writes commit only after the response arrives
+
+### Requirement: Indexed execution reads and additive indexes
+Execution storage SHALL provide indexed reads by work-item identity, pending dispatch work items and run state, plus run-and-row-scoped selection-history reads, instead of loading all work items or scanning growing history after each response. Schema migration `V006__execution_indexes.sql` SHALL add only additive indexes for these queries without changing existing tables, rows or triggers.
+
+#### Scenario: Indexed work-item state and pending queries
+- **GIVEN** a migrated M5 workspace
+- **WHEN** pending dispatch work items or work-item state existence is queried
+- **THEN** the query plan uses the indexed work-item state index
+- **AND** only the requested or matching rows are returned
+
+#### Scenario: Run-scoped selection history lookup
+- **GIVEN** a row with a long active-translation history across earlier runs
+- **WHEN** selection duplicate detection runs for a new run
+- **THEN** it is scoped by run and row through the selection-history index
+- **AND** the next selection sequence reads at most one row

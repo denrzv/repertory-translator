@@ -6,7 +6,6 @@ import com.github.denrzv.repertorytranslator.application.memory.SourceRow;
 import com.github.denrzv.repertorytranslator.application.planning.ProfileReader;
 import com.github.denrzv.repertorytranslator.domain.estimate.EstimateProfile;
 import com.github.denrzv.repertorytranslator.domain.estimate.RoleName;
-import com.github.denrzv.repertorytranslator.domain.glossary.GlossaryEntry;
 import com.github.denrzv.repertorytranslator.domain.memory.MatchResult;
 import com.github.denrzv.repertorytranslator.domain.memory.ReuseDecision;
 import com.github.denrzv.repertorytranslator.domain.planning.DispatchEligibility;
@@ -62,10 +61,9 @@ public final class PlanContextLoader {
         RightsDecision right = queries.publishedSnapshot(SnapshotRef.parse(plan.snapshotRef()))
                 .map(SnapshotInfo::registration).map(r -> r.rights().externalProcessing())
                 .orElse(RightsDecision.UNKNOWN);
-        List<DispatchItem> items = queries.providerItems(plan.planId());
-        int version = queries.glossaryVersion();
-        Set<String> approved = queries.glossaryEntries(version).stream().filter(e -> e.activeAt(version))
-                .map(GlossaryEntry::entryId).collect(Collectors.toSet());
+        List<DispatchItem> items = requested == null ? queries.providerItems(plan.planId())
+                : queries.providerItems(plan.planId(), requested);
+        Set<String> approved = approvedEntries(queries, items);
         Map<Integer, List<Refusal>> hints = hintProblems(queries, plan, right, items, requested);
         List<PlanDispatchContext.ContextItem> context = new ArrayList<>(items.size());
         for (DispatchItem item : items) {
@@ -73,6 +71,15 @@ public final class PlanContextLoader {
                     hints.getOrDefault(item.position(), List.of())));
         }
         return new PlanDispatchContext(plan, right, role(plan), context);
+    }
+
+    private static Set<String> approvedEntries(ProviderQueries queries, List<DispatchItem> items) {
+        Set<String> referenced = items.stream().flatMap(item -> item.input().glossary().stream())
+                .map(EffectiveInput.Term::entryId).collect(Collectors.toCollection(java.util.LinkedHashSet::new));
+        if (referenced.isEmpty()) {
+            return Set.of();
+        }
+        return queries.activeGlossaryEntries(queries.glossaryVersion(), referenced);
     }
 
     private EstimateProfile.Role role(DispatchPlan plan) {

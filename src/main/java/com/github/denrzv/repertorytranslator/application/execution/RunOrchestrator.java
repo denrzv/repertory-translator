@@ -38,7 +38,6 @@ import com.github.denrzv.repertorytranslator.domain.execution.Run;
 import com.github.denrzv.repertorytranslator.domain.execution.RunState;
 import com.github.denrzv.repertorytranslator.domain.execution.TranslationCandidate;
 import com.github.denrzv.repertorytranslator.domain.execution.WorkItem;
-import com.github.denrzv.repertorytranslator.domain.execution.WorkItemKind;
 import com.github.denrzv.repertorytranslator.domain.execution.WorkItemState;
 import com.github.denrzv.repertorytranslator.domain.planning.DispatchEligibility;
 import com.github.denrzv.repertorytranslator.domain.planning.Route;
@@ -252,14 +251,13 @@ public final class RunOrchestrator {
     /** Processes the run's pending DISPATCH work items in plan order, one operation at a time. */
     public ExecutionReport execute(Path workspace, long runId, OptIn optIn) {
         Verified verified = loadVerified(workspace, runId);
-        List<WorkItem> workItems = storage.inExecutionTransaction(workspace, tx -> tx.runs().workItems(runId));
+        List<WorkItem> workItems = storage.inExecutionTransaction(workspace,
+                tx -> tx.runs().pendingDispatchWorkItems(runId));
         List<OutcomeReport> outcomes = new ArrayList<>();
         for (WorkItem workItem : workItems) {
-            if (workItem.kind() == WorkItemKind.DISPATCH && workItem.state() == WorkItemState.PENDING) {
-                Optional<Dispatched> dispatched = dispatchOne(verified, workItem, optIn);
-                if (dispatched.isPresent()) {
-                    outcomes.add(persistOutcome(workspace, dispatched.get().ref(), dispatched.get().outcome()));
-                }
+            Optional<Dispatched> dispatched = dispatchOne(verified, workItem, optIn);
+            if (dispatched.isPresent()) {
+                outcomes.add(persistOutcome(verified, dispatched.get().ref(), dispatched.get().outcome()));
             }
         }
         RunState state = readRun(workspace, runId).state();
@@ -373,13 +371,11 @@ public final class RunOrchestrator {
     }
 
     private RunState computeRunState(ExecutionTransaction tx, long runId, String reservationId) {
-        List<WorkItem> items = tx.runs().workItems(runId);
-        boolean unresolved = items.stream().anyMatch(item -> item.state() == WorkItemState.UNRESOLVED)
-                || hasUnresolvedCharge(tx, reservationId);
+        boolean unresolved = tx.runs().hasUnresolvedWorkItem(runId) || hasUnresolvedCharge(tx, reservationId);
         if (unresolved) {
             return RunState.UNRESOLVED;
         }
-        return items.stream().allMatch(item -> isTerminal(item.state())) ? RunState.COMPLETED : RunState.ACTIVE;
+        return tx.runs().hasNonTerminalWorkItem(runId) ? RunState.ACTIVE : RunState.COMPLETED;
     }
 
     private static boolean hasUnresolvedCharge(ExecutionTransaction tx, String reservationId) {
@@ -390,10 +386,6 @@ public final class RunOrchestrator {
                 .map(view -> view.unresolved().amount().signum() > 0).orElse(false);
     }
 
-    private static boolean isTerminal(WorkItemState state) {
-        return state == WorkItemState.SUCCEEDED || state == WorkItemState.FAILED || state == WorkItemState.STALE;
-    }
-
     /**
      * Persists one response atomically: outcome, usage, accounting reconciliation, immutable candidate(s), selection
      * history, work-item transition and run state. An identical replay is idempotent; a conflicting outcome,
@@ -402,8 +394,12 @@ public final class RunOrchestrator {
     public OutcomeReport persistOutcome(Path workspace, AttemptRef ref, ProviderOutcome outcome) {
         Objects.requireNonNull(ref, "ref");
         Objects.requireNonNull(outcome, "outcome");
-        Verified verified = loadVerified(workspace, ref.runId());
-        return storage.inExecutionTransaction(workspace, tx -> persistInTransaction(tx, verified, ref, outcome));
+        return persistOutcome(loadVerified(workspace, ref.runId()), ref, outcome);
+    }
+
+    private OutcomeReport persistOutcome(Verified verified, AttemptRef ref, ProviderOutcome outcome) {
+        return storage.inExecutionTransaction(verified.workspace(), tx -> persistInTransaction(tx, verified, ref,
+                outcome));
     }
 
     private OutcomeReport persistInTransaction(ExecutionTransaction tx, Verified verified, AttemptRef ref,
@@ -411,8 +407,7 @@ public final class RunOrchestrator {
         long runId = verified.runId();
         RunTransactionRepository.StoredAttempt attempt = tx.runs().attempt(ref)
                 .orElseThrow(() -> new IllegalArgumentException("unknown attempt " + ref));
-        WorkItem workItem = tx.runs().workItems(runId).stream()
-                .filter(item -> item.position() == ref.workItemPosition()).findFirst()
+        WorkItem workItem = tx.runs().workItem(runId, ref.workItemPosition())
                 .orElseThrow(() -> new IllegalStateException("attempt names an unknown work item " + ref));
         UsageReconciler.Result reconciled = usageReconciler.reconcile(tx.ledger(),
                 new UsageReconciler.Request(ref, reservedEstimate(tx, verified, ref), outcome));

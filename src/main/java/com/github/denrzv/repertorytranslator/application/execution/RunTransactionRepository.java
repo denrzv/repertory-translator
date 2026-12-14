@@ -63,6 +63,18 @@ public interface RunTransactionRepository {
     /** Every work item of the run in position order. */
     List<WorkItem> workItems(long runId);
 
+    /** One work item by its identity, without loading the run's other work items. */
+    Optional<WorkItem> workItem(long runId, int position);
+
+    /** Pending {@code DISPATCH} work items of the run in plan order, reading only those rows. */
+    List<WorkItem> pendingDispatchWorkItems(long runId);
+
+    /** Whether any work item of the run is {@code UNRESOLVED}. */
+    boolean hasUnresolvedWorkItem(long runId);
+
+    /** Whether any work item of the run is not terminal ({@code SUCCEEDED}, {@code FAILED} or {@code STALE}). */
+    boolean hasNonTerminalWorkItem(long runId);
+
     /** Updates the published run state. */
     void updateRunState(long runId, RunState state);
 

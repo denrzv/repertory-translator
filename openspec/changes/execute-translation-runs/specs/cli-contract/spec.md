@@ -30,11 +30,11 @@ The root help SHALL list the `import`, `coverage`, `memory`, `glossary`, `plan`,
 ## ADDED Requirements
 
 ### Requirement: Run command group
-`repertory run` SHALL group `start`, `resume`, `reconcile`, `status`, `list` and `rollback`. `run start` SHALL require `--plan` and `--provider`; `run resume` SHALL require `--run` and, for external execution, a fresh `--opt-in`. Only `start`, `resume`, `reconcile` and `rollback` SHALL write to the workspace; `status` and `list` SHALL be read-only.
+`repertory run` SHALL group only `start`, `resume`, `status`, `reconcile` and `export`. `run start` requires `--plan` and `--provider`; `run resume` requires `--run` and a fresh `--opt-in` for external work. `start`, `resume` and `reconcile` write under the workspace lock; `status` is read-only; `export` writes only its output file outside the workspace. M5 Lite exposes no concurrency, retry, rollback, list or external-glossary options.
 
 #### Scenario: Run group help
 - **WHEN** the user runs `repertory run --help`
-- **THEN** stdout lists `start`, `resume`, `reconcile`, `status`, `list` and `rollback`
+- **THEN** stdout lists `start`, `resume`, `status`, `reconcile` and `export`
 - **AND** the process exits with code 0
 
 #### Scenario: Resume requires a fresh opt-in
@@ -86,7 +86,7 @@ The root help SHALL list the `import`, `coverage`, `memory`, `glossary`, `plan`,
 - **AND** it performs no external dispatch and needs no reservation or opt-in
 
 ### Requirement: Run output
-Every `run` subcommand SHALL print a human-readable result to stdout by default, and exactly one JSON document with `--json`. `run status` SHALL also offer `--jsonl`, one JSON object per work item, and SHALL report the four ledger balances and any unresolved charges with their IDs. Passing both `--json` and `--jsonl` SHALL exit with code 2. Amounts SHALL be decimal strings and diagnostics SHALL NOT contain source text, translations, glossary terms or hints.
+Every `run` subcommand SHALL print human-readable output by default and exactly one JSON document with `--json`. `run status --json` reports state, work-item counts, the four balances and unresolved charges with IDs and amounts; `run status --jsonl` is not offered. Passing both `--json` and `--jsonl` exits with code 2. Amounts are decimal strings and diagnostics omit source, translation, glossary term and hint text.
 
 #### Scenario: JSON run status
 - **GIVEN** a run with work items
@@ -97,3 +97,26 @@ Every `run` subcommand SHALL print a human-readable result to stdout by default,
 #### Scenario: Conflicting output options
 - **WHEN** the user runs `repertory run status --run 1 --json --jsonl`
 - **THEN** the process exits with code 2
+
+### Requirement: Minimal successful-result JSONL export
+`repertory run export --run <id> --output <file> [--json]` SHALL write deterministic UTF-8 JSONL with one object per successful candidate: candidate and run IDs, snapshot reference, row key, target language, target text, origin, provider/model where applicable and quality. Failed, unresolved and unmatched items are omitted. The file SHALL be written atomically outside the workspace without overwriting or changing the workspace.
+
+#### Scenario: Export writes only successful results
+- **GIVEN** a run with one successful translation and one failed item
+- **WHEN** `repertory run export --run 1 --output results.jsonl` runs
+- **THEN** `results.jsonl` contains exactly one JSONL object for the successful candidate in deterministic order
+- **AND** the failed item is absent and the workspace is unchanged
+
+#### Scenario: Export never overwrites
+- **GIVEN** an existing file at the output path or an output path inside the workspace
+- **WHEN** `repertory run export` runs
+- **THEN** it refuses with exit code 2 or 3 as applicable
+- **AND** the existing file and workspace are unchanged
+
+### Requirement: External glossary operations disabled
+The `run` commands SHALL NOT accept or perform external DeepL glossary lookup, entry retrieval or creation operations in M5 Lite. `--opt-in` SHALL cover translation only; requests requiring an external glossary remain refused rather than dispatched without it.
+
+#### Scenario: Glossary operations cannot be opted into
+- **WHEN** the user supplies an external glossary operation in `--opt-in`
+- **THEN** it is rejected or refused without any external glossary request
+- **AND** no glossary resolution state is written

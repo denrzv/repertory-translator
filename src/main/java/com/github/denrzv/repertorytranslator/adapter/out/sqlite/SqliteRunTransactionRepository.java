@@ -283,19 +283,70 @@ final class SqliteRunTransactionRepository implements RunTransactionRepository {
 
     @Override
     public List<WorkItem> workItems(long runId) {
+        return readWorkItems("SELECT position, kind, target_id, state FROM work_item WHERE run_id = ?"
+                + " ORDER BY position", runId);
+    }
+
+    @Override
+    public Optional<WorkItem> workItem(long runId, int position) {
         try (PreparedStatement s = connection.prepareStatement("SELECT position, kind, target_id, state"
-                + " FROM work_item WHERE run_id = ? ORDER BY position")) {
+                + " FROM work_item WHERE run_id = ? AND position = ?")) {
+            s.setLong(1, runId);
+            s.setInt(2, position);
+            try (ResultSet r = s.executeQuery()) {
+                return r.next() ? Optional.of(readWorkItem(r)) : Optional.empty();
+            }
+        } catch (SQLException e) {
+            throw failure("cannot read work item " + runId + "/" + position, e);
+        }
+    }
+
+    @Override
+    public List<WorkItem> pendingDispatchWorkItems(long runId) {
+        return readWorkItems("SELECT position, kind, target_id, state FROM work_item WHERE run_id = ?"
+                + " AND state = 'PENDING' AND kind = 'DISPATCH' ORDER BY position", runId);
+    }
+
+    private List<WorkItem> readWorkItems(String sql, long runId) {
+        try (PreparedStatement s = connection.prepareStatement(sql)) {
             s.setLong(1, runId);
             try (ResultSet r = s.executeQuery()) {
                 List<WorkItem> items = new ArrayList<>();
                 while (r.next()) {
-                    items.add(new WorkItem(r.getInt(1), WorkItemKind.valueOf(r.getString(2)), r.getString(3),
-                            WorkItemState.valueOf(r.getString(4))));
+                    items.add(readWorkItem(r));
                 }
                 return List.copyOf(items);
             }
         } catch (SQLException e) {
             throw failure("cannot read work items of run " + runId, e);
+        }
+    }
+
+    private static WorkItem readWorkItem(ResultSet r) throws SQLException {
+        return new WorkItem(r.getInt(1), WorkItemKind.valueOf(r.getString(2)), r.getString(3),
+                WorkItemState.valueOf(r.getString(4)));
+    }
+
+    @Override
+    public boolean hasUnresolvedWorkItem(long runId) {
+        return existsWorkItem("SELECT EXISTS (SELECT 1 FROM work_item WHERE run_id = ? AND state = 'UNRESOLVED')",
+                runId);
+    }
+
+    @Override
+    public boolean hasNonTerminalWorkItem(long runId) {
+        return existsWorkItem("SELECT EXISTS (SELECT 1 FROM work_item WHERE run_id = ?"
+                + " AND state IN ('PENDING', 'IN_FLIGHT', 'RETRY_WAIT', 'UNRESOLVED'))", runId);
+    }
+
+    private boolean existsWorkItem(String sql, long runId) {
+        try (PreparedStatement s = connection.prepareStatement(sql)) {
+            s.setLong(1, runId);
+            try (ResultSet r = s.executeQuery()) {
+                return r.next() && r.getInt(1) != 0;
+            }
+        } catch (SQLException e) {
+            throw failure("cannot inspect work-item states of run " + runId, e);
         }
     }
 

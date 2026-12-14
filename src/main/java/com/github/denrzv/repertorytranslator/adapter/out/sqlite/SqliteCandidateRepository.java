@@ -155,14 +155,14 @@ final class SqliteCandidateRepository implements CandidateRepository {
 
     @Override
     public long nextSelectionSequence(long snapshotId, RowKey rowKey, String targetLanguage) {
-        try (PreparedStatement s = connection.prepareStatement("SELECT COALESCE(MAX(sequence), 0) + 1"
-                + " FROM active_translation WHERE snapshot_id = ? AND row_key = ? AND target_language = ?")) {
+        try (PreparedStatement s = connection.prepareStatement("SELECT sequence FROM active_translation"
+                + " WHERE snapshot_id = ? AND row_key = ? AND target_language = ?"
+                + " ORDER BY sequence DESC LIMIT 1")) {
             s.setLong(1, snapshotId);
             s.setString(2, rowKey.value());
             s.setString(3, targetLanguage);
             try (ResultSet r = s.executeQuery()) {
-                r.next();
-                return r.getLong(1);
+                return r.next() ? r.getLong(1) + 1 : 1L;
             }
         } catch (SQLException e) {
             throw failure("cannot read the next selection sequence", e);
@@ -198,12 +198,12 @@ final class SqliteCandidateRepository implements CandidateRepository {
 
     private boolean alreadySelected(ActiveSelection selection) {
         try (PreparedStatement s = connection.prepareStatement("SELECT candidate_id FROM active_translation"
-                + " WHERE snapshot_id = ? AND row_key = ? AND target_language = ? AND run_id = ?"
+                + " WHERE run_id = ? AND snapshot_id = ? AND row_key = ? AND target_language = ?"
                 + " ORDER BY sequence")) {
-            s.setLong(1, selection.snapshotId());
-            s.setString(2, selection.rowKey().value());
-            s.setString(3, selection.targetLanguage());
-            s.setLong(4, selection.runId());
+            s.setLong(1, selection.runId());
+            s.setLong(2, selection.snapshotId());
+            s.setString(3, selection.rowKey().value());
+            s.setString(4, selection.targetLanguage());
             try (ResultSet r = s.executeQuery()) {
                 boolean found = false;
                 while (r.next()) {

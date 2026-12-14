@@ -3,3 +3,4 @@ V002__translation_memory.sql
 V003__memory_invalidation.sql
 V004__translation_planning.sql
 V005__execution.sql
+V006__execution_indexes.sql

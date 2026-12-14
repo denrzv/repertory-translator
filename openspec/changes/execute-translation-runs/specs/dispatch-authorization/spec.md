@@ -35,7 +35,7 @@ A permit SHALL be consumed atomically before any byte is transmitted, whatever t
 ## ADDED Requirements
 
 ### Requirement: Targeted current authorization
-The gate SHALL evaluate current rights, evidence activity and glossary approval only for the items, transmitted hints and transmitted glossary entries of the request being authorized, taken from the immutable execution context, not by re-evaluating the whole plan. A change affecting another request SHALL NOT block this one; a change affecting this request SHALL refuse it with the same reasons as before.
+The gate SHALL evaluate current rights, evidence activity and glossary approval only for the items, transmitted hints and transmitted glossary entries of the request being authorized, from the immutable execution context, not the whole plan. It SHALL read only that request's plan items, referenced active glossary entries and relevant evidence. Another request's change SHALL NOT block this one; a change affecting this request SHALL refuse it with the same reasons.
 
 #### Scenario: A stale hint in another request does not block
 - **GIVEN** a plan with two requests, where only request B transmits a hint whose evidence was rejected after the context was built
@@ -47,3 +47,9 @@ The gate SHALL evaluate current rights, evidence activity and glossary approval 
 - **GIVEN** a request whose transmitted hint is supported only by evidence rejected after the context was built
 - **WHEN** a permit is requested for it
 - **THEN** it is refused with reason `HINT_EVIDENCE_NOT_ACTIVE`
+
+#### Scenario: Unrequested plan items and glossary history are not read
+- **GIVEN** a published plan with many items and many approved or retired glossary entries
+- **WHEN** one request is authorized
+- **THEN** storage reads only the plan items and glossary entry IDs referenced by that request
+- **AND** other plan items and unreferenced glossary entries are not loaded

@@ -298,12 +298,13 @@ class SqliteRunStoreTest {
         TestImports.execute(workspace, "DROP TABLE budget_ledger_projection");
         TestImports.execute(workspace, "DROP TABLE budget_reservation");
         TestImports.execute(workspace, "DROP TABLE glossary_resolution");
-        TestImports.execute(workspace, "DELETE FROM schema_migration WHERE version = 5");
+        TestImports.execute(workspace, "DELETE FROM schema_migration WHERE version >= 5");
 
         TestMemory.STORAGE.openRunForWrite(workspace).close();
 
         assertThat(TestImports.rows(workspace, "SELECT version || ':' || name || ':' || length(sha256)"
-                + " FROM schema_migration WHERE version = 5")).containsExactly("5:execution:64");
+                + " FROM schema_migration WHERE version >= 5")).containsExactly("5:execution:64",
+                        "6:execution_indexes:64");
         assertThat(TestImports.rows(workspace, "PRAGMA foreign_key_check")).isEmpty();
         assertThat(TestImports.rows(workspace, "SELECT plan_id || ':' || plan_digest || ':' || item_count"
                 + " FROM translation_plan ORDER BY plan_id")).isEqualTo(before);

@@ -65,7 +65,7 @@ class SqliteMemoryStoreTest {
         assertThat(dump(SOURCE_TABLES)).isEqualTo(before);
         assertThat(TestImports.rows(workspace, "PRAGMA foreign_key_check")).isEmpty();
         assertThat(TestImports.rows(workspace, "SELECT version FROM schema_migration")).containsExactly("1", "2",
-                "3", "4", "5");
+                "3", "4", "5", "6");
     }
 
     @Test
@@ -86,7 +86,7 @@ class SqliteMemoryStoreTest {
         assertThat(TestImports.rows(workspace, "SELECT count(*) FROM memory_evidence_invalidation"))
                 .containsExactly("0");
         assertThat(TestImports.rows(workspace, "SELECT version FROM schema_migration")).containsExactly("1", "2",
-                "3", "4", "5");
+                "3", "4", "5", "6");
     }
 
     @Test

@@ -60,7 +60,7 @@ class SqliteWorkspaceTest {
             assertThat(strings(connection, "PRAGMA foreign_key_check")).isEmpty();
             assertThat(strings(connection, "SELECT version || ':' || name || ':' || length(sha256) FROM schema_migration"))
                     .containsExactly("1:source_import:64", "2:translation_memory:64", "3:memory_invalidation:64",
-                            "4:translation_planning:64", "5:execution:64");
+                            "4:translation_planning:64", "5:execution:64", "6:execution_indexes:64");
             assertThat(strings(connection, "PRAGMA foreign_keys")).containsExactly("1");
             assertThat(strings(connection, "PRAGMA journal_mode")).containsExactly("delete");
         }
@@ -239,7 +239,7 @@ class SqliteWorkspaceTest {
         try (Connection connection = sqlite.openForWrite(workspace)) {
             assertThat(strings(connection, "PRAGMA journal_mode")).containsExactly("delete");
             assertThat(strings(connection, "SELECT version FROM schema_migration")).containsExactly("1", "2",
-                    "3", "4", "5");
+                    "3", "4", "5", "6");
         }
     }
 
