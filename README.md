@@ -134,7 +134,7 @@ Details: [docs/translation-providers.md](docs/translation-providers.md). Setting
 
 ## Translation runs
 
-M5 Lite runs a stored plan sequentially through `run start`, `resume`, `status`, `reconcile` and `export`, with durable checkpoints, a persistent budget ledger, local memory apply and deterministic successful-result JSONL export. DeepL is the only real MVP provider; mock is offline, OpenAI is dormant, external glossaries are disabled and nothing retries automatically. See [docs/execution.md](docs/execution.md#offline-packaged-jar-example) for the verified offline example, states, crash boundaries, holds, reconciliation, paid preflight and rights.
+M5 Lite runs a stored plan sequentially through `run start`, `resume`, `status`, `reconcile` and `export`, with durable checkpoints, a persistent budget ledger, local memory apply and deterministic successful-result JSONL export. DeepL is the only real MVP provider; mock is offline, OpenAI is dormant, external glossaries are disabled and nothing retries automatically. M6 Lite adds the read-only `run quality` report and advisory `qualityFlags` in export rows; structurally broken results exit 3 ([quality review](docs/execution.md#quality-review-m6-lite)). See [docs/execution.md](docs/execution.md#offline-packaged-jar-example) for the verified offline example, states, crash boundaries, holds, reconciliation, paid preflight and rights.
 
 ## CLI contract
 
