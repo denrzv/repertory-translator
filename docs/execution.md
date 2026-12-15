@@ -16,6 +16,8 @@ java -jar "$JAR" plan create --dataset synthetic-en --workspace "$WS"
 java -jar "$JAR" run start --plan 1 --provider mock --workspace "$WS"
 java -jar "$JAR" run status --run 1 --workspace "$WS"
 java -jar "$JAR" run resume --run 1 --workspace "$WS"
+java -jar "$JAR" run quality --run 1 --workspace "$WS"
+java -jar "$JAR" run quality --run 1 --limit 0 --json --workspace "$WS"
 java -jar "$JAR" run export --run 1 --output "$WORK/results.jsonl" --workspace "$WS"
 ```
 
@@ -25,7 +27,7 @@ Early run ID (`repertory: run 1 executing`) goes to stderr only; stdout is the r
 
 Work items (`DISPATCH`, `APPLY`, `BLOCKED`, `OVERSIZED`, `UNMATCHED`) move `PENDING` → `IN_FLIGHT` → `SUCCEEDED`/`FAILED`/`UNRESOLVED`; `STALE` marks changed inputs, `RETRY_WAIT` inert. Attempts bind request/contract/settings/payload/reservation; replays idempotent or refused. Runs are `ACTIVE`, `COMPLETED` or `UNRESOLVED`; `COMPLETED` needs terminal items and no hold.
 
-Start, resume, reconcile hold the workspace lock (second process exits 3); status/export read-only. Resume verifies persisted bindings, skips terminal items, never resends `IN_FLIGHT` attempts and needs fresh translation-only `--opt-in` only for pending external work; mock/memory-only need none.
+Start, resume, reconcile hold the workspace lock (second process exits 3); status, quality and export are read-only. Resume verifies persisted bindings, skips terminal items, never resends `IN_FLIGHT` attempts and needs fresh translation-only `--opt-in` only for pending external work; mock/memory-only need none.
 
 Each external operation uses two short transactions outside HTTP: **pre-dispatch** reserves and commits the `IN_FLIGHT` attempt/item before any request byte; **post-response** atomically commits outcome, usage, ledger, candidates, selection, item and run state. Local `MEMORY` apply uses one local transaction, no reservation/HTTP/credential.
 
@@ -61,3 +63,7 @@ java -jar "$JAR" run reconcile --run <actual-run-id> --attempt <attempt-id> --de
 Provider items need `external-processing=permitted`, else `run start` exits 3; never invent rights. Paid DeepL start requires `--settings`, `--budget <CUR>:<amount>` and `--opt-in translate`. Missing options or other opt-ins exit 2 before publication. For priced dispatch, pin a DeepL price profile matching the provider, model, unit and budget currency. Set `deepl.glossaries` to `false` for Lite. If the only pre-dispatch refusal is `NO_CREDENTIAL`, the pass stops with exit 2 and the item stays pending. Configure `DEEPL_AUTH_KEY` locally and resume the published run with fresh consent. The key is read only before send; opt-in never persisted. External glossaries disabled: no `GLOSSARY_*` call; such requests are refused unchanged.
 
 `run export --run <id> --output <file> [--json]` writes deterministic successful-only JSONL atomically outside the workspace without overwriting or changing it. It reports partial coverage, failures, SHA-256 and non-`PERMITTED` redistribution count/notice (do not redistribute). Concurrency, retries, rollback, external glossaries and sidecars stay deferred; no exactly-once billing.
+
+## Quality review (M6 Lite)
+
+`run quality --run <id> [--limit <n>] [--json]` and `run export` share one read-only check of every successful candidate. A candidate must match its run, plan, snapshot, row, unit, effective input and successful work item in both the frozen run context and the live plan rows, and it must have nonblank text. A missing, duplicate or mismatched result exits 3, and export then writes no file. Each export row carries sorted advisory `qualityFlags`: `ADDED_ANATOMY`, `MODALITY`, `NEGATION`, `NUMBER`, `RELIEF_STRENGTH`, `SCRIPT`, `SIDE`, `TIME`. The report gives coverage, the checked and flagged counts and the counts by code, plus up to `--limit` (0–20, default 20) flagged candidate IDs in export order. Totals never depend on the limit. No label text is printed and nothing is written. Flags are lexical EN/DE→RU heuristics that miss paraphrases. An empty list is not verification, and candidate quality is never changed. Mock output echoes English source text, so mock candidates carry `SCRIPT`.

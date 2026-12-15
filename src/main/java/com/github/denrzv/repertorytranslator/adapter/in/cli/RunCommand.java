@@ -4,6 +4,7 @@ import com.github.denrzv.repertorytranslator.application.execution.ReconcileServ
 import com.github.denrzv.repertorytranslator.application.execution.ResumeService;
 import com.github.denrzv.repertorytranslator.application.execution.RunExportService;
 import com.github.denrzv.repertorytranslator.application.execution.RunOrchestrator;
+import com.github.denrzv.repertorytranslator.application.execution.RunQualityService;
 import com.github.denrzv.repertorytranslator.application.execution.RunStatusService;
 import com.github.denrzv.repertorytranslator.application.importing.InvalidRequest;
 import com.github.denrzv.repertorytranslator.application.planning.StoredPlan;
@@ -23,15 +24,15 @@ import tools.jackson.databind.JsonNode;
 
 /**
  * {@code repertory run}: the minimal M5 Lite sequential pipeline. Start, resume and reconcile own the workspace
- * lock; status and export read only. DeepL is the sole real MVP provider; mock is the offline provider and the
- * delivered OpenAI adapter is dormant.
+ * lock; status, export and quality read only. DeepL is the sole real MVP provider; mock is the offline provider
+ * and the delivered OpenAI adapter is dormant.
  */
 @Command(
         name = "run",
         mixinStandardHelpOptions = true,
-        description = "Start, resume, inspect, reconcile and export a sequential translation run.",
+        description = "Start, resume, inspect, reconcile, report quality and export a sequential translation run.",
         subcommands = {RunCommand.Start.class, RunCommand.Resume.class, RunCommand.Status.class,
-            RunCommand.Reconcile.class, RunCommand.Export.class},
+            RunCommand.Reconcile.class, RunCommand.Export.class, RunCommand.Quality.class},
         footer = {"", CliOptions.EXIT_CODES})
 public final class RunCommand extends GroupCommand {
 
@@ -205,6 +206,32 @@ public final class RunCommand extends GroupCommand {
         String run() {
             RunExportService.ExportResult result = services.runExport().export(workspace, run, output);
             return json ? RunRenderer.exportJson(result) : RunRenderer.exportText(result);
+        }
+    }
+
+    @Command(name = "quality", mixinStandardHelpOptions = true,
+            description = "Report advisory quality flags for successful results of a run. Read only; no network.",
+            footer = {"", CliOptions.EXAMPLES,
+                "  repertory run quality --run 1",
+                "  repertory run quality --run 1 --limit 0 --json", "",
+                RunQualityService.NOTICE, "", CliOptions.EXIT_CODES})
+    public static final class Quality extends MemoryCommand.JsonCommand {
+
+        @Option(names = "--run", required = true, paramLabel = "<id>", description = "Run ID.")
+        long run;
+
+        @Option(names = "--limit", paramLabel = "<n>", defaultValue = "20",
+                description = "Maximum flagged samples to list (0-20; 0 disables the sample).")
+        int limit;
+
+        public Quality(CliServices services) {
+            super(services);
+        }
+
+        @Override
+        String run() {
+            RunQualityService.Report report = services.runQuality().report(workspace, run, limit);
+            return json ? RunRenderer.qualityJson(report) : RunRenderer.qualityText(report);
         }
     }
 

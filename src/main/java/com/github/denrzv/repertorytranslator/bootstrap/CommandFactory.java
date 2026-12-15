@@ -17,8 +17,10 @@ import com.github.denrzv.repertorytranslator.adapter.out.sqlite.SqliteWorkspaceS
 import com.github.denrzv.repertorytranslator.application.WorkspaceMutation;
 import com.github.denrzv.repertorytranslator.application.coverage.CoverageService;
 import com.github.denrzv.repertorytranslator.application.execution.ResumeService;
+import com.github.denrzv.repertorytranslator.application.execution.RunCandidateReview;
 import com.github.denrzv.repertorytranslator.application.execution.RunExportService;
 import com.github.denrzv.repertorytranslator.application.execution.RunOrchestrator;
+import com.github.denrzv.repertorytranslator.application.execution.RunQualityService;
 import com.github.denrzv.repertorytranslator.application.execution.RunStatusService;
 import com.github.denrzv.repertorytranslator.application.glossary.GlossaryCandidateService;
 import com.github.denrzv.repertorytranslator.application.glossary.GlossaryService;
@@ -185,7 +187,13 @@ final class CommandFactory implements IFactory {
 
         @Override
         public RunExportService runExport() {
-            return new RunExportService(storage(), new JsonlRunExportWriter());
+            return new RunExportService(new RunCandidateReview(storage(), new JsonExecutionContextCodec()),
+                    new JsonlRunExportWriter());
+        }
+
+        @Override
+        public RunQualityService runQuality() {
+            return new RunQualityService(new RunCandidateReview(storage(), new JsonExecutionContextCodec()));
         }
     }
 }

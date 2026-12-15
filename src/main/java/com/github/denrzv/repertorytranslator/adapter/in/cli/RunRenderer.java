@@ -4,19 +4,24 @@ import com.github.denrzv.repertorytranslator.application.execution.ReconcileServ
 import com.github.denrzv.repertorytranslator.application.execution.ResumeService;
 import com.github.denrzv.repertorytranslator.application.execution.RunExportService;
 import com.github.denrzv.repertorytranslator.application.execution.RunOrchestrator;
+import com.github.denrzv.repertorytranslator.application.execution.RunQualityService;
 import com.github.denrzv.repertorytranslator.application.execution.RunStatusService;
 import com.github.denrzv.repertorytranslator.domain.accounting.BudgetReservationView;
 import com.github.denrzv.repertorytranslator.domain.accounting.UnresolvedCharge;
 import com.github.denrzv.repertorytranslator.domain.execution.WorkItemKind;
 import com.github.denrzv.repertorytranslator.domain.execution.WorkItemState;
 import com.github.denrzv.repertorytranslator.domain.provider.ProviderName;
+import com.github.denrzv.repertorytranslator.domain.quality.QualityFlag;
+import java.util.List;
 import tools.jackson.databind.node.ArrayNode;
 import tools.jackson.databind.node.ObjectNode;
 
-/** Renders minimal run start, resume, status, reconcile and export results. */
+/** Renders minimal run start, resume, status, reconcile, export and quality results. */
 final class RunRenderer {
 
     private static final String NL = System.lineSeparator();
+    private static final String BY_KIND_LABEL = "Work items by kind";
+    private static final String BY_STATE_LABEL = "Work items by state";
 
     private RunRenderer() {
     }
@@ -133,18 +138,9 @@ final class RunRenderer {
                 .append(" (").append(status.planDigest()).append(')').append(NL)
                 .append("Scheduled plan items: ").append(status.scheduledPlanItems()).append("; candidates: ")
                 .append(status.candidateCount()).append("; work items: ").append(status.workItems()).append(NL);
-        appendCounts(text, "Work items by kind", status.byKind());
-        appendCounts(text, "Work items by state", status.byState());
-        if (status.failures().isEmpty()) {
-            text.append("Failures: none").append(NL);
-        } else {
-            text.append("Failures:").append(NL);
-            for (RunStatusService.Failure failure : status.failures()) {
-                text.append("  #").append(failure.position()).append(' ').append(failure.kind()).append(' ')
-                        .append(failure.state()).append(' ').append(failure.reason() == null ? "null"
-                                : failure.reason()).append(NL);
-            }
-        }
+        appendCounts(text, BY_KIND_LABEL, status.byKind());
+        appendCounts(text, BY_STATE_LABEL, status.byState());
+        appendFailures(text, status);
         BudgetReservationView reservation = status.reservation();
         if (reservation == null) {
             text.append("Reservation: none").append(NL);
@@ -176,6 +172,19 @@ final class RunRenderer {
         text.append(label).append(": ");
         counts.forEach((name, count) -> text.append(name).append('=').append(count).append(' '));
         text.append(NL);
+    }
+
+    private static void appendFailures(StringBuilder text, RunStatusService.Status status) {
+        if (status.failures().isEmpty()) {
+            text.append("Failures: none").append(NL);
+            return;
+        }
+        text.append("Failures:").append(NL);
+        for (RunStatusService.Failure failure : status.failures()) {
+            text.append("  #").append(failure.position()).append(' ').append(failure.kind()).append(' ')
+                    .append(failure.state()).append(' ').append(failure.reason() == null ? "null"
+                            : failure.reason()).append(NL);
+        }
     }
 
     static String reconcileJson(long runId, ReconcileService.Result result) {
@@ -213,15 +222,20 @@ final class RunRenderer {
         root.put("notRedistributable", result.notRedistributable());
         root.put("partial", result.partial());
         root.put("sha256", result.sha256());
-        ObjectNode coverage = root.putObject("coverage");
-        coverage.put("scheduledPlanItems", result.status().scheduledPlanItems());
-        coverage.put("workItems", result.status().workItems());
-        ObjectNode work = workItems(result.status());
+        root.set("coverage", coverage(result.status()));
+        root.put("notice", RunExportService.NOTICE);
+        return Json.write(root);
+    }
+
+    private static ObjectNode coverage(RunStatusService.Status status) {
+        ObjectNode coverage = Json.object();
+        coverage.put("scheduledPlanItems", status.scheduledPlanItems());
+        coverage.put("workItems", status.workItems());
+        ObjectNode work = workItems(status);
         coverage.set("byKind", work.get("byKind"));
         coverage.set("byState", work.get("byState"));
         coverage.set("failures", work.get("failures"));
-        root.put("notice", RunExportService.NOTICE);
-        return Json.write(root);
+        return coverage;
     }
 
     static String exportText(RunExportService.ExportResult result) {
@@ -231,6 +245,61 @@ final class RunRenderer {
                 + "; work items: " + result.status().workItems() + NL
                 + "Not permitted for redistribution: " + result.notRedistributable() + NL
                 + RunExportService.NOTICE + NL;
+    }
+
+    static String qualityJson(RunQualityService.Report report) {
+        ObjectNode root = Json.object();
+        root.put("runId", report.runId());
+        root.put("partial", report.status().partialCoverage());
+        root.set("coverage", coverage(report.status()));
+        root.put("checked", report.checked());
+        root.put("flagged", report.flagged());
+        ObjectNode byCode = root.putObject("byCode");
+        for (QualityFlag flag : QualityFlag.values()) {
+            byCode.put(flag.name(), report.byCode().getOrDefault(flag, 0));
+        }
+        root.put("sampleLimit", report.sampleLimit());
+        ArrayNode sample = root.putArray("sample");
+        for (RunQualityService.Sample item : report.sample()) {
+            ObjectNode node = sample.addObject();
+            node.put("candidateId", item.candidateId());
+            ArrayNode flags = node.putArray("qualityFlags");
+            item.flags().forEach(flag -> flags.add(flag.name()));
+        }
+        root.put("notice", RunQualityService.NOTICE);
+        return Json.write(root);
+    }
+
+    static String qualityText(RunQualityService.Report report) {
+        StringBuilder text = new StringBuilder();
+        text.append("Run ").append(report.runId()).append(": quality flags; partial: ")
+                .append(report.status().partialCoverage() ? "yes" : "no").append(NL)
+                .append("Coverage: scheduled plan items ").append(report.status().scheduledPlanItems())
+                .append("; work items ").append(report.status().workItems()).append(NL);
+        appendCounts(text, BY_KIND_LABEL, report.status().byKind());
+        appendCounts(text, BY_STATE_LABEL, report.status().byState());
+        appendFailures(text, report.status());
+        text.append("Checked: ").append(report.checked()).append("; flagged: ").append(report.flagged())
+                .append("; sample limit: ").append(report.sampleLimit()).append(NL);
+        text.append("By code:");
+        for (QualityFlag flag : QualityFlag.values()) {
+            text.append(' ').append(flag.name()).append('=').append(report.byCode().getOrDefault(flag, 0));
+        }
+        text.append(NL);
+        appendQualitySample(text, report.sample());
+        text.append(RunQualityService.NOTICE).append(NL);
+        return text.toString();
+    }
+
+    private static void appendQualitySample(StringBuilder text, List<RunQualityService.Sample> sample) {
+        if (sample.isEmpty()) {
+            text.append("Sample: none").append(NL);
+            return;
+        }
+        text.append("Sample:").append(NL);
+        for (RunQualityService.Sample item : sample) {
+            text.append("  candidate ").append(item.candidateId()).append(' ').append(item.flags()).append(NL);
+        }
     }
 
     private static void nullable(ObjectNode node, String field, String value) {

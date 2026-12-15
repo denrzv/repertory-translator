@@ -2,6 +2,7 @@ package com.github.denrzv.repertorytranslator.adapter.in.cli;
 
 import com.github.denrzv.repertorytranslator.application.execution.ResumeService;
 import com.github.denrzv.repertorytranslator.application.execution.RunExportService;
+import com.github.denrzv.repertorytranslator.application.execution.RunQualityService;
 import com.github.denrzv.repertorytranslator.application.execution.RunStatusService;
 import com.github.denrzv.repertorytranslator.application.glossary.GlossaryCandidateService;
 import com.github.denrzv.repertorytranslator.application.glossary.GlossaryService;
@@ -60,4 +61,6 @@ public interface CliServices {
     RunStatusService runStatus();
 
     RunExportService runExport();
+
+    RunQualityService runQuality();
 }

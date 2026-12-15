@@ -3,20 +3,32 @@ package com.github.denrzv.repertorytranslator.adapter.out.sqlite;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.github.denrzv.repertorytranslator.adapter.out.filesystem.JsonProfileReader;
+import com.github.denrzv.repertorytranslator.adapter.out.filesystem.JsonProviderSettingsReader;
+import com.github.denrzv.repertorytranslator.adapter.out.mock.MockProvider;
+import com.github.denrzv.repertorytranslator.adapter.out.report.JsonExecutionContextCodec;
+import com.github.denrzv.repertorytranslator.application.execution.RunOrchestrator;
+import com.github.denrzv.repertorytranslator.application.execution.RunQueries;
 import com.github.denrzv.repertorytranslator.application.importing.ImportRequest;
 import com.github.denrzv.repertorytranslator.application.planning.PlanRequest;
 import com.github.denrzv.repertorytranslator.application.planning.PlanService;
 import com.github.denrzv.repertorytranslator.application.provider.PlanContextLoader;
 import com.github.denrzv.repertorytranslator.application.provider.PlanDispatchContext;
+import com.github.denrzv.repertorytranslator.application.provider.ProviderFactory;
 import com.github.denrzv.repertorytranslator.domain.execution.ActiveSelection;
 import com.github.denrzv.repertorytranslator.domain.execution.WorkItem;
 import com.github.denrzv.repertorytranslator.domain.execution.WorkItemState;
+import com.github.denrzv.repertorytranslator.domain.provider.OptIn;
+import com.github.denrzv.repertorytranslator.domain.provider.Operation;
 import com.github.denrzv.repertorytranslator.domain.provider.ProviderName;
 import com.github.denrzv.repertorytranslator.domain.source.RowKey;
 import com.github.denrzv.repertorytranslator.support.ProviderPlans;
+import com.github.denrzv.repertorytranslator.support.RecordingCredentials;
 import com.github.denrzv.repertorytranslator.support.TestImports;
 import com.github.denrzv.repertorytranslator.support.TestMemory;
 import java.io.IOException;
+import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Connection;
@@ -25,7 +37,9 @@ import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -167,6 +181,80 @@ class BoundedExecutionReadsTest {
                 + " FROM work_item WHERE run_id = " + seed.runId()
                 + " AND state = 'PENDING' AND kind = 'DISPATCH' ORDER BY position"))
                 .anyMatch(plan -> plan.contains("work_item_run_state_kind_position"));
+    }
+
+    @Test
+    void exportDataUsesConstantStatementsIndependentOfCandidateCount() throws Exception {
+        long smallRun = mockRun("small-run", 3);
+        long largeRun = mockRun("large-run", 30);
+
+        ExportRead small = exportData(smallRun);
+        ExportRead large = exportData(largeRun);
+
+        assertThat(small.candidates()).isEqualTo(3);
+        assertThat(large.candidates()).isEqualTo(30);
+        assertThat(small.statements()).isEqualTo(large.statements()).isPositive();
+        assertThat(TestImports.rowsUnchecked(workspace, "EXPLAIN QUERY PLAN SELECT position, kind FROM work_item"
+                + " WHERE run_id = " + largeRun + " AND state = 'SUCCEEDED' ORDER BY position"))
+                .anyMatch(plan -> plan.contains("work_item") && plan.contains("USING INDEX"));
+    }
+
+    private record ExportRead(int statements, int candidates) {
+    }
+
+    private long mockRun(String dataset, int rows) throws Exception {
+        StringBuilder jsonl = new StringBuilder();
+        for (int i = 1; i <= rows; i++) {
+            jsonl.append(row(dataset, "r" + i, Integer.toString(i), null, "label " + i)).append("\n");
+        }
+        Path input = data.resolve(dataset + ".jsonl");
+        Files.writeString(input, jsonl.toString());
+        TestImports.importService().importSnapshot(new ImportRequest("jsonl", dataset, input, workspace, null, null,
+                List.of(ProviderPlans.PERMITTED)));
+        ProviderPlans.Stored plan = ProviderPlans.create(dataset, workspace, null);
+        ProviderFactory factory = (name, settings) -> {
+            if (name != ProviderName.MOCK) {
+                throw new AssertionError("the mock test workspace must not create provider " + name);
+            }
+            return new MockProvider(settings.dispatch());
+        };
+        RunOrchestrator orchestrator = new RunOrchestrator(TestMemory.STORAGE, TestMemory.STORAGE,
+                TestMemory.STORAGE, factory, new JsonProfileReader(), new JsonProviderSettingsReader(),
+                new JsonExecutionContextCodec(), new RecordingCredentials(), TestImports.CLOCK);
+        RunOrchestrator.Started started = orchestrator.start(new RunOrchestrator.StartRequest(plan.planId(), null,
+                ProviderName.MOCK, null, null, workspace));
+        orchestrator.execute(workspace, started.runId(), new OptIn(ProviderName.MOCK, plan.planId(), plan.digest(),
+                EnumSet.of(Operation.TRANSLATE)));
+        return started.runId();
+    }
+
+    private ExportRead exportData(long runId) throws SQLException {
+        AtomicInteger statements = new AtomicInteger();
+        try (Connection connection = new SqliteWorkspace(TestImports.CLOCK).openForRead(workspace)) {
+            SqliteRunQueries queries = new SqliteRunQueries(countingStatements(connection, statements));
+            RunQueries.ExportData data = queries.exportData(runId).orElseThrow();
+            return new ExportRead(statements.get(), data.candidates().size());
+        }
+    }
+
+    private static Connection countingStatements(Connection delegate, AtomicInteger statements) {
+        return (Connection) Proxy.newProxyInstance(Connection.class.getClassLoader(),
+                new Class<?>[] {Connection.class}, (proxy, method, args) -> {
+                    Object result = invoke(delegate, method, args);
+                    if ("prepareStatement".equals(method.getName()) && args != null && args.length > 0
+                            && args[0] instanceof String) {
+                        statements.incrementAndGet();
+                    }
+                    return result;
+                });
+    }
+
+    private static Object invoke(Object target, Method method, Object[] args) throws Throwable {
+        try {
+            return method.invoke(target, args);
+        } catch (InvocationTargetException e) {
+            throw e.getCause();
+        }
     }
 
     private static String row(String dataset, String key, String id, String parent, String text) {

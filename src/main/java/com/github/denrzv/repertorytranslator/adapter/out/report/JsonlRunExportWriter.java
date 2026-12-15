@@ -36,11 +36,11 @@ public final class JsonlRunExportWriter implements RunExportWriter {
     private final SecureRandom random = new SecureRandom();
 
     @Override
-    public String write(Path output, List<RunExportService.Candidate> candidates, Runnable beforePublish) {
+    public String write(Path output, List<RunExportService.Row> rows, Runnable beforePublish) {
         Path temporary = output.resolveSibling("." + output.getFileName() + "."
                 + Long.toUnsignedString(random.nextLong(), 36) + ".tmp");
         try {
-            String sha256 = writeFile(temporary, candidates);
+            String sha256 = writeFile(temporary, rows);
             beforePublish.run();
             try {
                 Files.createLink(output, temporary);
@@ -59,13 +59,13 @@ public final class JsonlRunExportWriter implements RunExportWriter {
         }
     }
 
-    private String writeFile(Path temporary, List<RunExportService.Candidate> candidates) {
+    private String writeFile(Path temporary, List<RunExportService.Row> rows) {
         MessageDigest digest = sha256();
         try (FileChannel channel = FileChannel.open(temporary, StandardOpenOption.CREATE_NEW,
                 StandardOpenOption.WRITE)) {
             OutputStream out = new BufferedOutputStream(Channels.newOutputStream(channel), 1 << 16);
-            for (RunExportService.Candidate candidate : candidates) {
-                byte[] bytes = mapper.writeValueAsBytes(row(candidate));
+            for (RunExportService.Row row : rows) {
+                byte[] bytes = mapper.writeValueAsBytes(row(row));
                 out.write(bytes);
                 out.write(NEWLINE);
                 digest.update(bytes);
@@ -81,7 +81,8 @@ public final class JsonlRunExportWriter implements RunExportWriter {
         return HexFormat.of().formatHex(digest.digest());
     }
 
-    private ObjectNode row(RunExportService.Candidate c) {
+    private ObjectNode row(RunExportService.Row row) {
+        RunExportService.Candidate c = row.candidate();
         ObjectNode node = mapper.createObjectNode();
         node.put("candidateId", c.candidateId());
         node.put("runId", c.runId());
@@ -93,6 +94,8 @@ public final class JsonlRunExportWriter implements RunExportWriter {
         node.put("targetText", c.targetText());
         node.put("origin", c.origin().name());
         node.put("quality", c.quality().name());
+        ArrayNode qualityFlags = node.putArray("qualityFlags");
+        row.qualityFlags().forEach(flag -> qualityFlags.add(flag.name()));
         node.put("redistribution", c.redistribution().name());
         nullable(node, "provider", c.provider() == null ? null : c.provider().id());
         nullable(node, "model", c.modelType());

@@ -4,6 +4,7 @@ import com.github.denrzv.repertorytranslator.application.importing.InvalidReques
 import com.github.denrzv.repertorytranslator.domain.execution.CandidateOrigin;
 import com.github.denrzv.repertorytranslator.domain.execution.CandidateQuality;
 import com.github.denrzv.repertorytranslator.domain.provider.ProviderName;
+import com.github.denrzv.repertorytranslator.domain.quality.QualityFlag;
 import com.github.denrzv.repertorytranslator.domain.source.RightsDecision;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -45,22 +46,32 @@ public final class RunExportService {
         }
     }
 
+    /** One exported candidate row with its offline quality flags and no source text or context. */
+    public record Row(Candidate candidate, List<QualityFlag> qualityFlags) {
+
+        public Row {
+            Objects.requireNonNull(candidate, "candidate");
+            Objects.requireNonNull(qualityFlags, "qualityFlags");
+            qualityFlags = List.copyOf(qualityFlags);
+        }
+    }
+
     /** The export summary: counts, digest, partial coverage and run status. */
     public record ExportResult(long runId, Path output, int exported, int notRedistributable, String sha256,
             boolean partial, RunStatusService.Status status) {
     }
 
-    private final RunQueryStorage storage;
+    private final RunCandidateReview review;
     private final RunExportWriter writer;
     private final Runnable beforePublish;
 
-    public RunExportService(RunQueryStorage storage, RunExportWriter writer) {
-        this(storage, writer, () -> { });
+    public RunExportService(RunCandidateReview review, RunExportWriter writer) {
+        this(review, writer, () -> { });
     }
 
     /** With a hook before publication, for tests of a destination created meanwhile. */
-    public RunExportService(RunQueryStorage storage, RunExportWriter writer, Runnable beforePublish) {
-        this.storage = Objects.requireNonNull(storage, "storage");
+    public RunExportService(RunCandidateReview review, RunExportWriter writer, Runnable beforePublish) {
+        this.review = Objects.requireNonNull(review, "review");
         this.writer = Objects.requireNonNull(writer, "writer");
         this.beforePublish = Objects.requireNonNull(beforePublish, "beforePublish");
     }
@@ -68,16 +79,15 @@ public final class RunExportService {
     public ExportResult export(Path workspace, long runId, Path output) {
         Objects.requireNonNull(workspace, "workspace");
         Path target = checkOutput(output, workspace);
-        RunQueries.ExportData data;
-        try (RunQueries queries = storage.openRunForRead(workspace)) {
-            data = queries.exportData(runId).orElseThrow(() -> new InvalidRequest("unknown run " + runId));
-        }
-        List<Candidate> candidates = data.candidates();
-        int notRedistributable = (int) candidates.stream()
-                .filter(c -> c.redistribution() != RightsDecision.PERMITTED).count();
-        String sha256 = writer.write(target, candidates, beforePublish);
-        return new ExportResult(runId, target, candidates.size(), notRedistributable, sha256,
-                data.status().partialCoverage(), data.status());
+        RunCandidateReview.Review reviewed = review.review(workspace, runId);
+        List<Row> rows = reviewed.candidates().stream()
+                .map(entry -> new Row(entry.candidate(), entry.qualityFlags()))
+                .toList();
+        int notRedistributable = (int) rows.stream()
+                .filter(row -> row.candidate().redistribution() != RightsDecision.PERMITTED).count();
+        String sha256 = writer.write(target, rows, beforePublish);
+        return new ExportResult(runId, target, rows.size(), notRedistributable, sha256,
+                reviewed.status().partialCoverage(), reviewed.status());
     }
 
     private static Path checkOutput(Path output, Path workspace) {

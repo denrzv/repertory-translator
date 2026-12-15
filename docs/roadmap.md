@@ -87,6 +87,8 @@ The [synthetic pilot](deepl-pilot.md) supports supervised evaluation only. Revie
 
 After #6. Reuse existing structural checks, flag detectable semantic risks informed by the pilot, provide a basic report and optional bounded review. Test synthetic faults offline. No mandatory paid LLM verifier, automated repair or audit of existing supplied labels. Do not equate heuristic checks with human or clinical validation.
 
+M6 Lite is complete. See the [archived change](../openspec/changes/archive/2026-12-15-check-localization-quality). The `run quality` report, export `qualityFlags` and their limits are described in [execution.md](execution.md#quality-review-m6-lite).
+
 ### M8 conditional — Usable localization sidecar (#7)
 
 After #5. Verify the M5 JSONL output, keys, provenance, coverage and quality flags. Add a minimal SQLite sidecar only if needed. Preserve rights, stable source-row identity, checksums, atomic no-overwrite output, explicit partial status and readback. No release-management framework.

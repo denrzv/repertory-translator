@@ -8,12 +8,14 @@ import com.github.denrzv.repertorytranslator.adapter.out.filesystem.JsonProvider
 import com.github.denrzv.repertorytranslator.adapter.out.report.JsonExecutionContextCodec;
 import com.github.denrzv.repertorytranslator.adapter.out.report.JsonReportCodec;
 import com.github.denrzv.repertorytranslator.application.execution.RunOrchestrator;
+import com.github.denrzv.repertorytranslator.application.execution.RunQualityService;
 import com.github.denrzv.repertorytranslator.application.importing.ImportRequest;
 import com.github.denrzv.repertorytranslator.application.planning.PlanRequest;
 import com.github.denrzv.repertorytranslator.application.planning.PlanService;
 import com.github.denrzv.repertorytranslator.application.provider.ProviderFactory;
 import com.github.denrzv.repertorytranslator.application.provider.TranslationProvider;
 import com.github.denrzv.repertorytranslator.bootstrap.CliCommandsTest.Run;
+import com.github.denrzv.repertorytranslator.domain.execution.ExecutionContext;
 import com.github.denrzv.repertorytranslator.domain.provider.ConsumedPermit;
 import com.github.denrzv.repertorytranslator.domain.provider.OptIn;
 import com.github.denrzv.repertorytranslator.domain.provider.Operation;
@@ -25,6 +27,7 @@ import com.github.denrzv.repertorytranslator.domain.provider.ProviderRequest;
 import com.github.denrzv.repertorytranslator.domain.provider.ProviderSettings;
 import com.github.denrzv.repertorytranslator.domain.provider.ProviderSettingsFile;
 import com.github.denrzv.repertorytranslator.domain.provider.VerifiedGlossary;
+import com.github.denrzv.repertorytranslator.domain.quality.QualityFlag;
 import com.github.denrzv.repertorytranslator.support.ProviderPlans;
 import com.github.denrzv.repertorytranslator.support.RecordingCredentials;
 import com.github.denrzv.repertorytranslator.support.TestImports;
@@ -32,8 +35,11 @@ import com.github.denrzv.repertorytranslator.support.TestMemory;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -84,11 +90,13 @@ class RunCliTest {
         assertThat(run("--help").out()).contains("run");
         Run help = run("run", "--help");
         assertThat(help.exit()).isZero();
-        assertThat(help.out()).contains("start", "resume", "status", "reconcile", "export")
+        assertThat(help.out()).contains("start", "resume", "status", "reconcile", "export", "quality")
                 .doesNotContain("rollback", "list");
         assertThat(run("run").exit()).isEqualTo(2);
         assertThat(run("run", "status", "--help").exit()).isZero();
         assertThat(run("run", "export", "--help").exit()).isZero();
+        assertThat(run("run", "quality", "--help").out().replaceAll("\\s+", " "))
+                .contains("--run", "--limit", "0-20", "0 disables the sample");
         try (var files = Files.list(dir)) {
             assertThat(files).isEmpty();
         }
@@ -148,7 +156,8 @@ class RunCliTest {
         assertThat(exportJson.get("notice").stringValue()).contains("must not be redistributed");
         List<String> lines = Files.readAllLines(out);
         assertThat(lines).hasSize(3).allSatisfy(line -> assertThat(line)
-                .contains("\"origin\":\"MOCK\"", "\"targetText\":", "\"runId\":", "\"redistribution\":\"UNKNOWN\""));
+                .contains("\"origin\":\"MOCK\"", "\"targetText\":", "\"runId\":", "\"qualityFlags\":[\"SCRIPT\"]",
+                        "\"redistribution\":\"UNKNOWN\""));
         Path again = out.resolveSibling("again.jsonl");
         assertThat(run("run", "export", "--run", runId, "--output", again, "--workspace", ws).exit()).isZero();
         assertThat(Files.readAllBytes(again)).isEqualTo(Files.readAllBytes(out));
@@ -156,6 +165,179 @@ class RunCliTest {
         assertThat(run("run", "export", "--run", runId, "--output", ws.resolve("bad.jsonl"), "--workspace", ws)
                 .exit()).isEqualTo(2);
         assertThat(Files.readAllBytes(ws.resolve("workspace.sqlite"))).isEqualTo(database);
+    }
+
+    @Test
+    void qualityReportsMixedRunCoverageTotalsFlagsAndSampleLimitsReadOnly() throws Exception {
+        TestMemory.importMemoryFixture("mem-a", ws, ProviderPlans.PERMITTED,
+                "cross-dataset-reuse=permitted");
+        TestMemory.build("mem-a", ws);
+        TestMemory.importMemoryFixture("mem-b", ws, ProviderPlans.PERMITTED);
+        assertThat(run("plan", "create", "--dataset", "mem-b", "--memory-only", "--workspace", ws).exit()).isZero();
+        long plan = Long.parseLong(TestImports.rowsUnchecked(ws,
+                "SELECT plan_id FROM translation_plan ORDER BY plan_id DESC LIMIT 1").getFirst());
+        Run started = run("run", "start", "--plan", plan, "--provider", "mock", "--workspace", ws, "--json");
+        assertThat(started.exit()).as(started.err()).isZero();
+        long runId = json(started).get("runId").longValue();
+        List<String> failed = TestImports.rowsUnchecked(ws, "SELECT position FROM work_item WHERE run_id = "
+                + runId + " AND state = 'FAILED' ORDER BY position");
+        assertThat(failed).hasSizeGreaterThanOrEqualTo(2);
+        int pending = Integer.parseInt(failed.getLast());
+        TestImports.execute(ws, "UPDATE work_item SET state = 'PENDING', terminal_reason = NULL WHERE run_id = "
+                + runId + " AND position = " + pending);
+        long flaggedCandidate = Long.parseLong(TestImports.rowsUnchecked(ws,
+                "SELECT MIN(candidate_id) FROM translation_candidate WHERE run_id = " + runId).getFirst());
+        TestImports.execute(ws, "UPDATE translation_candidate SET target_text = 'сон слева' WHERE candidate_id = "
+                + flaggedCandidate);
+        byte[] database = Files.readAllBytes(ws.resolve("workspace.sqlite"));
+
+        Run quality = run("run", "quality", "--run", runId, "--workspace", ws, "--json");
+        assertThat(quality.exit()).as(quality.err()).isZero();
+        JsonNode report = json(quality);
+        JsonNode coverage = report.get("coverage");
+        assertThat(report.get("runId").longValue()).isEqualTo(runId);
+        assertThat(report.get("partial").booleanValue()).isTrue();
+        assertThat(coverage.get("scheduledPlanItems").longValue()).isPositive();
+        assertThat(coverage.get("workItems").intValue()).isPositive();
+        assertThat(coverage.get("byKind").get("APPLY").intValue()).isPositive();
+        assertThat(coverage.get("byKind").get("UNMATCHED").intValue()).isPositive();
+        assertThat(coverage.get("byState").get("SUCCEEDED").intValue()).isPositive();
+        assertThat(coverage.get("byState").get("FAILED").intValue()).isPositive();
+        assertThat(coverage.get("byState").get("PENDING").intValue()).isEqualTo(1);
+        assertThat(coverage.get("failures")).isNotEmpty();
+        assertThat(report.get("sampleLimit").intValue()).isEqualTo(RunQualityService.DEFAULT_LIMIT);
+        assertThat(report.get("notice").stringValue()).isEqualTo(RunQualityService.NOTICE);
+        assertThat(report.get("byCode").size()).isEqualTo(QualityFlag.values().length);
+        assertThat(report.get("checked").intValue()).isPositive();
+        assertThat(report.get("flagged").intValue()).isPositive();
+
+        Run text = run("run", "quality", "--run", runId, "--workspace", ws);
+        assertThat(text.exit()).as(text.err()).isZero();
+        assertThat(text.out()).contains("Run " + runId, "Coverage:", "Work items by state", "PENDING=1",
+                "Checked: " + report.get("checked").intValue(), "sample limit: 20", "Sample:", "SIDE=",
+                RunQualityService.NOTICE).doesNotContain("Sleep", "Head", "night", "restless", "сон");
+
+        Run zeroRun = run("run", "quality", "--run", runId, "--limit", "0", "--workspace", ws, "--json");
+        assertThat(zeroRun.exit()).as(zeroRun.err()).isZero();
+        JsonNode zero = json(zeroRun);
+        assertThat(zeroRun.out().strip().lines().count()).isEqualTo(1);
+        assertThat(zero.get("sample")).isEmpty();
+        assertThat(zero.get("sampleLimit").intValue()).isZero();
+        assertThat(zero.get("checked").intValue()).isEqualTo(report.get("checked").intValue());
+        assertThat(zero.get("flagged").intValue()).isEqualTo(report.get("flagged").intValue());
+        assertThat(zero.get("byCode")).isEqualTo(report.get("byCode"));
+
+        Path output = Files.createDirectory(dir.resolve("quality-out")).resolve("results.jsonl");
+        assertThat(run("run", "export", "--run", runId, "--output", output, "--workspace", ws).exit()).isZero();
+        List<String> lines = Files.readAllLines(output);
+        Map<String, Integer> tallies = new HashMap<>();
+        List<Long> flaggedOrder = new ArrayList<>();
+        for (String line : lines) {
+            JsonNode node = MAPPER.readTree(line);
+            JsonNode flags = node.get("qualityFlags");
+            if (!flags.isEmpty()) {
+                flaggedOrder.add(node.get("candidateId").longValue());
+                for (JsonNode flag : flags) {
+                    tallies.merge(flag.stringValue(), 1, Integer::sum);
+                }
+            }
+        }
+        assertThat(report.get("checked").intValue()).isEqualTo(lines.size());
+        assertThat(report.get("flagged").intValue()).isEqualTo(flaggedOrder.size());
+        for (QualityFlag flag : QualityFlag.values()) {
+            assertThat(report.get("byCode").get(flag.name()).intValue())
+                    .isEqualTo(tallies.getOrDefault(flag.name(), 0));
+        }
+        List<Long> sampleIds = new ArrayList<>();
+        for (JsonNode entry : report.get("sample")) {
+            sampleIds.add(entry.get("candidateId").longValue());
+        }
+        int expectedSample = Math.min(RunQualityService.DEFAULT_LIMIT, flaggedOrder.size());
+        assertThat(sampleIds).containsExactlyElementsOf(flaggedOrder.subList(0, expectedSample));
+
+        Run over = run("run", "quality", "--run", runId, "--limit", "21", "--workspace", ws, "--json");
+        assertThat(over.exit()).isEqualTo(2);
+        assertThat(over.out()).isEmpty();
+        Run negative = run("run", "quality", "--run", runId, "--limit", "-1", "--workspace", ws, "--json");
+        assertThat(negative.exit()).isEqualTo(2);
+        assertThat(negative.out()).isEmpty();
+        Run unknown = run("run", "quality", "--run", 999_999, "--workspace", ws, "--json");
+        assertThat(unknown.exit()).isEqualTo(2);
+        assertThat(unknown.out()).isEmpty();
+        assertThat(unknown.err()).contains("unknown run 999999");
+        assertThat(Files.readAllBytes(ws.resolve("workspace.sqlite"))).isEqualTo(database);
+    }
+
+    @Test
+    void exportRejectsStructuralCandidateViolationsWithExitThreeAndWritesNothing() throws Exception {
+        importSynthetic();
+        long plan = createPlan("synthetic-en");
+        Run started = run("run", "start", "--plan", plan, "--provider", "mock", "--workspace", ws, "--json");
+        assertThat(started.exit()).as(started.err()).isZero();
+        long runId = json(started).get("runId").longValue();
+        Path otherSource = Files.writeString(dir.resolve("other-en.jsonl"),
+                Files.readString(Path.of("examples/rubrics.jsonl")).replace("\"synthetic-en\"", "\"other-en\""));
+        Run otherImport = run("import", "--adapter", "jsonl", "--dataset", "other-en", "--input", otherSource,
+                "--workspace", ws, "--rights", "external-processing=permitted");
+        assertThat(otherImport.exit()).as(otherImport.err()).isZero();
+        Path outDir = Files.createDirectory(dir.resolve("export-out"));
+        Path output = outDir.resolve("bad.jsonl");
+        byte[] valid = Files.readAllBytes(ws.resolve("workspace.sqlite"));
+        List<String> ids = TestImports.rowsUnchecked(ws,
+                "SELECT candidate_id FROM translation_candidate ORDER BY candidate_id");
+        long first = Long.parseLong(ids.get(0));
+        long second = Long.parseLong(ids.get(1));
+        String firstRowKey = TestImports.rowsUnchecked(ws,
+                "SELECT row_key FROM translation_candidate WHERE candidate_id = " + first).getFirst();
+        String otherInput = TestImports.rowsUnchecked(ws,
+                "SELECT effective_input_id FROM translation_candidate WHERE candidate_id = " + second).getFirst();
+        String otherUnit = TestImports.rowsUnchecked(ws,
+                "SELECT unit_id FROM translation_candidate WHERE candidate_id = " + second).getFirst();
+        String otherSnapshot = TestImports.rowsUnchecked(ws,
+                "SELECT snapshot_id FROM dataset_snapshot WHERE dataset_id = 'other-en'").getFirst();
+        String liveWhere = " WHERE plan_id = " + plan + " AND row_key = '" + firstRowKey + "'";
+        String clone = "INSERT INTO translation_candidate (plan_id, plan_digest, run_id, position, origin,"
+                + " attempt_sequence, operation, request_id, provider, contract_version, settings_fingerprint,"
+                + " model_type, effective_input_id, unit_id, snapshot_id, row_key, target_text, quality,"
+                + " evidence_json, created_at) SELECT plan_id, plan_digest, run_id, position, origin,"
+                + " attempt_sequence, operation, request_id, provider, contract_version, settings_fingerprint,"
+                + " model_type, effective_input_id, unit_id, snapshot_id, row_key, target_text, quality,"
+                + " evidence_json, created_at FROM translation_candidate WHERE candidate_id = " + first;
+        String malformed = "{\"format\":\"execution-context-v1\"}";
+        List<String> corruptions = List.of(
+                "UPDATE translation_candidate SET effective_input_id = '" + otherInput + "' WHERE candidate_id = "
+                        + first,
+                "UPDATE translation_candidate SET unit_id = '" + otherUnit + "' WHERE candidate_id = " + first,
+                "UPDATE translation_candidate SET target_text = '   ' WHERE candidate_id = " + first,
+                clone,
+                "UPDATE translation_candidate SET quality = 'FAILED' WHERE candidate_id = " + first,
+                "UPDATE work_item SET state = 'FAILED', terminal_reason = 'TEST' WHERE run_id = " + runId,
+                "UPDATE translation_candidate SET request_id = 'rq-wrong' WHERE candidate_id = " + first,
+                "UPDATE translation_candidate SET plan_digest = '" + "b".repeat(64) + "' WHERE candidate_id = "
+                        + first,
+                "DELETE FROM plan_item" + liveWhere,
+                "UPDATE plan_item SET snapshot_id = " + otherSnapshot + liveWhere,
+                "UPDATE plan_item SET unit_id = '" + otherUnit + "'" + liveWhere,
+                "UPDATE plan_item SET effective_input_id = '" + otherInput + "'" + liveWhere,
+                "UPDATE plan_item SET position = 99" + liveWhere,
+                "UPDATE translation_run SET context_digest = '" + "b".repeat(64) + "' WHERE run_id = " + runId,
+                "UPDATE translation_run SET context_json = '" + malformed + "', context_digest = '"
+                        + ExecutionContext.sha256(malformed) + "' WHERE run_id = " + runId);
+        for (String corruption : corruptions) {
+            Files.write(ws.resolve("workspace.sqlite"), valid);
+            TestImports.execute(ws, corruption);
+
+            Run exported = run("run", "export", "--run", runId, "--output", output, "--workspace", ws);
+
+            assertThat(exported.exit()).as(exported.err()).isEqualTo(3);
+            assertThat(exported.out()).isEmpty();
+            assertThat(exported.err()).contains("repertory: ")
+                    .doesNotContain("Head", "Pain", "Stitching", "MOCK[");
+            assertThat(output).doesNotExist();
+            try (var files = Files.list(outDir)) {
+                assertThat(files).isEmpty();
+            }
+        }
     }
 
     @Test
