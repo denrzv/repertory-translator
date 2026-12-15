@@ -38,7 +38,7 @@ After owner approval, stay on the same feature branch. Select openspec-apply-cha
 
 CI runs on pull requests, not on feature-branch pushes. To get CI evidence before review:
 
-1. Push the branch and open a **draft** pull request that references #1. CI runs `./mvnw verify` on Linux and macOS, plus a network-isolated re-verification on Linux.
+1. Push the branch and open a **draft** pull request that references #1. CI runs `./mvnw verify` on Linux, plus a network-isolated re-verification. macOS runs on pushes to `main` and on manual runs, so record a local macOS `./mvnw verify` in the pull request.
 2. Record the CI run URL and per-job results in the pull request description. Each later push re-runs CI.
 3. Give the second agent the draft pull request branch and this read-only prompt:
 
