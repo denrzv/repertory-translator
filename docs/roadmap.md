@@ -77,7 +77,7 @@ M5 Lite is complete. See the [archived change](../openspec/changes/archive/2026-
 
 ### M7 Pilot — Evaluate DeepL quality (#6)
 
-After #4, before #5. Use existing commands and a concise local report, not a benchmark engine.
+The [synthetic pilot](deepl-pilot.md) supports supervised evaluation only. Review the observed meaning shifts before #5.
 
 - Fixed sample of about 80 labels: for permitted Synthesis, 40 natural gaps and 40 held-out controls, with no reference leakage through TM, glossary or context. Otherwise use synthetic or explicitly permitted material.
 - Record coverage, latency, usage, estimated cost and observed terminology/context errors. Assess a small representative subset where possible; agreement is not accuracy.

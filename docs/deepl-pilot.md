@@ -17,3 +17,23 @@ Keep row-level judgments local. Report coverage per cohort, wall time for the CL
 ## Offline rehearsal
 
 Mock completed 80 of 80 items in two batches with 80 distinct exported row keys. DeepL preview grouped the same 1,738 source code points by context. The eight parent strings add 49 code points. The Free-only plan pins a zero monetary rate, uses a zero EUR budget and disables external glossaries. A successful preview cannot establish account eligibility or translation quality.
+
+## Free API run on 2026-12-15
+
+One authorized run used the Free endpoint, EN to RU, `quality_optimized`, one parent per request and no external glossary. The account usage endpoint showed 1,000,000 characters available before sending. The pilot cap was 2,000 characters and EUR 0. A separate localhost WireMock check exercised zero-price dispatch with a zero budget.
+
+| Measure | Observed |
+| --- | --- |
+| Coverage | 40/40 simulated gaps and 40/40 controls, 80 distinct nonempty exports |
+| Dispatch | 8/8 sequential batches succeeded, no retries, no unresolved charges |
+| Elapsed time | 4.743 seconds for the whole CLI start command, including JVM startup |
+| Usage | 1,738 reported characters, matching source length in every batch. The 49 context characters added no reported usage. |
+| Cost | EUR 0 estimated and settled at the Free rate. No invoice verification. |
+
+## Assessment and decision
+
+An AI reviewer assessed the 16 fixed cases. This was neither blinded nor human validation. The reviewer had seen the synthetic controls during preparation, although the provider never received them. Fifteen cases fit without substantive editing. One negative symptom label could refer to a general tendency instead of the symptom during the episode. It retained negation but counted as needing an edit. No clear reversal of side, direction, time or polarity appeared in the subset. Exact string matches were 5/8 assessed controls and 8/40 controls overall. Synonyms and added parent wording can change that count without changing meaning.
+
+The fixed subset cleared the numeric threshold. A separate exploratory scan of all 80 outputs found a material loss of qualification outside the subset. In two contexts partial relief became complete disappearance. Two digestive labels acquired a more specific anatomical location than their parent supplied. These observations are safety signals, not an error-rate estimate.
+
+**Decision.** Keep DeepL as the sole candidate generator for supervised evaluation. The broader scan prevents an unconditional pass under the critical-detail rule. Do not accept unattended output or start a full chapter. For #5, prioritize flagging changes in the degree of relief and unsupported anatomical additions for review. Verify these examples on synthetic cases before implementing any automatic check. Do not infer a need for another provider or automatic repair from this sample.
