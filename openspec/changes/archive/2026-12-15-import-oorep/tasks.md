@@ -12,7 +12,7 @@
 
 ## 3. Documentation and verification (prerequisite: groups 1–2)
 
-- [ ] 3.1 Document the adapter contract in `docs/datasets.md`, the import example in README and the M9 status in the roadmap. Verify: the documented synthetic import commands run as written.
+- [x] 3.1 Document the adapter contract in `docs/datasets.md`, the import example in README and the M9 status in the roadmap. Verify: the documented synthetic import commands run as written.
 - [x] 3.2 Run full verification. Verify: `./mvnw -B -ntp clean verify` passes, `openspec validate import-oorep --strict` and `openspec validate --all --strict` pass, and `gitleaks git --redact .` and `git diff --check` are clean. No real OOREP data is tracked.
 
 ## Workflow follow-up

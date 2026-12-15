@@ -99,6 +99,8 @@ M8 Lite is complete. See the [archived change](../openspec/changes/archive/2026-
 
 Only after the Synthesis workflow yields usable localization and the owner approves a further source. Reuse inspected projections for Publicum and Kent DE, preserve flat paths, duplicate paths, zero IDs, sentinels, language scope and raw links. Report orphan/repeated links. Start with one source at a time; no cross-source alignment or Boericke prose.
 
+M9 Publicum import is complete. See the [archived change](../openspec/changes/archive/2026-12-15-import-oorep) and the `--adapter oorep` contract in [datasets.md](datasets.md#oorep-sqlite---adapter-oorep-version-1-m9). Kent DE and Boericke need separate owner approval; the SQLite localization export for `resonance` is the next proposed change.
+
 ### Deferred enhancements
 
 Only revisit after concrete user need or measured limitation: SQLite localization sidecar, concurrency, automatic retries, advanced rollback and correction workflows, remote glossary lifecycle, external semantic verification/repair, audit of existing translations, extended reporting and additional providers. Do not implement as part of MVP.
