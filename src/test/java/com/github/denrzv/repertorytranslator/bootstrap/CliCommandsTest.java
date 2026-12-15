@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.github.denrzv.repertorytranslator.adapter.out.filesystem.LocalWorkspaceGuard;
 import com.github.denrzv.repertorytranslator.application.importing.WorkspaceLock;
+import com.github.denrzv.repertorytranslator.support.OorepFixture;
 import com.github.denrzv.repertorytranslator.support.SynthesisFixture;
 import com.github.denrzv.repertorytranslator.support.TestImports;
 import java.io.IOException;
@@ -102,7 +103,7 @@ class CliCommandsTest {
     void subcommandHelpPrintsUsage() {
         assertThat(run(IMPORT, "--help")).satisfies(r -> {
             assertThat(r.exit()).isZero();
-            assertThat(r.out()).contains("--adapter", "--rights", "Examples:");
+            assertThat(r.out()).contains("--adapter", "--rights", "Examples:", "synthesis", "jsonl", "oorep");
             assertThat(r.err()).isEmpty();
         });
         assertThat(run(COVERAGE, "--help").out()).contains("--snapshot", "--json");
@@ -138,6 +139,20 @@ class CliCommandsTest {
         assertThat(json.get("rows").longValue()).isEqualTo(3);
         assertThat(json.get("anomalies").isObject()).isTrue();
         assertThat(json.get("quarantined").get("rows").longValue()).isZero();
+        assertThat(run.out().strip()).doesNotContain("\n");
+    }
+
+    @Test
+    void oorepAdapterAccepted() throws IOException {
+        Path input = OorepFixture.base().buildIn(Files.createDirectory(dir.resolve("oorep-data")));
+
+        Run run = run(IMPORT, ADAPTER, "oorep", DATASET, OorepFixture.PUBLICUM, INPUT, input, WORKSPACE, ws, JSON);
+
+        assertThat(run.exit()).as(run.err()).isZero();
+        assertThat(run.err()).isEmpty();
+        JsonNode json = run.json();
+        assertThat(json.get("status").stringValue()).isEqualTo("IMPORTED");
+        assertThat(json.get("reference").stringValue()).startsWith("publicum:oorep:1:");
         assertThat(run.out().strip()).doesNotContain("\n");
     }
 

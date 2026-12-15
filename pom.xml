@@ -30,6 +30,8 @@
     <native.access.arg>--enable-native-access=ALL-UNNAMED</native.access.arg>
     <!-- Opt-in real Synthesis snapshot for SynthesisLocalSnapshotIT; empty means skipped. -->
     <repertory.synthesis.snapshot></repertory.synthesis.snapshot>
+    <!-- Opt-in real OOREP snapshot for OorepLocalSnapshotIT; empty means skipped. -->
+    <repertory.oorep.snapshot></repertory.oorep.snapshot>
 
     <!-- Test dependencies. -->
     <junit.version>5.14.5</junit.version>
@@ -338,6 +340,7 @@
           <argLine>${native.access.arg}</argLine>
           <systemPropertyVariables>
             <repertory.synthesis.snapshot>${repertory.synthesis.snapshot}</repertory.synthesis.snapshot>
+            <repertory.oorep.snapshot>${repertory.oorep.snapshot}</repertory.oorep.snapshot>
             <test.classpath.native.arg>${native.access.arg}</test.classpath.native.arg>
             <cli.jar>${project.build.directory}/${project.build.finalName}.jar</cli.jar>
             <project.version>${project.version}</project.version>

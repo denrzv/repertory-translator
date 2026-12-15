@@ -1,5 +1,6 @@
 package com.github.denrzv.repertorytranslator.adapter.in.source.synthesis;
 
+import com.github.denrzv.repertorytranslator.adapter.in.source.SchemaContract;
 import com.github.denrzv.repertorytranslator.domain.source.graph.CanonicalEncoder;
 import java.util.Comparator;
 import java.util.List;
@@ -13,10 +14,10 @@ import java.util.TreeMap;
  */
 final class SynthesisContract {
 
-    static final String INTEGER = "integer";
-    static final String TEXT = "text";
-    static final String NULL = "null";
-    static final String INT_TYPE = "int";
+    static final String INTEGER = SchemaContract.INTEGER;
+    static final String TEXT = SchemaContract.TEXT;
+    static final String NULL = SchemaContract.NULL;
+    static final String INT_TYPE = SchemaContract.INT_TYPE;
 
     static final String CHAPTER = "chapter";
     static final String RUBRIC = "rubric";
@@ -27,18 +28,25 @@ final class SynthesisContract {
     static final String RUBRIC_IMAGE = "rubric_image";
 
     /** One contracted column: name, declared type, primary-key position (0 for none) and storage classes. */
-    record Column(String name, String declaredType, int primaryKey, Set<String> storageClasses) {
+    record Column(String name, String declaredType, int primaryKey, Set<String> storageClasses)
+            implements SchemaContract.Column {
 
-        boolean allowsText() {
+        @Override
+        public boolean allowsText() {
             return storageClasses.contains(TEXT);
         }
     }
 
     /** One contracted table with its columns in source order. */
-    record Table(String name, List<Column> columns) {
+    record Table(String name, List<Column> columns) implements SchemaContract.Table {
 
         List<Column> columnsByName() {
             return columns.stream().sorted(Comparator.comparing(Column::name)).toList();
+        }
+
+        @Override
+        public boolean rowidRequired() {
+            return true;
         }
     }
 
