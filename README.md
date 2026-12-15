@@ -54,7 +54,7 @@ java -jar $JAR coverage --dataset synthetic-tree
 java -jar $JAR coverage --dataset synthetic-tree --json
 ```
 
-- **Adapters.** `--adapter synthesis` reads a Synthesis SQLite file; `--adapter jsonl` reads strict UTF-8 JSONL, one record per line. Their contracts are in [docs/datasets.md](docs/datasets.md).
+- **Adapters.** `--adapter synthesis` reads a Synthesis SQLite file. `--adapter jsonl` reads strict UTF-8 JSONL, one record per line. `--adapter oorep` reads one repertory of an OOREP SQLite projection, selected by `--dataset` (for example `publicum`), as flat full paths. Their contracts are in [docs/datasets.md](docs/datasets.md).
 - **Snapshots.** Each import is registered as `<dataset>:<adapter>:<adapter-version>:<sha256>`, with the full input digest. Re-importing the same file reports the existing snapshot as `ALREADY_REGISTERED`. A changed file becomes a new snapshot; registered snapshots are never modified. `coverage --snapshot <reference>` selects one by its full reference when a dataset has several.
 - **Rights.** External processing, cross-dataset reuse and redistribution are recorded separately with `--rights <decision>=<value>` (`permitted`, `denied` or `unknown`). Each defaults to `unknown`, which is reported as not permitted, so the snapshot stays limited to local analysis. `--edition` and `--license-evidence` default to `unknown`.
 - **Coverage.** Supplied labels, gaps, gap code points, complete full paths, unresolved paths, quarantined rows and remedy-linked rows, per scope. For Synthesis, the main chapters 2–42 come first, then every other chapter, then the total. The basis is always `SUPPLIED`: a filled label says nothing about its accuracy or review status.

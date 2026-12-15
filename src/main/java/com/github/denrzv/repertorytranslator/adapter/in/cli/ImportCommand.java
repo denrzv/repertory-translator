@@ -21,6 +21,7 @@ import picocli.CommandLine.Spec;
         footer = {"", "Examples:",
             "  repertory import --adapter jsonl --dataset synthetic-tree --input examples/rubrics.jsonl",
             "  repertory import --adapter synthesis --dataset synthesis --input synthesis.sqlite --json",
+            "  repertory import --adapter oorep --dataset publicum --input repertory.sqlite --json",
             "", "Exit codes: 0 success, 1 internal error, 2 invalid usage, 3 rejected input or workspace."})
 public final class ImportCommand implements Callable<Integer> {
 
@@ -30,7 +31,7 @@ public final class ImportCommand implements Callable<Integer> {
     private CommandSpec spec;
 
     @Option(names = "--adapter", required = true, paramLabel = "<adapter>",
-            description = "Source adapter: synthesis or jsonl.")
+            description = "Source adapter: synthesis, jsonl or oorep.")
     private String adapter;
 
     @Option(names = "--dataset", required = true, paramLabel = "<id>",

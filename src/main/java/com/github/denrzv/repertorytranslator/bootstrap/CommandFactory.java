@@ -4,6 +4,7 @@ import com.github.denrzv.repertorytranslator.adapter.in.cli.CliServices;
 import com.github.denrzv.repertorytranslator.adapter.in.cli.CoverageCommand;
 import com.github.denrzv.repertorytranslator.adapter.in.cli.ImportCommand;
 import com.github.denrzv.repertorytranslator.adapter.in.source.jsonl.JsonlSourceReader;
+import com.github.denrzv.repertorytranslator.adapter.in.source.oorep.OorepSourceReader;
 import com.github.denrzv.repertorytranslator.adapter.in.source.synthesis.SynthesisSourceReader;
 import com.github.denrzv.repertorytranslator.adapter.out.bundle.JsonlMemoryBundles;
 import com.github.denrzv.repertorytranslator.adapter.out.environment.EnvironmentCredentials;
@@ -78,7 +79,8 @@ final class CommandFactory implements IFactory {
 
     private ImportSnapshotService importService() {
         return new ImportSnapshotService(
-                new SourceReaders(List.of(new SynthesisSourceReader(), new JsonlSourceReader())),
+                new SourceReaders(List.of(new SynthesisSourceReader(), new JsonlSourceReader(),
+                        new OorepSourceReader())),
                 new LocalWorkspaceGuard(), new SqliteWorkspaceStorage(clock), InputFingerprinter.standard());
     }
 

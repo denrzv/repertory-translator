@@ -49,6 +49,15 @@ Both adapters produce a snapshot of source rubrics in source order. Each rubric 
 
 - **Rows.** Only records whose `datasetId` equals `--dataset` are imported; others pass the same record-level validation (including `structure` and the `FLAT_PATH` rule), are counted and are used only to detect `PARENT_OUT_OF_SCOPE`. The row key is `rowKey` and must be unique; the source position is the line number. `structure` (`EXPLICIT_PARENT` or `FLAT_PATH`) and `sourceLanguage` must be the same for every record of the dataset. A root has a null or absent `parentId`. In a `FLAT_PATH` dataset `parentId` and `level` must be null or absent, and each row's text is a complete path that is never split. There is one scope, `ALL`. A file with no records for the dataset is rejected.
 
+### OOREP SQLite (`--adapter oorep`, version 1, M9)
+
+- **Reading.** The same handling as Synthesis: sidecar checks, a hashed private copy opened read-only and immutable, and stability rechecks. SQL from the source is never executed. Only `metadata`, `info`, `rubric`, `rubricremedy` and `remedy` are queried. FTS5, materia medica and statistics tables are ignored. The contract `oorep-schema-v1` (column types, rowid tables and `metadata.schema_version` `1`) is in the [import-oorep design](../openspec/changes/archive/2026-12-15-import-oorep/design.md); any drift is a hard error.
+- **Selection.** `--dataset` must equal exactly one `info.abbrev`, for example `publicum`. Its `languag` (`en` or `de`) becomes the source language. Rows of other repertories are not imported. Every snapshot reference therefore starts with the abbrev, and together with `nativeId` it gives consumers the `(abbrev, id)` key.
+- **Rows.** Each selected rubric becomes one `FLAT_PATH` row in scope `ALL`, in rowid order. The row key is `r<rowid>` and the native ID is the typed `id` (zero kept). The chapter ID is the native `chapterid` (`-1` kept), so `plan create --chapter <id>` selects a chapter. The source text is `fullpath`, verbatim and never split. A blank path is a hard error. Repeated native IDs are quarantined as `DUPLICATE_NATIVE_ID`.
+- **Links and references.** Every `rubricremedy` row of the repertory is kept, including identical repeats. `weight` is the grade. A link to a missing rubric is a quarantined `MISSING_REFERENCE`. Every `remedy` and `metadata` row and the selected `info` row are kept verbatim as references and never translated.
+- **Rights.** The GPL v3 text in `info.license` is kept as a reference only. External processing, reuse and redistribution remain explicit `--rights` decisions.
+- **Verified sources.** Publicum, through the opt-in check below. Kent DE and Boericke need separate owner approval.
+
 ### Graph checks and quarantine
 
 - **Hard errors** reject the import with exit code 3 and publish nothing: a duplicate row key, a cycle in parent links (naming its row keys), or a path deeper than 256 rows.
@@ -62,6 +71,17 @@ Both adapters produce a snapshot of source rubrics in source order. Each rubric 
 - **Content digest** (`canon-v1`): a typed, length-prefixed SHA-256 encoding of a header (dataset, adapter and version, structure kind, source language, schema fingerprint) and the chapters, rubrics, paths, links, references and anomalies in source order. It excludes the input digest, file name, size, rights, edition, license evidence and import time, so two files with the same contracted content have the same content digest.
 - **Path digest** (`repertory-path-v1`): over the typed native ID and source text of every row from the root to the row.
 - **Schema fingerprint:** over the contract tables (Synthesis, `synthesis-schema-v1`) or the record-contract fields (JSONL, `jsonl-record-v1`).
+
+## Optional real OOREP snapshot check
+
+A developer with a local OOREP SQLite projection can confirm the Publicum counts from [the discovery notes](discovery/oorep.md). The check prints counts, digests and duration only, and it deletes its temporary workspace:
+
+```sh
+./mvnw -B verify -Dtest=none -Dsurefire.failIfNoSpecifiedTests=false \
+  -Dit.test=OorepLocalSnapshotIT -Drepertory.oorep.snapshot=/absolute/path/to/repertory.sqlite
+```
+
+Without the property it is skipped. Never commit the projection, its rows or a workspace.
 
 ## Optional real Synthesis snapshot check
 
