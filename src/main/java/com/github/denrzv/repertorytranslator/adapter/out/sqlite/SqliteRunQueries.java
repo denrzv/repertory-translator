@@ -16,6 +16,7 @@ import com.github.denrzv.repertorytranslator.domain.execution.WorkItemState;
 import com.github.denrzv.repertorytranslator.domain.provider.BudgetReservation;
 import com.github.denrzv.repertorytranslator.domain.provider.Operation;
 import com.github.denrzv.repertorytranslator.domain.provider.ProviderName;
+import com.github.denrzv.repertorytranslator.domain.source.NativeId;
 import com.github.denrzv.repertorytranslator.domain.source.RightsDecision;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -60,9 +61,10 @@ final class SqliteRunQueries implements RunQueries {
             + " c.model_type, c.effective_input_id, c.unit_id, c.row_key, c.target_text, c.quality,"
             + " c.evidence_json, c.created_at, c.position, s.snapshot_ref, s.rights_redistribution,"
             + " u.target_language, pi.position, pi.snapshot_id = c.snapshot_id, pi.unit_id,"
-            + " pi.effective_input_id FROM translation_candidate c"
+            + " pi.effective_input_id, sr.native_id FROM translation_candidate c"
             + " JOIN dataset_snapshot s ON s.snapshot_id = c.snapshot_id AND s.status = 'PUBLISHED'"
             + " JOIN translation_unit u ON u.unit_id = c.unit_id"
+            + " LEFT JOIN source_rubric sr ON sr.snapshot_id = c.snapshot_id AND sr.row_key = c.row_key"
             + " LEFT JOIN plan_item pi ON pi.plan_id = ? AND pi.row_key = c.row_key"
             + " WHERE c.run_id = ? AND c.quality <> 'FAILED'"
             + " ORDER BY c.snapshot_id, c.row_key, u.target_language, c.candidate_id";
@@ -254,9 +256,11 @@ final class SqliteRunQueries implements RunQueries {
         String provider = r.getString(7);
         int sequence = r.getInt(5);
         Integer attemptSequence = r.wasNull() ? null : sequence;
+        NativeId nativeId = NativeId.ofNullable(Values.read(r, 26));
         return new RunExportService.Candidate(r.getLong(1), runId, r.getLong(2), r.getString(3),
-                r.getString(19), RightsDecision.valueOf(r.getString(20)), r.getString(13), r.getString(21),
-                r.getString(14), CandidateOrigin.valueOf(r.getString(4)), CandidateQuality.valueOf(r.getString(15)),
+                r.getString(19), RightsDecision.valueOf(r.getString(20)), r.getString(13), nativeId,
+                r.getString(21), r.getString(14), CandidateOrigin.valueOf(r.getString(4)),
+                CandidateQuality.valueOf(r.getString(15)),
                 provider == null ? null : ProviderName.parse(provider), r.getString(10), r.getString(8),
                 r.getString(9), r.getString(6), attemptSequence, r.getString(11), r.getString(12),
                 JsonCodec.parseStrings(r.getString(16)), r.getInt(18), r.getString(17));

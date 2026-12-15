@@ -7,6 +7,7 @@ import com.github.denrzv.repertorytranslator.adapter.out.filesystem.JsonProfileR
 import com.github.denrzv.repertorytranslator.adapter.out.filesystem.JsonProviderSettingsReader;
 import com.github.denrzv.repertorytranslator.adapter.out.report.JsonExecutionContextCodec;
 import com.github.denrzv.repertorytranslator.adapter.out.report.JsonReportCodec;
+import com.github.denrzv.repertorytranslator.adapter.out.report.JsonlRunExportWriter;
 import com.github.denrzv.repertorytranslator.application.execution.RunOrchestrator;
 import com.github.denrzv.repertorytranslator.application.execution.RunQualityService;
 import com.github.denrzv.repertorytranslator.application.importing.ImportRequest;
@@ -35,11 +36,15 @@ import com.github.denrzv.repertorytranslator.support.TestMemory;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -156,8 +161,9 @@ class RunCliTest {
         assertThat(exportJson.get("notice").stringValue()).contains("must not be redistributed");
         List<String> lines = Files.readAllLines(out);
         assertThat(lines).hasSize(3).allSatisfy(line -> assertThat(line)
-                .contains("\"origin\":\"MOCK\"", "\"targetText\":", "\"runId\":", "\"qualityFlags\":[\"SCRIPT\"]",
-                        "\"redistribution\":\"UNKNOWN\""));
+                .startsWith("{\"format\":\"repertory-run-export-v1\",")
+                .contains("\"nativeId\":\"r", "\"origin\":\"MOCK\"", "\"targetText\":", "\"runId\":",
+                        "\"qualityFlags\":[\"SCRIPT\"]", "\"redistribution\":\"UNKNOWN\""));
         Path again = out.resolveSibling("again.jsonl");
         assertThat(run("run", "export", "--run", runId, "--output", again, "--workspace", ws).exit()).isZero();
         assertThat(Files.readAllBytes(again)).isEqualTo(Files.readAllBytes(out));
@@ -165,6 +171,70 @@ class RunCliTest {
         assertThat(run("run", "export", "--run", runId, "--output", ws.resolve("bad.jsonl"), "--workspace", ws)
                 .exit()).isEqualTo(2);
         assertThat(Files.readAllBytes(ws.resolve("workspace.sqlite"))).isEqualTo(database);
+    }
+
+    @Test
+    void exportReadbackMatchesSummaryAndRepeatsIdentically() throws Exception {
+        TestMemory.importMemoryFixture("mem-a", ws, ProviderPlans.PERMITTED,
+                "cross-dataset-reuse=permitted");
+        TestMemory.build("mem-a", ws);
+        TestMemory.importMemoryFixture("mem-b", ws, ProviderPlans.PERMITTED);
+        assertThat(run("plan", "create", "--dataset", "mem-b", "--memory-only", "--workspace", ws).exit()).isZero();
+        long plan = Long.parseLong(TestImports.rowsUnchecked(ws,
+                "SELECT plan_id FROM translation_plan ORDER BY plan_id DESC LIMIT 1").getFirst());
+        Run started = run("run", "start", "--plan", plan, "--provider", "mock", "--workspace", ws, "--json");
+        assertThat(started.exit()).as(started.err()).isZero();
+        JsonNode startReport = json(started);
+        long runId = startReport.get("runId").longValue();
+        assertThat(startReport.get("state").stringValue()).isEqualTo("COMPLETED");
+        byte[] database = Files.readAllBytes(ws.resolve("workspace.sqlite"));
+        Path outDir = Files.createDirectory(dir.resolve("readback"));
+        Path first = outDir.resolve("first.jsonl");
+        Path second = outDir.resolve("second.jsonl");
+
+        Run firstExport = run("run", "export", "--run", runId, "--output", first, "--workspace", ws, "--json");
+
+        assertThat(firstExport.exit()).as(firstExport.err()).isZero();
+        JsonNode summary = json(firstExport);
+        assertThat(summary.get("partial").booleanValue()).isTrue();
+        assertThat(summary.get("exported").intValue()).isPositive();
+        assertThat(summary.get("coverage").get("byKind").get("UNMATCHED").intValue()).isPositive();
+        byte[] bytes = Files.readAllBytes(first);
+        assertThat(sha256Hex(bytes)).isEqualTo(summary.get("sha256").stringValue());
+        List<String> lines = Files.readAllLines(first);
+        assertThat(lines).hasSize(summary.get("exported").intValue());
+        Set<String> expectedKeys = new HashSet<>(TestImports.rowsUnchecked(ws,
+                "SELECT s.snapshot_ref || '|' || c.row_key || '|' || u.target_language"
+                        + " FROM translation_candidate c"
+                        + " JOIN dataset_snapshot s ON s.snapshot_id = c.snapshot_id AND s.status = 'PUBLISHED'"
+                        + " JOIN translation_unit u ON u.unit_id = c.unit_id"
+                        + " WHERE c.run_id = " + runId + " AND c.quality <> 'FAILED'"));
+        List<String> snapshotRefs = TestImports.rowsUnchecked(ws,
+                "SELECT DISTINCT snapshot_ref FROM dataset_snapshot WHERE snapshot_id IN"
+                        + " (SELECT snapshot_id FROM translation_candidate WHERE run_id = " + runId
+                        + " AND quality <> 'FAILED')");
+        assertThat(snapshotRefs).hasSize(1);
+        String snapshotRef = snapshotRefs.getFirst();
+        Set<String> keys = new HashSet<>();
+        for (String line : lines) {
+            JsonNode row = MAPPER.readTree(line);
+            assertThat(row.isObject()).isTrue();
+            assertThat(row.get("snapshotRef").stringValue()).isEqualTo(snapshotRef);
+            String key = row.get("snapshotRef").stringValue() + "|" + row.get("rowKey").stringValue()
+                    + "|" + row.get("targetLanguage").stringValue();
+            assertThat(keys.add(key)).as("unique key %s", key).isTrue();
+        }
+        assertThat(keys).isEqualTo(expectedKeys);
+        Run secondExport = run("run", "export", "--run", runId, "--output", second, "--workspace", ws, "--json");
+        assertThat(secondExport.exit()).as(secondExport.err()).isZero();
+        JsonNode secondSummary = json(secondExport);
+        assertThat(secondSummary.get("sha256").stringValue()).isEqualTo(summary.get("sha256").stringValue());
+        assertThat(Files.readAllBytes(second)).isEqualTo(bytes);
+        assertThat(Files.readAllBytes(ws.resolve("workspace.sqlite"))).isEqualTo(database);
+    }
+
+    private static String sha256Hex(byte[] bytes) throws Exception {
+        return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes));
     }
 
     @Test
@@ -234,6 +304,8 @@ class RunCliTest {
         List<Long> flaggedOrder = new ArrayList<>();
         for (String line : lines) {
             JsonNode node = MAPPER.readTree(line);
+            assertThat(node.get("format").stringValue()).isEqualTo(JsonlRunExportWriter.FORMAT);
+            assertThat(node.get("nativeId").isNumber() || node.get("nativeId").isString()).isTrue();
             JsonNode flags = node.get("qualityFlags");
             if (!flags.isEmpty()) {
                 flaggedOrder.add(node.get("candidateId").longValue());
@@ -315,6 +387,8 @@ class RunCliTest {
                 "UPDATE translation_candidate SET request_id = 'rq-wrong' WHERE candidate_id = " + first,
                 "UPDATE translation_candidate SET plan_digest = '" + "b".repeat(64) + "' WHERE candidate_id = "
                         + first,
+                "DELETE FROM source_rubric WHERE row_key = '" + firstRowKey + "' AND snapshot_id ="
+                        + " (SELECT snapshot_id FROM translation_candidate WHERE candidate_id = " + first + ")",
                 "DELETE FROM plan_item" + liveWhere,
                 "UPDATE plan_item SET snapshot_id = " + otherSnapshot + liveWhere,
                 "UPDATE plan_item SET unit_id = '" + otherUnit + "'" + liveWhere,

@@ -3,6 +3,8 @@ package com.github.denrzv.repertorytranslator.adapter.out.report;
 import com.github.denrzv.repertorytranslator.application.execution.RunExportService;
 import com.github.denrzv.repertorytranslator.application.execution.RunExportWriter;
 import com.github.denrzv.repertorytranslator.application.importing.InputRejected;
+import com.github.denrzv.repertorytranslator.domain.source.NativeId;
+import com.github.denrzv.repertorytranslator.domain.source.TypedValue;
 import java.io.BufferedOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
@@ -29,6 +31,8 @@ import tools.jackson.databind.node.ObjectNode;
  */
 public final class JsonlRunExportWriter implements RunExportWriter {
 
+    /** The row format version declared as the first field of every exported row. */
+    public static final String FORMAT = "repertory-run-export-v1";
     private static final byte NEWLINE = '\n';
     private static final String OUTPUT_EXISTS = "the output exists: ";
 
@@ -84,12 +88,14 @@ public final class JsonlRunExportWriter implements RunExportWriter {
     private ObjectNode row(RunExportService.Row row) {
         RunExportService.Candidate c = row.candidate();
         ObjectNode node = mapper.createObjectNode();
+        node.put("format", FORMAT);
         node.put("candidateId", c.candidateId());
         node.put("runId", c.runId());
         node.put("planId", c.planId());
         node.put("planDigest", c.planDigest());
         node.put("snapshotRef", c.snapshotRef());
         node.put("rowKey", c.rowKey());
+        nativeId(node, c.nativeId());
         node.put("targetLanguage", c.targetLanguage());
         node.put("targetText", c.targetText());
         node.put("origin", c.origin().name());
@@ -114,6 +120,14 @@ public final class JsonlRunExportWriter implements RunExportWriter {
         c.evidenceIds().forEach(evidence::add);
         node.put("createdAt", c.createdAt());
         return node;
+    }
+
+    private static void nativeId(ObjectNode node, NativeId nativeId) {
+        switch (nativeId.value()) {
+            case TypedValue.Int(long number) -> node.put("nativeId", number);
+            case TypedValue.Text(String text) -> node.put("nativeId", text);
+            case TypedValue.Null ignored -> throw new IllegalStateException("a native ID cannot be null");
+        }
     }
 
     private static void nullable(ObjectNode node, String field, String value) {

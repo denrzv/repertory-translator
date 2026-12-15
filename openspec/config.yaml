@@ -3,14 +3,14 @@ schema: spec-driven
 context: |
   Repertory Translator is a local-first CLI for batch translation of historical
   English and German repertory rubric labels into Russian.
-  Discovery, M0-M4, M5 Lite, M7 Pilot and M6 Lite are complete. Follow docs/roadmap.md
-  in delivery order: optional M8, then post-MVP M9.
+  Discovery, M0-M4, M5 Lite, M7 Pilot, M6 Lite and M8 Lite are complete. Follow
+  docs/roadmap.md in delivery order: post-MVP M9 only after owner approval.
   DeepL is the sole real MVP translation provider; mock is for offline tests.
   Retain the delivered OpenAI adapter dormant; no new OpenAI work or live tests.
   Prefer sequential batch execution and existing commands over new subsystems.
   Later stages fill missing Synthesis labels in chapters 2-42, preserve supplied
   Russian originals, audit separately, defer Old Symptoms, build contextual
-  memory and export JSONL and SQLite sidecars. Publicum and Kent DE use flat paths.
+  memory and export versioned JSONL (SQLite sidecar deferred, ADR-002). Publicum and Kent DE use flat paths.
   Write all project artifacts in English.
   Read AGENTS.md, README.md, docs/PRD.md, docs/architecture.md,
   docs/translation-quality.md and accepted ADRs as relevant.
