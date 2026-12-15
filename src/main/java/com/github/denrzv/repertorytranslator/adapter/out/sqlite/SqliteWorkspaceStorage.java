@@ -101,6 +101,15 @@ public final class SqliteWorkspaceStorage implements SnapshotStoreFactory, Snaps
     public <T> T inTransaction(Path workspaceDirectory, AccountingStorage.Transaction<T> work) {
         java.sql.Connection connection = workspace.openForWrite(workspaceDirectory);
         try {
+            return inTransaction(connection, work);
+        } finally {
+            SqliteWorkspace.closeQuietly(connection);
+        }
+    }
+
+    /** Runs one accounting transaction on {@code connection} without closing it. */
+    <T> T inTransaction(java.sql.Connection connection, AccountingStorage.Transaction<T> work) {
+        try {
             execute(connection, "BEGIN IMMEDIATE");
             T result = work.run(new SqliteReservationLedger(connection, clock));
             execute(connection, "COMMIT");
@@ -111,8 +120,6 @@ public final class SqliteWorkspaceStorage implements SnapshotStoreFactory, Snaps
         } catch (RuntimeException | Error e) {
             rollbackQuietly(connection);
             throw e;
-        } finally {
-            SqliteWorkspace.closeQuietly(connection);
         }
     }
 
