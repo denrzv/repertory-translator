@@ -58,14 +58,24 @@ public final class ProviderCatalog {
         return entries.stream().filter(e -> e.provider() == provider).findFirst();
     }
 
-    /** Every entry; with settings, each provider that has a section gets its fingerprint. */
+    /** Every entry; with settings, each provider that has a section gets its fingerprint and effective rules. */
     public List<Listed> list(ProviderSettingsFile settings) {
         List<Listed> listed = new ArrayList<>();
         for (Entry entry : entries) {
-            String fingerprint = settings != null && settings.section(entry.provider()).isPresent()
-                    ? factory.create(entry.provider(), settings).settingsFingerprint() : null;
-            listed.add(new Listed(entry, fingerprint));
+            if (settings != null && settings.section(entry.provider()).isPresent()) {
+                TranslationProvider provider = factory.create(entry.provider(), settings);
+                listed.add(new Listed(withRules(entry, provider.contract().ruleVersions()),
+                        provider.settingsFingerprint()));
+            } else {
+                listed.add(new Listed(entry, null));
+            }
         }
         return listed;
+    }
+
+    private static Entry withRules(Entry entry, List<String> rules) {
+        return new Entry(entry.provider(), entry.contractVersion(), entry.verifiedOn(), rules, entry.destinations(),
+                entry.retention(), entry.grouping(), entry.hints(), entry.glossaries(), entry.maxItemsPerRequest(),
+                entry.maxRequestBytes());
     }
 }

@@ -63,7 +63,8 @@ public final class JsonProviderSettingsReader implements ProviderSettingsReader 
     private static final Set<String> ROOT = Set.of(FORMAT, VERSION, "note", DISPATCH, MOCK, DEEPL, OPENAI);
     private static final Set<String> DISPATCH_FIELDS = Set.of("permitTtlSeconds");
     private static final Set<String> DEEPL_FIELDS = Set.of("plan", "modelType", "maxTextsPerRequest",
-            MAX_BYTES_FIELD, "glossaries", "maxGlossaryCandidates", CONNECT, REQUEST, TOTAL, CAP);
+            MAX_BYTES_FIELD, "glossaries", "maxGlossaryCandidates", CONNECT, REQUEST, TOTAL, CAP,
+            DeepLSettings.FLAT_PATH_CONTEXT);
     private static final Set<String> OPENAI_FIELDS = Set.of("model", "maxOutputTokens", "maxItemsPerRequest",
             MAX_BYTES_FIELD, "requestOverheadTokens", "reasoningEffort", "temperature", "serviceTier", CONNECT,
             REQUEST, TOTAL, CAP);
@@ -119,6 +120,9 @@ public final class JsonProviderSettingsReader implements ProviderSettingsReader 
         node.put(REQUEST, settings.requestTimeoutSeconds());
         node.put(TOTAL, settings.totalDeadlineSeconds());
         node.put(CAP, settings.responseCapBytes());
+        if (settings.flatPathContext()) {
+            node.put(DeepLSettings.FLAT_PATH_CONTEXT, settings.flatPathContext());
+        }
         return node;
     }
 
@@ -229,7 +233,9 @@ public final class JsonProviderSettingsReader implements ProviderSettingsReader 
                 intOr(node, CONNECT, DEEPL, DEFAULT_CONNECT_SECONDS),
                 intOr(node, REQUEST, DEEPL, DEFAULT_DEEPL_REQUEST_SECONDS),
                 intOr(node, TOTAL, DEEPL, DEFAULT_DEEPL_TOTAL_SECONDS),
-                longOr(node, CAP, DEEPL, DEFAULT_RESPONSE_CAP));
+                longOr(node, CAP, DEEPL, DEFAULT_RESPONSE_CAP),
+                node.has(DeepLSettings.FLAT_PATH_CONTEXT)
+                        && bool(node, DeepLSettings.FLAT_PATH_CONTEXT, DEEPL));
     }
 
     private static OpenAiSettings openai(JsonNode node) {

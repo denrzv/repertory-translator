@@ -2,13 +2,13 @@
 
 ## 1. Context and flags (prerequisite: none)
 
-- [ ] 1.1 Add `deepl.flatPathContext` with backward-compatible canonical settings and fingerprint, chapter grouping in `RequestBuilder` and the `deepl-flat-context-v1` context in `DeepLProvider.body` (design decisions 1–3; "Shared ancestor context" and "Opt-in flat-path chapter context"). Verify: settings parsing tests; a golden test proving that fingerprints and payload digests of existing settings are unchanged; localhost WireMock request-body tests for both scenarios; and a `provider preview` grouping test.
-- [ ] 1.2 Add the shared top-level segment helper, the `SEGMENTS_MERGED` and `INCONSISTENT_HEADING` flags and the run-level heading check (design decisions 2, 4 and 5; "Merged flat-path segments" and "Inconsistent flat-path headings"). Verify: unit tests cover every scenario, parentheses, ties and tree-label exemption. `run quality` and export tests show the codes with candidate quality unchanged.
+- [x] 1.1 Add `deepl.flatPathContext` with backward-compatible canonical settings and fingerprint, chapter grouping in `RequestBuilder` and the `deepl-flat-context-v1` context in `DeepLProvider.body` (design decisions 1–3; "Shared ancestor context" and "Opt-in flat-path chapter context"). Verify: settings parsing tests; a golden test proving that fingerprints and payload digests of existing settings are unchanged; localhost WireMock request-body tests for both scenarios; and a `provider preview` grouping test.
+- [x] 1.2 Add the shared top-level segment helper, the `SEGMENTS_MERGED` and `INCONSISTENT_HEADING` flags and the run-level heading check (design decisions 2, 4 and 5; "Merged flat-path segments" and "Inconsistent flat-path headings"). Verify: unit tests cover every scenario, parentheses, ties and tree-label exemption. `run quality` and export tests show the codes with candidate quality unchanged.
 
 ## 2. Documentation and verification (prerequisite: group 1)
 
-- [ ] 2.1 Document the setting and the context rule in `docs/translation-providers.md`, the new flags in `docs/execution.md`, and the flat-path context in `docs/translation-strategies.md`. Verify: the examples parse with the strict settings reader.
-- [ ] 2.2 Run full verification. Verify: `./mvnw -B -ntp clean verify` passes, `openspec validate add-flat-path-context --strict` and `openspec validate --all --strict` pass, and `gitleaks git --redact .` and `git diff --check` are clean.
+- [x] 2.1 Document the setting and the context rule in `docs/translation-providers.md`, the new flags in `docs/execution.md`, and the flat-path context in `docs/translation-strategies.md`. Verify: the examples parse with the strict settings reader.
+- [x] 2.2 Run full verification. Verify: `./mvnw -B -ntp clean verify` passes, `openspec validate add-flat-path-context --strict` and `openspec validate --all --strict` pass, and `gitleaks git --redact .` and `git diff --check` are clean.
 
 ## Workflow follow-up
 

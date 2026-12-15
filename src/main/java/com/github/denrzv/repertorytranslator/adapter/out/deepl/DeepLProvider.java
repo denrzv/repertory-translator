@@ -27,6 +27,7 @@ import com.github.denrzv.repertorytranslator.domain.provider.ProviderUsage;
 import com.github.denrzv.repertorytranslator.domain.provider.RequestItem;
 import com.github.denrzv.repertorytranslator.domain.provider.SettingsFingerprint;
 import com.github.denrzv.repertorytranslator.domain.provider.VerifiedGlossary;
+import com.github.denrzv.repertorytranslator.domain.text.TopLevelSegments;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -52,11 +53,16 @@ public final class DeepLProvider implements TranslationProvider {
 
     public static final String CONTRACT_VERSION = "deepl-translate-v1";
     public static final String CONTEXT_RULE = "deepl-context-v1";
+    public static final String FLAT_CONTEXT_RULE = "deepl-flat-context-v1";
+    public static final String FLAT_CONTEXT_NOTE = "Homeopathic repertory of symptoms, chapter \"%s\"."
+            + " The entries are rubric headings listing a symptom and its details.";
     public static final LocalDate VERIFIED_ON = LocalDate.of(2026, 12, 13);
     /** The bytes reserved for {@code ,"glossary_id":"<id>"} while a request's glossary is unresolved. */
     public static final int GLOSSARY_ID_ALLOWANCE = 96;
     static final String CONTEXT_SEPARATOR = "\n";
+    private static final List<String> BASE_RULES = List.of(CONTRACT_VERSION, CONTEXT_RULE, GlossaryEntrySet.VERSION);
     private static final String TEXT = "text";
+    private static final String CONTEXT = "context";
     private static final String AUTH_SCHEME = "DeepL-Auth-Key ";
     private static final Logger LOG = LoggerFactory.getLogger(DeepLProvider.class);
 
@@ -73,7 +79,7 @@ public final class DeepLProvider implements TranslationProvider {
             CredentialSource credentials, Clock clock) {
         this.settings = settings;
         this.contract = new ProviderContract(settings.provider(), CONTRACT_VERSION, VERIFIED_ON,
-                List.of(CONTRACT_VERSION, CONTEXT_RULE, GlossaryEntrySet.VERSION), null);
+                ruleVersions(settings.flatPathContext()), null);
         this.fingerprint = SettingsFingerprint.of(contract, settings, dispatch);
         this.translate = policy.resolve(Destination.https(settings.officialHost(),
                 OfficialDestinations.TRANSLATE_PATH));
@@ -91,6 +97,14 @@ public final class DeepLProvider implements TranslationProvider {
 
     static String[] authorization(com.github.denrzv.repertorytranslator.domain.provider.Credential credential) {
         return new String[] {"Authorization", AUTH_SCHEME + credential.value()};
+    }
+
+    /** The DeepL rule versions; the flat-path context rule is present only when the setting is enabled. */
+    public static List<String> ruleVersions(boolean flatPathContext) {
+        if (!flatPathContext) {
+            return BASE_RULES;
+        }
+        return List.of(CONTRACT_VERSION, CONTEXT_RULE, GlossaryEntrySet.VERSION, FLAT_CONTEXT_RULE);
     }
 
     @Override
@@ -216,7 +230,10 @@ public final class DeepLProvider implements TranslationProvider {
         root.put("target_lang", GlossaryEntrySet.deeplLanguage(request.targetLanguage()));
         RequestItem head = request.items().getFirst();
         if (head.strategy() == Strategy.TREE_LABEL && !head.context().isEmpty()) {
-            root.put("context", String.join(CONTEXT_SEPARATOR, head.context()));
+            root.put(CONTEXT, String.join(CONTEXT_SEPARATOR, head.context()));
+        } else if (settings.flatPathContext() && head.strategy() == Strategy.FLAT_PATH) {
+            String chapter = TopLevelSegments.split(head.source()).getFirst();
+            root.put(CONTEXT, FLAT_CONTEXT_NOTE.formatted(chapter));
         }
         root.put("split_sentences", "0");
         root.put("preserve_formatting", true);
@@ -236,7 +253,7 @@ public final class DeepLProvider implements TranslationProvider {
             destinations.add("https://" + host + OfficialDestinations.GLOSSARIES_PATH);
         }
         return new ProviderCatalog.Entry(ProviderName.DEEPL,
-                CONTRACT_VERSION, VERIFIED_ON, List.of(CONTRACT_VERSION, CONTEXT_RULE, GlossaryEntrySet.VERSION),
+                CONTRACT_VERSION, VERIFIED_ON, ruleVersions(false),
                 destinations, null, "items sharing one ancestor context and one glossary entry set, positional",
                 false, true, DeepLSettings.MAX_TEXTS, DeepLSettings.MAX_BYTES);
     }

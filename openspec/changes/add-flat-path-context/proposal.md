@@ -12,7 +12,7 @@ The existing advisory flags caught none of this. `docs/translation-strategies.md
 
 ## What Changes
 
-- **Opt-in DeepL setting `deepl.flatPathContext` (default `false`).** When it is `true`, flat-path items are grouped per chapter (the verbatim first top-level segment). Each request carries a fixed, versioned English domain note (`deepl-flat-context-v1`) plus `Chapter: <segment>` as `context`. Context is not billed. With the default, requests, payload digests and settings fingerprints stay exactly as they are today, so existing runs resume unchanged.
+- **Opt-in DeepL setting `deepl.flatPathContext` (default `false`).** When it is `true`, flat-path items are grouped per chapter (the verbatim first top-level segment). Each request carries, as `context`, a fixed, versioned English description (`deepl-flat-context-v1`) that names the chapter. It is written as document content, because DeepL documents `context` as surrounding content, not instructions. Context is not billed. With the default, requests, payload digests and settings fingerprints stay exactly as they are today, so existing runs resume unchanged.
 - **Two advisory flags for flat-path candidates, in `run quality` and the export `qualityFlags`:**
   - `SEGMENTS_MERGED`: the target has fewer top-level comma segments than the source; commas inside parentheses are ignored. Extra target commas are not flagged, because Russian grammar adds them before subordinate and participial clauses. On Sleep, 77 rows had fewer segments, all structural damage, while 46 had more, nearly all grammatical.
   - `INCONSISTENT_HEADING`: among a run's flat candidates sharing the same source first segment, or the same first two segments, this row's rendering of that heading differs from the run's majority rendering.

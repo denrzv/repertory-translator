@@ -3,6 +3,8 @@ package com.github.denrzv.repertorytranslator.domain.quality;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.github.denrzv.repertorytranslator.domain.planning.Strategy;
+import java.util.Arrays;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 
@@ -10,6 +12,10 @@ class QualityCheckTest {
 
     private static List<QualityFlag> check(String source, List<String> ancestors, String target) {
         return QualityCheck.check(source, ancestors, target);
+    }
+
+    private static List<QualityFlag> check(String source, List<String> ancestors, String target, Strategy strategy) {
+        return QualityCheck.check(source, ancestors, target, strategy);
     }
 
     @Test
@@ -144,6 +150,49 @@ class QualityCheckTest {
     void reportsMultipleFlagsInEnumOrderWithoutDuplicates() {
         assertThat(check("Pain, left, 3 hours", List.of(), "боль справа, 5 часов"))
                 .containsExactly(QualityFlag.NUMBER, QualityFlag.SIDE);
+    }
+
+    @Test
+    void flagsMergedSegmentsForFlatPathsOnly() {
+        assertThat(check("Sleep, deep", List.of(), "Спи крепко", Strategy.FLAT_PATH))
+                .containsExactly(QualityFlag.SEGMENTS_MERGED);
+        assertThat(check("Sleep, chill (mania-a-potu), during", List.of(),
+                "Сон, озноб (mania-a-potu), во время", Strategy.FLAT_PATH))
+                .doesNotContain(QualityFlag.SEGMENTS_MERGED);
+        assertThat(check("Sleep, dreams, stone lying on him", List.of(),
+                "Сон, сны, камень, лежащий на нём", Strategy.FLAT_PATH))
+                .doesNotContain(QualityFlag.SEGMENTS_MERGED);
+    }
+
+    @Test
+    void ignoresCommasInsideParenthesesForMergedSegments() {
+        assertThat(check("Sleep, (chill, during)", List.of(), "Сон (озноб, днём)", Strategy.FLAT_PATH))
+                .containsExactly(QualityFlag.SEGMENTS_MERGED);
+        assertThat(check("Sleep, (chill, during)", List.of(), "Сон, (озноб, днём)", Strategy.FLAT_PATH))
+                .isEmpty();
+        assertThat(check("Sleep, chill (chill, night)", List.of(),
+                "Сон, озноб (озноб, ночь)", Strategy.FLAT_PATH)).isEmpty();
+    }
+
+    @Test
+    void doesNotFlagMoreTargetSegmentsOrTreeLabels() {
+        assertThat(check("Sleep, dreams", List.of(), "Сон, сны, камень", Strategy.FLAT_PATH)).isEmpty();
+        assertThat(check("Sleep, dreams, stone lying on him", List.of(), "Сон", Strategy.TREE_LABEL))
+                .doesNotContain(QualityFlag.SEGMENTS_MERGED);
+        assertThat(check("Sleep, deep", List.of(), "Спи крепко")).isEmpty();
+    }
+
+    @Test
+    void qualityFlagsAreAlphabeticallyOrdered() {
+        assertThat(Arrays.stream(QualityFlag.values()).map(Enum::name).toList()).containsExactly(
+                "ADDED_ANATOMY", "INCONSISTENT_HEADING", "MODALITY", "NEGATION", "NUMBER", "RELIEF_STRENGTH",
+                "SCRIPT", "SEGMENTS_MERGED", "SIDE", "TIME");
+    }
+
+    @Test
+    void mergedSegmentsKeepEnumOrderWithOtherFlags() {
+        assertThat(check("Pain, left side", List.of(), "боль справа", Strategy.FLAT_PATH))
+                .containsExactly(QualityFlag.SEGMENTS_MERGED, QualityFlag.SIDE);
     }
 
     @Test
