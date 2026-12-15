@@ -9,6 +9,7 @@ import com.github.denrzv.repertorytranslator.domain.accounting.UnresolvedCharge;
 import com.github.denrzv.repertorytranslator.domain.execution.AttemptRef;
 import com.github.denrzv.repertorytranslator.domain.execution.CandidateOrigin;
 import com.github.denrzv.repertorytranslator.domain.execution.CandidateQuality;
+import com.github.denrzv.repertorytranslator.domain.execution.ExecutionContext;
 import com.github.denrzv.repertorytranslator.domain.execution.RunState;
 import com.github.denrzv.repertorytranslator.domain.execution.WorkItemKind;
 import com.github.denrzv.repertorytranslator.domain.execution.WorkItemState;
@@ -31,11 +32,14 @@ import java.util.Optional;
 final class SqliteRunQueries implements RunQueries {
 
     private static final String RUN = "SELECT r.run_id, r.plan_id, r.plan_digest, r.provider, r.state,"
-            + " p.item_count, (SELECT COUNT(*) FROM translation_candidate c WHERE c.run_id = r.run_id)"
+            + " p.item_count, (SELECT COUNT(*) FROM translation_candidate c WHERE c.run_id = r.run_id),"
+            + " r.context_json, r.context_digest"
             + " FROM translation_run r JOIN translation_plan p ON p.plan_id = r.plan_id"
             + " AND p.status = 'PUBLISHED' WHERE r.run_id = ? AND r.status = 'PUBLISHED'";
     private static final String WORK_ITEM_COUNTS = "SELECT kind, state, COUNT(*) FROM work_item WHERE run_id = ?"
             + " GROUP BY kind, state";
+    private static final String SUCCEEDED_WORK_ITEMS = "SELECT position, kind FROM work_item"
+            + " WHERE run_id = ? AND state = 'SUCCEEDED' ORDER BY position";
     private static final String WORK_ITEM_FAILURES = "SELECT position, kind, state, terminal_reason FROM work_item"
             + " WHERE run_id = ? AND state IN ('FAILED', 'STALE', 'UNRESOLVED') ORDER BY position";
     private static final String RESERVATION = "SELECT br.reservation_id, br.plan_id, br.plan_digest, br.provider,"
@@ -55,9 +59,11 @@ final class SqliteRunQueries implements RunQueries {
             + " c.attempt_sequence, c.request_id, c.provider, c.contract_version, c.settings_fingerprint,"
             + " c.model_type, c.effective_input_id, c.unit_id, c.row_key, c.target_text, c.quality,"
             + " c.evidence_json, c.created_at, c.position, s.snapshot_ref, s.rights_redistribution,"
-            + " u.target_language FROM translation_candidate c"
+            + " u.target_language, pi.position, pi.snapshot_id = c.snapshot_id, pi.unit_id,"
+            + " pi.effective_input_id FROM translation_candidate c"
             + " JOIN dataset_snapshot s ON s.snapshot_id = c.snapshot_id AND s.status = 'PUBLISHED'"
             + " JOIN translation_unit u ON u.unit_id = c.unit_id"
+            + " LEFT JOIN plan_item pi ON pi.plan_id = ? AND pi.row_key = c.row_key"
             + " WHERE c.run_id = ? AND c.quality <> 'FAILED'"
             + " ORDER BY c.snapshot_id, c.row_key, u.target_language, c.candidate_id";
 
@@ -75,11 +81,16 @@ final class SqliteRunQueries implements RunQueries {
     @Override
     public Optional<RunQueries.ExportData> exportData(long runId) {
         return inRead(() -> {
-            Optional<RunStatusService.Status> status = statusInTransaction(runId);
-            if (status.isEmpty()) {
+            RunRow run = run(runId);
+            if (run == null) {
                 return Optional.empty();
             }
-            return Optional.of(new RunQueries.ExportData(status.get(), candidatesInTransaction(runId)));
+            RunStatusService.Status status = status(run);
+            ExecutionContext context = new ExecutionContext(run.planId(), run.planDigest(), run.contextJson(),
+                    run.contextDigest());
+            CandidateRows candidates = candidatesInTransaction(runId, run.planId());
+            return Optional.of(new RunQueries.ExportData(status, candidates.candidates(), candidates.liveBindings(),
+                    context, succeededWorkItems(runId)));
         });
     }
 
@@ -88,13 +99,18 @@ final class SqliteRunQueries implements RunQueries {
         if (run == null) {
             return Optional.empty();
         }
+        return Optional.of(status(run));
+    }
+
+    private RunStatusService.Status status(RunRow run) throws SQLException {
+        long runId = run.runId();
         Counts counts = counts(runId);
         List<RunStatusService.Failure> failures = failures(runId);
         BudgetReservationView reservation = reservation("run-" + runId);
         List<UnresolvedCharge> charges = outstandingHolds(runId);
-        return Optional.of(new RunStatusService.Status(run.runId(), run.planId(), run.planDigest(), run.provider(),
+        return new RunStatusService.Status(run.runId(), run.planId(), run.planDigest(), run.provider(),
                 run.state(), run.scheduledPlanItems(), run.candidates(), counts.total(), counts.byKind(),
-                counts.byState(), failures, reservation, charges));
+                counts.byState(), failures, reservation, charges);
     }
 
     private RunRow run(long runId) throws SQLException {
@@ -105,7 +121,8 @@ final class SqliteRunQueries implements RunQueries {
                     return null;
                 }
                 return new RunRow(r.getLong(1), r.getLong(2), r.getString(3), ProviderName.parse(r.getString(4)),
-                        RunState.valueOf(r.getString(5)), r.getLong(6), r.getLong(7));
+                        RunState.valueOf(r.getString(5)), r.getLong(6), r.getLong(7), r.getString(8),
+                        r.getString(9));
             }
         }
     }
@@ -195,17 +212,42 @@ final class SqliteRunQueries implements RunQueries {
         return charges;
     }
 
-    private List<RunExportService.Candidate> candidatesInTransaction(long runId) throws SQLException {
+    private CandidateRows candidatesInTransaction(long runId, long planId) throws SQLException {
         List<RunExportService.Candidate> candidates = new ArrayList<>();
+        List<RunQueries.LivePlanBinding> liveBindings = new ArrayList<>();
         try (PreparedStatement s = connection.prepareStatement(CANDIDATES)) {
-            s.setLong(1, runId);
+            s.setLong(1, planId);
+            s.setLong(2, runId);
             try (ResultSet r = s.executeQuery()) {
                 while (r.next()) {
                     candidates.add(candidate(runId, r));
+                    liveBindings.add(livePlanBinding(r));
                 }
             }
         }
-        return List.copyOf(candidates);
+        return new CandidateRows(List.copyOf(candidates), List.copyOf(liveBindings));
+    }
+
+    private static RunQueries.LivePlanBinding livePlanBinding(ResultSet r) throws SQLException {
+        int position = r.getInt(22);
+        Integer livePosition = r.wasNull() ? null : position;
+        int snapshotMatch = r.getInt(23);
+        Boolean snapshotMatches = r.wasNull() ? null : snapshotMatch != 0;
+        return new RunQueries.LivePlanBinding(livePosition, snapshotMatches, r.getString(24), r.getString(25));
+    }
+
+    private List<RunQueries.SucceededWorkItem> succeededWorkItems(long runId) throws SQLException {
+        List<RunQueries.SucceededWorkItem> items = new ArrayList<>();
+        try (PreparedStatement s = connection.prepareStatement(SUCCEEDED_WORK_ITEMS)) {
+            s.setLong(1, runId);
+            try (ResultSet r = s.executeQuery()) {
+                while (r.next()) {
+                    items.add(new RunQueries.SucceededWorkItem(r.getInt(1),
+                            WorkItemKind.valueOf(r.getString(2))));
+                }
+            }
+        }
+        return List.copyOf(items);
     }
 
     private static RunExportService.Candidate candidate(long runId, ResultSet r) throws SQLException {
@@ -262,7 +304,11 @@ final class SqliteRunQueries implements RunQueries {
     }
 
     private record RunRow(long runId, long planId, String planDigest, ProviderName provider, RunState state,
-            long scheduledPlanItems, long candidates) {
+            long scheduledPlanItems, long candidates, String contextJson, String contextDigest) {
+    }
+
+    private record CandidateRows(List<RunExportService.Candidate> candidates,
+            List<RunQueries.LivePlanBinding> liveBindings) {
     }
 
     private record Counts(int total, Map<String, Integer> byKind, Map<String, Integer> byState) {

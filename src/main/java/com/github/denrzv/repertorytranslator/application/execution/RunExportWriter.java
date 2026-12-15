@@ -7,5 +7,5 @@ import java.util.List;
 public interface RunExportWriter {
 
     /** Writes the rows to a new file at {@code output} and returns its SHA-256. */
-    String write(Path output, List<RunExportService.Candidate> candidates, Runnable beforePublish);
+    String write(Path output, List<RunExportService.Row> rows, Runnable beforePublish);
 }
