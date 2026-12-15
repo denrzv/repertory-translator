@@ -57,6 +57,7 @@ Both adapters produce a snapshot of source rubrics in source order. Each rubric 
 - **Links and references.** Every `rubricremedy` row of the repertory is kept, including identical repeats. `weight` is the grade. A link to a missing rubric is a quarantined `MISSING_REFERENCE`. Every `remedy` and `metadata` row and the selected `info` row are kept verbatim as references and never translated.
 - **Rights.** The GPL v3 text in `info.license` is kept as a reference only. External processing, reuse and redistribution remain explicit `--rights` decisions.
 - **Verified sources.** Publicum, through the opt-in check below. Kent DE and Boericke need separate owner approval.
+- **Pin the source.** A snapshot is identified by the input file's SHA-256, and run results are not carried over to a new snapshot. Rebuilding the projection, even for unrelated tables, therefore produces a new snapshot whose rows are planned again. Import only from a byte-exact, read-only copy kept outside the application that regenerates the projection, named by its digest, and never from that application's working copy.
 
 ### Graph checks and quarantine
 
