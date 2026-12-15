@@ -1,11 +1,13 @@
 name: CI
 
-# Pull requests (including drafts) and pushes to main. Feature-branch pushes without a pull request do not
-# trigger CI; open a draft pull request to get CI evidence before review (docs/development-workflow.md).
+# Pull requests (including drafts) run Linux only; pushes to main and manual runs add macOS (issue #29).
+# Feature-branch pushes without a pull request do not trigger CI; open a draft pull request to get CI
+# evidence before review (docs/development-workflow.md).
 on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -22,7 +24,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-latest"]') || fromJSON('["ubuntu-latest", "macos-latest"]') }}
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
