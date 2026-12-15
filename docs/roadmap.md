@@ -73,7 +73,7 @@ Status: complete. Specified in `openspec/specs/` (`translation-providers`, `disp
 - Deliver start/resume/status/reconcile/export and deterministic local JSONL; verify offline end-to-end and crash recovery.
 - Defer concurrent scheduling, automatic retries, advanced rollback, external DeepL glossary lifecycle and extra reporting. Explicitly disable remote glossaries without silently altering approved requests. No new OpenAI work.
 
-Status: implemented for review under the active change [`execute-translation-runs`](../openspec/changes/execute-translation-runs); commands, states, accounting and limits are in [execution.md](execution.md).
+M5 Lite is complete. See the [archived change](../openspec/changes/archive/2026-12-15-execute-translation-runs). Commands, states, accounting and limits are in [execution.md](execution.md).
 
 ### M7 Pilot — Evaluate DeepL quality (#6)
 
