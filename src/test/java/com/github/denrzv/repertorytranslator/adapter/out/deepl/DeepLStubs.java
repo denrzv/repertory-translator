@@ -41,8 +41,12 @@ final class DeepLStubs implements AutoCloseable {
     }
 
     static DeepLSettings settings(int maxTexts, int maxBytes, boolean glossaries) {
+        return settings(maxTexts, maxBytes, glossaries, false);
+    }
+
+    static DeepLSettings settings(int maxTexts, int maxBytes, boolean glossaries, boolean flatPathContext) {
         return new DeepLSettings(DeepLSettings.Plan.PRO, "quality_optimized", maxTexts, maxBytes, glossaries, 3, 2, 2,
-                4, 1_048_576);
+                4, 1_048_576, flatPathContext);
     }
 
     static ProviderRequest request(List<String> context, String... sources) {

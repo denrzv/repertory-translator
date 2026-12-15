@@ -1,6 +1,6 @@
 # Translation strategies
 
-For explicit trees, translate a node label with its original ancestor chain as context. For flat paths use the full string as baseline and benchmark separate chapter context. Never reconstruct native hierarchy from translated punctuation.
+For explicit trees, translate a node label with its original ancestor chain as context. For flat paths use the full string as baseline and benchmark separate chapter context. Without context, DeepL read some Publicum Sleep paths as sentences, for example an imperative "Спи…" for `Sleep, …`. The opt-in DeepL setting `flatPathContext` sends a fixed description that names the chapter (rule `deepl-flat-context-v1`). The flags `SEGMENTS_MERGED` and `INCONSISTENT_HEADING` measure structural damage, so each strategy can be compared on the same chapter. Never reconstruct native hierarchy from translated punctuation.
 
 | Operation | Behavior |
 |---|---|

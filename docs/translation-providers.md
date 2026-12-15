@@ -9,7 +9,7 @@ The adapter contracts were checked against the official documentation on **2026-
 | Provider | Contract | Rule versions | Destination |
 |---|---|---|---|
 | `mock` | `mock-v1` | `mock-v1` | none; local only |
-| `deepl` | `deepl-translate-v1` | `deepl-translate-v1`, `deepl-context-v1`, `deepl-glossary-v2` | `https://api.deepl.com` (plan `PRO`) or `https://api-free.deepl.com` (plan `FREE`): `/v2/translate`, `/v3/glossaries` |
+| `deepl` | `deepl-translate-v1` | `deepl-translate-v1`, `deepl-context-v1`, `deepl-glossary-v2`; plus `deepl-flat-context-v1` when `flatPathContext` is `true` | `https://api.deepl.com` (plan `PRO`) or `https://api-free.deepl.com` (plan `FREE`): `/v2/translate`, `/v3/glossaries` |
 | `openai` | `openai-responses-v1` | `openai-responses-v1`, `oa-translate-v1` | `https://api.openai.com/v1/responses` |
 
 **DeepL sources:**
@@ -29,10 +29,10 @@ The adapter contracts were checked against the official documentation on **2026-
 
 ### DeepL mapping
 
-- **Request body.** `POST /v2/translate` with a JSON body carrying `text` (one per item, in order), `source_lang` (always sent, so no language detection happens), `target_lang` and `context`. The `context` value is the shared ancestor path; DeepL does not bill it.
+- **Request body.** `POST /v2/translate` with a JSON body carrying `text` (one per item, in order), `source_lang` (always sent, so no language detection happens), `target_lang` and `context`. The `context` value is the shared ancestor path; DeepL does not bill it. A flat-path unit has no ancestors and is sent without `context`, unless `flatPathContext` is `true`. In that case the request carries the fixed descriptive text of rule `deepl-flat-context-v1`: `Homeopathic repertory of symptoms, chapter "<first segment>". The entries are rubric headings listing a symptom and its details.` It is document content, not instructions: DeepL warns that prompt-style instructions in `context` do not work reliably. The first segment is the verbatim text before the first comma outside parentheses.
 - **Other fields.** `split_sentences` `0`, `preserve_formatting` `true`, `show_billed_characters` `true`, the configured `model_type` and, only with a verified glossary, `glossary_id`.
 - **Header.** `Authorization: DeepL-Auth-Key <key>`.
-- **Request grouping.** Items share a request only when they have the same ancestor context and the same glossary entry set. Hints have no channel; affected items record `HINTS_NOT_SUPPORTED`.
+- **Request grouping.** Items share a request only when they have the same ancestor context and the same glossary entry set. With `flatPathContext`, flat-path items also need the same first segment. Hints have no channel; affected items record `HINTS_NOT_SUPPORTED`.
 - **Response.** Translations are positional. Their count must equal the request's, and each text must be non-empty. `billed_characters` and `model_type_used` are kept, also when a translation's text fails validation. A billed count that differs from the sent code points is a usage discrepancy.
 
 ### DeepL glossaries
@@ -85,7 +85,7 @@ A field named like a credential (such as `apiKey`, `key`, `token`, `secret` or `
 | Section | Fields (default) |
 |---|---|
 | `dispatch` | `permitTtlSeconds` 1–300 (60) |
-| `deepl` | `plan` `PRO` or `FREE` (required); `modelType` `quality_optimized` or `prefer_quality_optimized` (required); `maxTextsPerRequest` 1–50 (50); `maxRequestBytes` ≤ 131,072 (131,072); `glossaries` (`false`); `maxGlossaryCandidates` 1–10 (3); `connectTimeoutSeconds` (10); `requestTimeoutSeconds` (30); `totalDeadlineSeconds` (60); `responseCapBytes` ≤ 8 MiB (1 MiB) |
+| `deepl` | `plan` `PRO` or `FREE` (required); `modelType` `quality_optimized` or `prefer_quality_optimized` (required); `maxTextsPerRequest` 1–50 (50); `maxRequestBytes` ≤ 131,072 (131,072); `glossaries` (`false`); `flatPathContext` (`false`): send the flat-path chapter context. When `false` it is omitted from the canonical settings, so existing fingerprints are unchanged. `maxGlossaryCandidates` 1–10 (3); `connectTimeoutSeconds` (10); `requestTimeoutSeconds` (30); `totalDeadlineSeconds` (60); `responseCapBytes` ≤ 8 MiB (1 MiB) |
 | `openai` | `model` (required; no model is built in); `maxOutputTokens` ≥ 16 (required); `maxItemsPerRequest` ≤ 500 (50); `maxRequestBytes` (200,000); `requestOverheadTokens`; `reasoningEffort`; `temperature` 0–2 as a decimal string; `serviceTier`, only `default`; `connectTimeoutSeconds` (10); `requestTimeoutSeconds` (120); `totalDeadlineSeconds` (180); `responseCapBytes` ≤ 8 MiB (1 MiB) |
 | `mock` | no fields |
 

@@ -102,6 +102,19 @@ class ProviderCliTest {
     }
 
     @Test
+    void deeplFlatPathContextRuleListedOnlyWhenEnabled() throws IOException {
+        Path flat = Files.writeString(dir.resolve("flat-settings.json"),
+                "{\"format\":\"repertory-provider-settings\",\"formatVersion\":1,\"deepl\":{"
+                        + "\"plan\":\"PRO\",\"modelType\":\"quality_optimized\",\"flatPathContext\":true}}");
+
+        JsonNode enabled = json(run(PROVIDER, LIST, SETTINGS, flat, JSON)).get("providers").get(1);
+        JsonNode disabled = json(run(PROVIDER, LIST, SETTINGS, EXAMPLE, JSON)).get("providers").get(1);
+
+        assertThat(enabled.get("ruleVersions").toString()).contains("deepl-flat-context-v1");
+        assertThat(disabled.get("ruleVersions").toString()).doesNotContain("deepl-flat-context-v1");
+    }
+
+    @Test
     void providerListStatesRetention() {
         JsonNode openAi = json(run(PROVIDER, LIST, JSON)).get("providers").get(2);
 

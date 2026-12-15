@@ -7,11 +7,14 @@ import com.github.denrzv.repertorytranslator.domain.execution.ExecutionContext;
 import com.github.denrzv.repertorytranslator.domain.execution.ExecutionContextContent;
 import com.github.denrzv.repertorytranslator.domain.execution.ExecutionContextContent.PlanItem;
 import com.github.denrzv.repertorytranslator.domain.execution.WorkItemKind;
+import com.github.denrzv.repertorytranslator.domain.planning.Strategy;
 import com.github.denrzv.repertorytranslator.domain.planning.TranslationUnit;
 import com.github.denrzv.repertorytranslator.domain.quality.QualityCheck;
 import com.github.denrzv.repertorytranslator.domain.quality.QualityFlag;
+import com.github.denrzv.repertorytranslator.domain.text.TopLevelSegments;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -35,6 +38,7 @@ public final class RunCandidateReview {
     private static final String SUCCEEDED_PREFIX = "SUCCEEDED ";
     private static final String UNRESOLVED_ROW_KEY = " rowKey does not resolve to exactly one plan item";
     private static final String LIVE_BINDING = " live plan binding ";
+    private static final int[] HEADING_LEVELS = {1, 2};
 
     /** One verified candidate, its context unit and its offline quality flags. */
     public record ReviewedCandidate(RunExportService.Candidate candidate, TranslationUnit unit,
@@ -82,11 +86,86 @@ public final class RunCandidateReview {
             PlanItem item = verifyCandidate(candidate, liveBindings.get(i), data, content, planItems, succeeded);
             recordCandidate(seen, candidate, item);
             TranslationUnit unit = item.unit();
-            List<QualityFlag> flags = QualityCheck.check(unit.sourceText(), unit.context(), candidate.targetText());
+            List<QualityFlag> flags = QualityCheck.check(unit.sourceText(), unit.context(), candidate.targetText(),
+                    unit.strategy());
             reviewed.add(new ReviewedCandidate(candidate, unit, flags));
         }
         verifyCompleteness(expectedPositions(succeeded), seen);
+        applyInconsistentHeadings(reviewed);
         return new Review(data.status(), reviewed);
+    }
+
+    private static void applyInconsistentHeadings(List<ReviewedCandidate> reviewed) {
+        Set<Integer> flagged = inconsistentHeadings(reviewed);
+        for (int index : flagged) {
+            ReviewedCandidate entry = reviewed.get(index);
+            reviewed.set(index, new ReviewedCandidate(entry.candidate(), entry.unit(),
+                    withFlag(entry.qualityFlags(), QualityFlag.INCONSISTENT_HEADING)));
+        }
+    }
+
+    private static List<QualityFlag> withFlag(List<QualityFlag> flags, QualityFlag flag) {
+        EnumSet<QualityFlag> sorted = EnumSet.noneOf(QualityFlag.class);
+        sorted.addAll(flags);
+        sorted.add(flag);
+        return List.copyOf(sorted);
+    }
+
+    private static Set<Integer> inconsistentHeadings(List<ReviewedCandidate> reviewed) {
+        Set<Integer> flagged = new HashSet<>();
+        for (int level : HEADING_LEVELS) {
+            collectInconsistent(reviewed, level, flagged);
+        }
+        return flagged;
+    }
+
+    private static void collectInconsistent(List<ReviewedCandidate> reviewed, int level, Set<Integer> flagged) {
+        Map<List<String>, List<Integer>> members = new HashMap<>();
+        Map<List<String>, Map<String, Integer>> counts = new HashMap<>();
+        Map<Integer, String> renderings = new HashMap<>();
+        for (int i = 0; i < reviewed.size(); i++) {
+            ReviewedCandidate entry = reviewed.get(i);
+            if (entry.unit().strategy() != Strategy.FLAT_PATH) {
+                continue;
+            }
+            List<String> source = TopLevelSegments.split(entry.unit().sourceText());
+            if (source.size() < level) {
+                continue;
+            }
+            List<String> target = TopLevelSegments.split(entry.candidate().targetText());
+            if (target.size() < level) {
+                continue;
+            }
+            List<String> group = List.copyOf(source.subList(0, level));
+            String rendering = target.get(level - 1);
+            members.computeIfAbsent(group, k -> new ArrayList<>()).add(i);
+            counts.computeIfAbsent(group, k -> new HashMap<>()).merge(rendering, 1, Integer::sum);
+            renderings.put(i, rendering);
+        }
+        for (Map.Entry<List<String>, Map<String, Integer>> group : counts.entrySet()) {
+            if (group.getValue().size() < 2) {
+                continue;
+            }
+            String majority = majority(group.getValue());
+            for (int index : members.get(group.getKey())) {
+                if (!renderings.get(index).equals(majority)) {
+                    flagged.add(index);
+                }
+            }
+        }
+    }
+
+    private static String majority(Map<String, Integer> counts) {
+        String best = null;
+        int bestCount = 0;
+        for (Map.Entry<String, Integer> entry : counts.entrySet()) {
+            int count = entry.getValue();
+            if (best == null || count > bestCount || (count == bestCount && entry.getKey().compareTo(best) < 0)) {
+                best = entry.getKey();
+                bestCount = count;
+            }
+        }
+        return best;
     }
 
     private RunQueries.ExportData read(Path workspace, long runId) {

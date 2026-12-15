@@ -2,11 +2,13 @@ package com.github.denrzv.repertorytranslator.application.provider;
 
 import com.github.denrzv.repertorytranslator.domain.planning.DispatchEligibility;
 import com.github.denrzv.repertorytranslator.domain.planning.EffectiveInput;
+import com.github.denrzv.repertorytranslator.domain.planning.Strategy;
 import com.github.denrzv.repertorytranslator.domain.provider.DeepLSettings;
 import com.github.denrzv.repertorytranslator.domain.provider.GlossaryEntrySet;
 import com.github.denrzv.repertorytranslator.domain.provider.ProviderName;
 import com.github.denrzv.repertorytranslator.domain.provider.ProviderRequest;
 import com.github.denrzv.repertorytranslator.domain.provider.RequestItem;
+import com.github.denrzv.repertorytranslator.domain.text.TopLevelSegments;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -28,6 +30,7 @@ public final class RequestBuilder {
     public static final String OVERSIZED = "OVERSIZED";
     public static final String GLOSSARIES_DISABLED = "GLOSSARIES_DISABLED";
     private static final String DRAFT_ID = "draft";
+    private static final String CHAPTER_KEY = "\u0000chapter:";
 
     /** The requests of a build and the plan items that did not become request items, with their reason. */
     public record Build(List<ProviderRequest> requests, List<Unbuilt> unbuilt) {
@@ -110,6 +113,11 @@ public final class RequestBuilder {
                 positions);
         String key = pair + "\u0000" + String.join("\u0001", item.unit().context()) + "\u0000"
                 + item.unit().strategy() + "\u0000" + (applied == null ? "" : applied.contentDigest());
+        if (item.unit().strategy() == Strategy.FLAT_PATH
+                && ((DeepLSettings) provider.settings()).flatPathContext()) {
+            String chapter = TopLevelSegments.split(item.unit().sourceText()).getFirst();
+            key += CHAPTER_KEY + chapter;
+        }
         return new Draft(built, key, applied);
     }
 

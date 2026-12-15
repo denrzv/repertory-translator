@@ -10,11 +10,15 @@ import static com.github.tomakehurst.wiremock.client.WireMock.postRequestedFor;
 import static com.github.tomakehurst.wiremock.client.WireMock.urlEqualTo;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.github.denrzv.repertorytranslator.adapter.out.http.OfficialDestinations;
+import com.github.denrzv.repertorytranslator.application.provider.Contexts;
+import com.github.denrzv.repertorytranslator.application.provider.RequestBuilder;
 import com.github.denrzv.repertorytranslator.domain.provider.BillingCertainty;
 import com.github.denrzv.repertorytranslator.domain.provider.ConsumedPermit;
 import com.github.denrzv.repertorytranslator.domain.provider.DeepLSettings;
 import com.github.denrzv.repertorytranslator.domain.provider.Destination;
 import com.github.denrzv.repertorytranslator.domain.provider.DispatchPermit;
+import com.github.denrzv.repertorytranslator.domain.provider.DispatchSettings;
 import com.github.denrzv.repertorytranslator.domain.provider.FailureKind;
 import com.github.denrzv.repertorytranslator.domain.provider.GlossaryEntrySet;
 import com.github.denrzv.repertorytranslator.domain.provider.OutcomeReason;
@@ -22,7 +26,9 @@ import com.github.denrzv.repertorytranslator.domain.provider.PreparedRequest;
 import com.github.denrzv.repertorytranslator.domain.provider.ProviderFixtures;
 import com.github.denrzv.repertorytranslator.domain.provider.ProviderOutcome;
 import com.github.denrzv.repertorytranslator.domain.provider.ProviderRequest;
+import com.github.denrzv.repertorytranslator.domain.provider.RequestItem;
 import com.github.denrzv.repertorytranslator.domain.provider.VerifiedGlossary;
+import com.github.denrzv.repertorytranslator.support.RecordingCredentials;
 import com.github.denrzv.repertorytranslator.support.TestPermits;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -32,11 +38,15 @@ import java.time.Duration;
 import java.util.List;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import tools.jackson.databind.json.JsonMapper;
 
 /** Task 5.1: the DeepL translate mapping against a loopback stub. */
 class DeepLProviderTest {
 
     private static final String TRACE = "trace-7";
+    private static final JsonMapper MAPPER = JsonMapper.builder().build();
+    private static final String NOTE = "Homeopathic repertory of symptoms, chapter \"%s\"."
+            + " The entries are rubric headings listing a symptom and its details.";
     private DeepLStubs stubs = new DeepLStubs();
 
     @AfterEach
@@ -93,6 +103,92 @@ class DeepLProviderTest {
                 StandardCharsets.UTF_8);
 
         assertThat(body).doesNotContain("context");
+    }
+
+    @Test
+    void flatPathsWithoutSettingSendNoContext() {
+        reply(200, translations("Сон, глубокий", "Головокружение, утро"));
+        ProviderRequest request = new RequestBuilder(stubs.provider).build(Contexts.plan()
+                .item(List.of(), "Sleep, deep").item(List.of(), "Vertigo, morning").build())
+                .requests().getFirst();
+        PreparedRequest prepared = stubs.provider.prepare(request, null);
+        String body = new String(prepared.body(), StandardCharsets.UTF_8);
+
+        assertThat(body).doesNotContain("context");
+        assertThat(stubs.provider.send(prepared, TestPermits.consumed(prepared)))
+                .isInstanceOf(ProviderOutcome.Translated.class);
+        stubs.server.verify(1, postRequestedFor(urlEqualTo(DeepLStubs.TRANSLATE))
+                .withRequestBody(equalTo(body)));
+    }
+
+    @Test
+    void flatPathChapterContextGroupsByChapterAndSendsContext() {
+        closeAndReplace(DeepLStubs.settings(50, 131_072, true, true));
+        RequestBuilder.Build build = new RequestBuilder(stubs.provider).build(Contexts.plan()
+                .item(List.of(), "Sleep, deep")
+                .item(List.of(), "Sleep, chill, during")
+                .item(List.of(), "Vertigo, morning").build());
+
+        assertThat(build.requests()).hasSize(2);
+        assertThat(build.requests().get(0).items()).extracting(RequestItem::source)
+                .containsExactly("Sleep, deep", "Sleep, chill, during");
+        assertThat(build.requests().get(1).items()).extracting(RequestItem::source)
+                .containsExactly("Vertigo, morning");
+        assertThat(DeepLProvider.FLAT_CONTEXT_NOTE).isEqualTo(NOTE);
+        PreparedRequest sleep = stubs.provider.prepare(build.requests().get(0), null);
+        PreparedRequest vertigo = stubs.provider.prepare(build.requests().get(1), null);
+        String sleepBody = new String(sleep.body(), StandardCharsets.UTF_8);
+        String vertigoBody = new String(vertigo.body(), StandardCharsets.UTF_8);
+        assertThat(context(sleep)).isEqualTo(NOTE.formatted("Sleep"));
+        assertThat(context(vertigo)).isEqualTo(NOTE.formatted("Vertigo"));
+        assertThat(context(sleep)).doesNotContain("\n");
+        stubs.server.stubFor(post(urlEqualTo(DeepLStubs.TRANSLATE)).withRequestBody(equalTo(sleepBody))
+                .willReturn(okJson(translations("Сон, глубокий", "Сон, озноб, днём"))));
+        stubs.server.stubFor(post(urlEqualTo(DeepLStubs.TRANSLATE)).withRequestBody(equalTo(vertigoBody))
+                .willReturn(okJson(translations("Головокружение, утро"))));
+
+        assertThat(stubs.provider.send(sleep, TestPermits.consumed(sleep)))
+                .isInstanceOf(ProviderOutcome.Translated.class);
+        assertThat(stubs.provider.send(vertigo, TestPermits.consumed(vertigo)))
+                .isInstanceOf(ProviderOutcome.Translated.class);
+        stubs.server.verify(1, postRequestedFor(urlEqualTo(DeepLStubs.TRANSLATE))
+                .withRequestBody(equalTo(sleepBody)));
+        stubs.server.verify(1, postRequestedFor(urlEqualTo(DeepLStubs.TRANSLATE))
+                .withRequestBody(equalTo(vertigoBody)));
+    }
+
+    @Test
+    void flatPathContextChangesRulesAndFingerprintOnlyWhenEnabled() {
+        DeepLSettings off = DeepLStubs.settings(50, 131_072, true, false);
+        DeepLSettings on = DeepLStubs.settings(50, 131_072, true, true);
+        DeepLProvider offProvider = new DeepLProvider(off, DispatchSettings.DEFAULT, new OfficialDestinations(),
+                new RecordingCredentials(), DeepLStubs.CLOCK);
+        DeepLProvider onProvider = new DeepLProvider(on, DispatchSettings.DEFAULT, new OfficialDestinations(),
+                new RecordingCredentials(), DeepLStubs.CLOCK);
+
+        assertThat(offProvider.contract().ruleVersions()).containsExactly("deepl-translate-v1",
+                "deepl-context-v1", "deepl-glossary-v2");
+        assertThat(onProvider.contract().ruleVersions()).containsExactly("deepl-translate-v1",
+                "deepl-context-v1", "deepl-glossary-v2", DeepLProvider.FLAT_CONTEXT_RULE);
+        assertThat(onProvider.settingsFingerprint()).isNotEqualTo(offProvider.settingsFingerprint());
+    }
+
+    @Test
+    void treeLabelContextIsUnchangedWhenFlatPathContextEnabled() {
+        closeAndReplace(DeepLStubs.settings(50, 131_072, true, true));
+        PreparedRequest prepared = stubs.provider.prepare(
+                DeepLStubs.request(DeepLStubs.SLEEP_WAKING, "early", "late"), null);
+
+        assertThat(context(prepared)).isEqualTo("Sleep\nWaking");
+    }
+
+    private void closeAndReplace(DeepLSettings settings) {
+        stubs.close();
+        stubs = new DeepLStubs(settings);
+    }
+
+    private static String context(PreparedRequest prepared) {
+        return MAPPER.readTree(prepared.body()).get("context").stringValue();
     }
 
     @Test

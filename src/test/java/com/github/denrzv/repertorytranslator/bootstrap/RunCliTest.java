@@ -341,6 +341,59 @@ class RunCliTest {
     }
 
     @Test
+    void qualityAndExportReportFlatPathCodesWithoutChangingCandidateQuality() throws Exception {
+        Path input = dir.resolve("flat-quality.jsonl");
+        String dataset = "flat-quality";
+        Files.writeString(input, String.join("\n",
+                flatRow(dataset, "r1", "Sleep, deep"),
+                flatRow(dataset, "r2", "Sleep, chill"),
+                flatRow(dataset, "r3", "Sleep, dreams, stone lying on him"),
+                flatRow(dataset, "r4", "Vertigo, turning")) + "\n");
+        assertThat(run("import", "--adapter", "jsonl", "--dataset", dataset, "--input", input, "--workspace", ws,
+                "--rights", "external-processing=permitted").exit()).isZero();
+        long plan = createPlan(dataset);
+        Run started = run("run", "start", "--plan", plan, "--provider", "mock", "--workspace", ws, "--json");
+        assertThat(started.exit()).as(started.err()).isZero();
+        long runId = json(started).get("runId").longValue();
+        updateTarget(runId, "r1", "Сон, глубокий");
+        updateTarget(runId, "r2", "Спи, озноб");
+        updateTarget(runId, "r3", "Сон, сны");
+        updateTarget(runId, "r4", "Головокружение");
+        byte[] database = Files.readAllBytes(ws.resolve("workspace.sqlite"));
+
+        JsonNode quality = json(run("run", "quality", "--run", runId, "--workspace", ws, "--json"));
+        assertThat(quality.get("byCode").get("INCONSISTENT_HEADING").intValue()).isEqualTo(1);
+        assertThat(quality.get("byCode").get("SEGMENTS_MERGED").intValue()).isEqualTo(2);
+        assertThat(quality.get("flagged").intValue()).isEqualTo(3);
+
+        Path output = Files.createDirectory(dir.resolve("flat-out")).resolve("results.jsonl");
+        Run exported = run("run", "export", "--run", runId, "--output", output, "--workspace", ws, "--json");
+        assertThat(exported.exit()).as(exported.err()).isZero();
+        Map<String, JsonNode> rows = new HashMap<>();
+        for (String line : Files.readAllLines(output)) {
+            JsonNode node = MAPPER.readTree(line);
+            rows.put(node.get("rowKey").stringValue(), node);
+        }
+        assertThat(rows.get("r1").get("qualityFlags").isEmpty()).isTrue();
+        assertThat(rows.get("r2").get("qualityFlags").toString()).isEqualTo("[\"INCONSISTENT_HEADING\"]");
+        assertThat(rows.get("r3").get("qualityFlags").toString()).isEqualTo("[\"SEGMENTS_MERGED\"]");
+        assertThat(rows.get("r4").get("qualityFlags").toString()).isEqualTo("[\"SEGMENTS_MERGED\"]");
+        assertThat(rows.values()).allSatisfy(node ->
+                assertThat(node.get("quality").stringValue()).isEqualTo("MACHINE_TRANSLATED"));
+        assertThat(Files.readAllBytes(ws.resolve("workspace.sqlite"))).isEqualTo(database);
+    }
+
+    private static String flatRow(String dataset, String key, String text) {
+        return "{\"datasetId\": \"" + dataset + "\", \"rowKey\": \"" + key + "\", \"rubricId\": \"" + key
+                + "\", \"structure\": \"FLAT_PATH\", \"sourceLanguage\": \"en\", \"sourceText\": \"" + text + "\"}";
+    }
+
+    private void updateTarget(long runId, String rowKey, String target) throws Exception {
+        TestImports.execute(ws, "UPDATE translation_candidate SET target_text = '" + target
+                + "' WHERE run_id = " + runId + " AND row_key = '" + rowKey + "'");
+    }
+
+    @Test
     void exportRejectsStructuralCandidateViolationsWithExitThreeAndWritesNothing() throws Exception {
         importSynthetic();
         long plan = createPlan("synthetic-en");

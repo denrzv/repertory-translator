@@ -101,6 +101,43 @@ class RequestBuilderTest {
     }
 
     @Test
+    void flatPathContextGroupsFlatPathsByChapter() {
+        DeepLSettings d = deepl();
+        DeepLSettings flat = new DeepLSettings(d.plan(), d.modelType(), d.maxTextsPerRequest(), d.maxRequestBytes(),
+                d.glossaries(), d.maxGlossaryCandidates(), d.connectTimeoutSeconds(), d.requestTimeoutSeconds(),
+                d.totalDeadlineSeconds(), d.responseCapBytes(), true);
+        Contexts contexts = Contexts.plan().item(List.of(), "Sleep, deep")
+                .item(List.of(), "Sleep, chill, during").item(List.of(), "Vertigo, morning");
+        RequestBuilder.Build enabled = new RequestBuilder(new FakeProvider(flat)).build(contexts.build());
+
+        assertThat(enabled.requests()).hasSize(2);
+        assertThat(enabled.requests().get(0).items()).extracting(RequestItem::source)
+                .containsExactly("Sleep, deep", "Sleep, chill, during");
+        assertThat(enabled.requests().get(1).items()).extracting(RequestItem::source)
+                .containsExactly("Vertigo, morning");
+        RequestBuilder.Build disabled = deeplBuild(contexts);
+        assertThat(disabled.requests()).singleElement().satisfies(request ->
+                assertThat(request.items()).hasSize(3));
+    }
+
+    @Test
+    void flatPathChapterKeepsParenthesizedCommasTogether() {
+        DeepLSettings d = deepl();
+        DeepLSettings flat = new DeepLSettings(d.plan(), d.modelType(), d.maxTextsPerRequest(), d.maxRequestBytes(),
+                d.glossaries(), d.maxGlossaryCandidates(), d.connectTimeoutSeconds(), d.requestTimeoutSeconds(),
+                d.totalDeadlineSeconds(), d.responseCapBytes(), true);
+        RequestBuilder.Build build = new RequestBuilder(new FakeProvider(flat)).build(Contexts.plan()
+                .item(List.of(), "Sleep (with, comma), deep")
+                .item(List.of(), "Sleep (with, comma), chill")
+                .item(List.of(), "Sleep, other").build());
+
+        assertThat(build.requests()).hasSize(2);
+        assertThat(build.requests().get(0).items()).extracting(RequestItem::source)
+                .containsExactly("Sleep (with, comma), deep", "Sleep (with, comma), chill");
+        assertThat(build.requests().get(1).items()).extracting(RequestItem::source).containsExactly("Sleep, other");
+    }
+
+    @Test
     void glossarySetsSplitDeepLGroups() {
         RequestBuilder.Build build = deeplBuild(Contexts.plan()
                 .item(SLEEP_WAKING, "burning", List.of(), List.of(term("g1", "burning", "жгучая")))

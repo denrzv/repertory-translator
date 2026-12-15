@@ -51,6 +51,7 @@ class JsonProviderSettingsReaderTest {
         assertThat(settings.deepl().officialHost()).isEqualTo(DeepLSettings.FREE_HOST);
         assertThat(settings.deepl().maxTextsPerRequest()).isEqualTo(50);
         assertThat(settings.deepl().glossaries()).isFalse();
+        assertThat(settings.deepl().flatPathContext()).isFalse();
         assertThat(settings.openai().model()).isEqualTo("example-model");
         assertThat(settings.openai().serviceTier()).isEqualTo("default");
         assertThat(settings.openai().temperature()).isNull();
@@ -109,6 +110,27 @@ class JsonProviderSettingsReaderTest {
         assertThat(canonical).doesNotContain("apiKey", "api_key", "authorization", "token", "secret");
         assertThat(reader.canonicalJson(reader.parse(canonical))).isEqualTo(canonical);
         assertThat(reader.parse(canonical)).isEqualTo(settings);
+    }
+
+    @Test
+    void flatPathContextParsesStrictlyAndIsOmittedFromCanonicalContentWhenFalse() throws IOException {
+        String base = HEAD + "\"deepl\":{\"plan\":\"FREE\",\"modelType\":\"quality_optimized\"";
+        ProviderSettingsFile absent = read(base + "}}");
+        ProviderSettingsFile explicitFalse = read(base + ",\"flatPathContext\":false}}");
+        ProviderSettingsFile enabled = read(base + ",\"flatPathContext\":true}}");
+
+        assertThat(absent.deepl().flatPathContext()).isFalse();
+        assertThat(explicitFalse.deepl().flatPathContext()).isFalse();
+        assertThat(reader.canonicalJson(explicitFalse)).isEqualTo(reader.canonicalJson(absent))
+                .doesNotContain("flatPathContext");
+        assertThat(enabled.deepl().flatPathContext()).isTrue();
+        String canonical = reader.canonicalJson(enabled);
+        assertThat(canonical).contains("\"flatPathContext\":true");
+        assertThat(reader.parse(canonical)).isEqualTo(enabled);
+        assertThat(reader.canonicalJson(reader.parse(canonical))).isEqualTo(canonical);
+        rejected(base + ",\"flatPathContext\":\"yes\"}}", "deepl.flatPathContext must be true or false");
+        rejected(base + ",\"flatPathContext\":1}}", "deepl.flatPathContext must be true or false");
+        rejected(base + ",\"flatPathContext\":null}}", "deepl.flatPathContext must be true or false");
     }
 
     @Test

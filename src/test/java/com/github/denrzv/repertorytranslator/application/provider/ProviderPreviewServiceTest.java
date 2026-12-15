@@ -181,6 +181,38 @@ class ProviderPreviewServiceTest {
     }
 
     @Test
+    void deeplPreviewGroupsFlatPathsByChapterWhenFlatPathContextEnabled() throws IOException {
+        Path input = files.resolve("flat-chapters.jsonl");
+        Files.writeString(input, String.join("\n", flatRow("r1", "Sleep, deep"),
+                flatRow("r2", "Sleep, chill, during"), flatRow("r3", "Vertigo, morning")) + "\n");
+        TestImports.importService().importSnapshot(new ImportRequest("jsonl", "flat-chapters", input, workspace,
+                null, null, List.of(ProviderPlans.PERMITTED)));
+        ProviderPlans.Stored plan = ProviderPlans.create("flat-chapters", workspace, null);
+        ProviderSettingsFile flatSettings = new ProviderSettingsFile(DispatchSettings.DEFAULT, null,
+                new DeepLSettings(DeepLSettings.Plan.PRO, "quality_optimized", 50, 131_072, true, 3, 10, 30, 60,
+                        1_048_576, true), null);
+
+        ProviderPreview preview = service.preview(new ProviderPreviewService.Request(plan.planId(),
+                ProviderName.DEEPL, flatSettings, true, workspace));
+
+        assertThat(preview.requests()).hasSize(2);
+        assertThat(preview.requests().get(0).texts()).isEqualTo(2);
+        assertThat(preview.requests().get(0).payload())
+                .contains("Homeopathic repertory of symptoms, chapter \\\"Sleep\\\"."
+                        + " The entries are rubric headings listing a symptom and its details.");
+        assertThat(preview.requests().get(1).texts()).isEqualTo(1);
+        assertThat(preview.requests().get(1).payload())
+                .contains("Homeopathic repertory of symptoms, chapter \\\"Vertigo\\\"."
+                        + " The entries are rubric headings listing a symptom and its details.");
+        assertThat(credentials.reads()).isZero();
+    }
+
+    private static String flatRow(String key, String text) {
+        return "{\"datasetId\": \"flat-chapters\", \"rowKey\": \"" + key + "\", \"rubricId\": \"" + key
+                + "\", \"structure\": \"FLAT_PATH\", \"sourceLanguage\": \"en\", \"sourceText\": \"" + text + "\"}";
+    }
+
+    @Test
     void mockNeedsNoSettingsOthersDoAndUnknownPlan() {
         ProviderPlans.importTree(workspace, ProviderPlans.PERMITTED);
         ProviderPlans.Stored plan = ProviderPlans.create(ProviderPlans.DATASET, workspace, null);

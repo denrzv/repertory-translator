@@ -1,5 +1,7 @@
 package com.github.denrzv.repertorytranslator.domain.quality;
 
+import com.github.denrzv.repertorytranslator.domain.planning.Strategy;
+import com.github.denrzv.repertorytranslator.domain.text.TopLevelSegments;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.HashSet;
@@ -94,8 +96,14 @@ public final class QualityCheck {
     private QualityCheck() {
     }
 
-    /** Returns the distinct risk flags detected for the candidate, sorted in enum order. */
+    /** Returns the per-text risk flags for a tree-label candidate, sorted in enum order. */
     public static List<QualityFlag> check(String sourceText, List<String> ancestors, String targetText) {
+        return check(sourceText, ancestors, targetText, Strategy.TREE_LABEL);
+    }
+
+    /** Returns the distinct risk flags detected for the candidate, sorted in enum order. */
+    public static List<QualityFlag> check(String sourceText, List<String> ancestors, String targetText,
+            Strategy strategy) {
         String source = safe(sourceText);
         String target = safe(targetText);
         List<String> ancestorLabels = ancestorLabels(ancestors);
@@ -124,7 +132,14 @@ public final class QualityCheck {
         if (hasScript(target)) {
             flags.add(QualityFlag.SCRIPT);
         }
+        if (strategy == Strategy.FLAT_PATH && segmentsMerged(source, target)) {
+            flags.add(QualityFlag.SEGMENTS_MERGED);
+        }
         return List.copyOf(flags);
+    }
+
+    private static boolean segmentsMerged(String source, String target) {
+        return TopLevelSegments.split(target).size() < TopLevelSegments.split(source).size();
     }
 
     private static Pattern pattern(String regex) {
