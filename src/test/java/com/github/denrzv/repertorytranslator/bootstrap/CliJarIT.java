@@ -341,7 +341,8 @@ class CliJarIT {
         assertThat(MAPPER.readTree(exported.out()).get("notice").stringValue())
                 .contains("must not be redistributed");
         assertThat(MAPPER.readTree(resumed.out()).get("dispatched").intValue()).isZero();
-        assertThat(Files.readAllLines(Path.of(output))).hasSize(3);
+        assertThat(Files.readAllLines(Path.of(output))).hasSize(3).allSatisfy(line -> assertThat(line)
+                .startsWith("{\"format\":\"repertory-run-export-v1\",").contains("\"nativeId\":\"r"));
     }
 
     @Test

@@ -240,6 +240,17 @@ class RunCandidateReviewTest {
     }
 
     @Test
+    void rejectsCandidateWithoutASourceRow() throws Exception {
+        long runId = baseRun();
+        CandidateInfo candidate = candidates(runId).getFirst();
+
+        execute("DELETE FROM source_rubric WHERE row_key = '" + candidate.rowKey() + "' AND snapshot_id ="
+                + " (SELECT snapshot_id FROM translation_candidate WHERE candidate_id = " + candidate.id() + ")");
+
+        assertRejected(runId, "candidate " + candidate.id() + " has no source row");
+    }
+
+    @Test
     void rejectsBlankTargetText() throws Exception {
         long runId = baseRun();
         long candidateId = candidates(runId).getFirst().id();

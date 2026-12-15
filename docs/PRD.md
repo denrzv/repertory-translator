@@ -4,7 +4,7 @@
 The owner has multiple historical repertories in English and German and wants Russian localization without proofreading thousands of rubrics. A future repertory application consumes the exported localizations and is out of scope.
 
 ## MVP delivery policy
-DeepL is the sole real translation provider for MVP. Mock remains for offline tests; the delivered OpenAI adapter remains dormant and requires no further integration, credentials or live acceptance. First deliver M5 Lite, then evaluate DeepL in M7 Pilot, implement essential checks in M6 Lite, and add an SQLite sidecar in M8 only if needed. M9 and deferred enhancements require a concrete need and owner approval. Retain delivered M0–M4 behavior and mandatory safety invariants.
+DeepL is the sole real translation provider for MVP. Mock remains for offline tests; the delivered OpenAI adapter remains dormant and requires no further integration, credentials or live acceptance. First deliver M5 Lite, then evaluate DeepL in M7 Pilot, implement essential checks in M6 Lite, and version the JSONL localization output in M8; the SQLite sidecar is deferred until a consumer requires it. M9 and deferred enhancements require a concrete need and owner approval. Retain delivered M0–M4 behavior and mandatory safety invariants.
 
 ## Requirements
 
@@ -21,7 +21,7 @@ DeepL is the sole real translation provider for MVP. Mock remains for offline te
 | FR-09 | Validate every record structurally and flag detectable risks; use a small optional expert sample to assess semantics. No mandatory external semantic verifier. |
 | FR-10 | No mandatory manual approval; export machine-translated records with explicit unresolved quality flags. |
 | FR-11 | Optional bounded review; retain findings. Advanced correction, rollback and selective retranslation workflows are deferred. |
-| FR-12 | Deterministic local JSONL and basic quality/usage reporting; add an SQLite sidecar only if required by the consumer. |
+| FR-12 | Deterministic, versioned local JSONL and basic quality/usage reporting. An SQLite sidecar is deferred until a concrete consumer requires it (ADR-002). |
 | FR-13 | Small DeepL quality pilot and error analysis before bulk translation. No mandatory provider comparison or benchmark engine. |
 | FR-14 | Native format round-trip adapters after actual formats are inspected (post-MVP if not needed). |
 

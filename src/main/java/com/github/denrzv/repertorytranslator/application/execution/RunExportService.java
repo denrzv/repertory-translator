@@ -5,6 +5,7 @@ import com.github.denrzv.repertorytranslator.domain.execution.CandidateOrigin;
 import com.github.denrzv.repertorytranslator.domain.execution.CandidateQuality;
 import com.github.denrzv.repertorytranslator.domain.provider.ProviderName;
 import com.github.denrzv.repertorytranslator.domain.quality.QualityFlag;
+import com.github.denrzv.repertorytranslator.domain.source.NativeId;
 import com.github.denrzv.repertorytranslator.domain.source.RightsDecision;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -22,9 +23,9 @@ public final class RunExportService {
     public static final String NOTICE = "This export is a local transfer file; results whose source snapshot"
             + " redistribution right is not PERMITTED must not be redistributed.";
 
-    /** One successful candidate as exported. */
+    /** One successful candidate as exported; {@code nativeId} is null when its source row is missing. */
     public record Candidate(long candidateId, long runId, long planId, String planDigest, String snapshotRef,
-            RightsDecision redistribution, String rowKey, String targetLanguage, String targetText,
+            RightsDecision redistribution, String rowKey, NativeId nativeId, String targetLanguage, String targetText,
             CandidateOrigin origin, CandidateQuality quality, ProviderName provider, String modelType,
             String contractVersion, String settingsFingerprint, String requestId, Integer attemptSequence,
             String effectiveInputId, String unitId, List<String> evidenceIds, int workItemPosition,

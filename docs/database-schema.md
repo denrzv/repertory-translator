@@ -75,4 +75,4 @@ Migrations [`V005__execution.sql`](../src/main/resources/db/migration/V005__exec
 
 ## M8 export
 
-The minimal `run export` JSONL belongs to M5 Lite. M8, if needed, adds a versioned manifest, ordered UTF-8 JSONL and a separate SQLite localization table with equivalent records keyed by snapshot, row key and target language. Include native ID, path and source hashes, candidate provenance, quality flags and explicit missing or failure status. Check counts, key sets and logical field parity before atomic publication to new paths. Refuse aliases of input files. Mark partial exports explicitly. Exclude API credentials, raw provider payloads and private notes.
+M8 adds no table. The `run export` JSONL is the localization output: each row declares `format` `repertory-run-export-v1` and the typed source `nativeId`, keyed by snapshot reference, row key and target language. See [execution.md](execution.md#localization-output-m8-lite). A separate SQLite localization table is deferred until a concrete consumer requires it ([ADR-002](adr/002-immutable-sources.md)).

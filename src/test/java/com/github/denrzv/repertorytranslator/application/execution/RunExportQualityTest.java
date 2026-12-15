@@ -50,8 +50,13 @@ class RunExportQualityTest {
     }
 
     private static String row(String dataset, String key, String id, String parent, String text) {
-        return "{\"datasetId\": \"" + dataset + "\", \"rowKey\": \"" + key + "\", \"rubricId\": \"" + id + "\""
-                + (parent == null ? "" : ", \"parentId\": \"" + parent + "\"")
+        return rowWithNativeId(dataset, key, "\"" + id + "\"",
+                parent == null ? null : "\"" + parent + "\"", text);
+    }
+
+    private static String rowWithNativeId(String dataset, String key, String nativeId, String parent, String text) {
+        return "{\"datasetId\": \"" + dataset + "\", \"rowKey\": \"" + key + "\", \"rubricId\": " + nativeId
+                + (parent == null ? "" : ", \"parentId\": " + parent)
                 + ", \"chapterId\": 5, \"structure\": \"EXPLICIT_PARENT\", \"sourceLanguage\": \"en\","
                 + " \"sourceText\": \"" + text + "\"}";
     }
@@ -129,10 +134,75 @@ class RunExportQualityTest {
         assertThat(clean.get("quality").stringValue()).isEqualTo("MACHINE_TRANSLATED");
         assertThat(side.get("redistribution").stringValue()).isEqualTo("UNKNOWN");
         assertThat(clean.get("redistribution").stringValue()).isEqualTo("UNKNOWN");
+        assertThat(side.get("format").stringValue()).isEqualTo(JsonlRunExportWriter.FORMAT);
+        assertThat(clean.get("format").stringValue()).isEqualTo(JsonlRunExportWriter.FORMAT);
+        assertThat(side.get("nativeId").stringValue()).isEqualTo("2");
+        assertThat(clean.get("nativeId").stringValue()).isEqualTo("1");
         String content = Files.readString(output);
+        assertThat(content).startsWith("{\"format\":\"repertory-run-export-v1\",");
+        assertThat(content).contains("\"rowKey\":\"side\",\"nativeId\":\"2\",\"targetLanguage\":");
         assertThat(content).contains("\"quality\":\"MACHINE_TRANSLATED\",\"qualityFlags\":[\"SIDE\"],"
                 + "\"redistribution\":\"UNKNOWN\"");
         assertThat(content).doesNotContain(SECRET_ROOT, SECRET_CHILD, "Pain", "left side");
+    }
+
+    @Test
+    void exportsTypedNativeIdsInDeclaredRowFormat() throws Exception {
+        importRows("typed-ids", rowWithNativeId("typed-ids", "integer", "7", null, "Sleep"),
+                rowWithNativeId("typed-ids", "string", "\"A-7\"", null, "Head"));
+        PlanService.Created plan = createPlan("typed-ids", false);
+        RunOrchestrator orchestrator = orchestrator();
+        RunOrchestrator.Started started = orchestrator.start(new RunOrchestrator.StartRequest(plan.planId(), null,
+                ProviderName.MOCK, null, null, workspace));
+        orchestrator.execute(workspace, started.runId(), new OptIn(ProviderName.MOCK, plan.planId(),
+                plan.plan().digest(), EnumSet.of(Operation.TRANSLATE)));
+        Path output = Files.createDirectory(dir.resolve("out-native-ids")).resolve("results.jsonl");
+
+        RunExportService.ExportResult result = exportService().export(workspace, started.runId(), output);
+
+        assertThat(result.exported()).isEqualTo(2);
+        Map<String, JsonNode> rows = byRowKey(output);
+        JsonNode integer = rows.get("integer");
+        JsonNode string = rows.get("string");
+        assertThat(integer.get("format").stringValue()).isEqualTo(JsonlRunExportWriter.FORMAT);
+        assertThat(string.get("format").stringValue()).isEqualTo(JsonlRunExportWriter.FORMAT);
+        assertThat(integer.get("nativeId").isIntegralNumber()).isTrue();
+        assertThat(integer.get("nativeId").longValue()).isEqualTo(7L);
+        assertThat(string.get("nativeId").isString()).isTrue();
+        assertThat(string.get("nativeId").stringValue()).isEqualTo("A-7");
+        List<String> lines = Files.readAllLines(output);
+        assertThat(lines).allSatisfy(line -> assertThat(line)
+                .startsWith("{\"format\":\"repertory-run-export-v1\",\"candidateId\":"));
+        assertThat(lines).anyMatch(line -> line.contains("\"rowKey\":\"integer\",\"nativeId\":7,\"targetLanguage\":"));
+        assertThat(lines).anyMatch(line ->
+                line.contains("\"rowKey\":\"string\",\"nativeId\":\"A-7\",\"targetLanguage\":"));
+    }
+
+    @Test
+    void exportsDistinctRowKeysThatShareANativeId() throws Exception {
+        importRows("collide", rowWithNativeId("collide", "one", "7", null, "Sleep"),
+                rowWithNativeId("collide", "two", "8", null, "Head"));
+        PlanService.Created plan = createPlan("collide", false);
+        RunOrchestrator orchestrator = orchestrator();
+        RunOrchestrator.Started started = orchestrator.start(new RunOrchestrator.StartRequest(plan.planId(), null,
+                ProviderName.MOCK, null, null, workspace));
+        orchestrator.execute(workspace, started.runId(), new OptIn(ProviderName.MOCK, plan.planId(),
+                plan.plan().digest(), EnumSet.of(Operation.TRANSLATE)));
+        execute("UPDATE source_rubric SET native_id = 7 WHERE row_key = 'two' AND snapshot_id ="
+                + " (SELECT snapshot_id FROM dataset_snapshot WHERE dataset_id = 'collide')");
+        Path output = Files.createDirectory(dir.resolve("out-collide")).resolve("results.jsonl");
+
+        RunExportService.ExportResult result = exportService().export(workspace, started.runId(), output);
+
+        assertThat(result.exported()).isEqualTo(2);
+        Map<String, JsonNode> rows = byRowKey(output);
+        assertThat(rows).containsOnlyKeys("one", "two");
+        assertThat(rows.get("one").get("nativeId").isIntegralNumber()).isTrue();
+        assertThat(rows.get("two").get("nativeId").isIntegralNumber()).isTrue();
+        assertThat(rows.get("one").get("nativeId").longValue()).isEqualTo(7L);
+        assertThat(rows.get("two").get("nativeId").longValue()).isEqualTo(7L);
+        assertThat(rows.get("one").get("rowKey").stringValue()).isEqualTo("one");
+        assertThat(rows.get("two").get("rowKey").stringValue()).isEqualTo("two");
     }
 
     @Test
@@ -163,6 +233,8 @@ class RunExportQualityTest {
         assertThat(secondResult.sha256()).isEqualTo(firstResult.sha256());
         assertThat(Files.readAllBytes(workspace.resolve("workspace.sqlite"))).isEqualTo(database);
         JsonNode flagged = findCandidate(first, candidateId);
+        assertThat(flagged.get("format").stringValue()).isEqualTo(JsonlRunExportWriter.FORMAT);
+        assertThat(flagged.get("nativeId").isString()).isTrue();
         assertThat(flagged.get("origin").stringValue()).isEqualTo("MEMORY");
         assertThat(flagged.get("quality").stringValue()).isEqualTo("IMPORTED_UNVERIFIED");
         assertThat(flagged.get("qualityFlags").isEmpty()).isFalse();

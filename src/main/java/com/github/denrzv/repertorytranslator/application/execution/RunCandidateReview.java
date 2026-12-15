@@ -163,6 +163,9 @@ public final class RunCandidateReview {
         if (!candidate.snapshotRef().equals(content.snapshotRef())) {
             throw binding(candidate.candidateId(), "snapshotRef", THE_CONTEXT);
         }
+        if (candidate.nativeId() == null) {
+            throw new InputRejected(CANDIDATE + candidate.candidateId() + " has no source row");
+        }
         if (candidate.targetText().isBlank()) {
             throw new InputRejected(CANDIDATE + candidate.candidateId() + " has a blank targetText");
         }
