@@ -93,6 +93,8 @@ M6 Lite is complete. See the [archived change](../openspec/changes/archive/2026-
 
 After #5. Verify the M5 JSONL output, keys, provenance, coverage and quality flags. Owner decision (#7): no consumer requires SQLite, so M8 versions the JSONL rows, adds native IDs and verifies readback; the SQLite sidecar is deferred. Preserve rights, stable source-row identity, checksums, atomic no-overwrite output, explicit partial status and readback. No release-management framework.
 
+M8 Lite is complete. See the [archived change](../openspec/changes/archive/2026-12-15-export-localizations). The localization output contract is in [execution.md](execution.md#localization-output-m8-lite).
+
 ### M9 post-MVP — OOREP adapters (#10)
 
 Only after the Synthesis workflow yields usable localization and the owner approves a further source. Reuse inspected projections for Publicum and Kent DE, preserve flat paths, duplicate paths, zero IDs, sentinels, language scope and raw links. Report orphan/repeated links. Start with one source at a time; no cross-source alignment or Boericke prose.
