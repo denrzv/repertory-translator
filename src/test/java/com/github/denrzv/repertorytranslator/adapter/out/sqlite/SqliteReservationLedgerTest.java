@@ -3,7 +3,6 @@ package com.github.denrzv.repertorytranslator.adapter.out.sqlite;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import com.github.denrzv.repertorytranslator.application.accounting.AccountingStorage;
 import com.github.denrzv.repertorytranslator.domain.accounting.AccountingEvent;
 import com.github.denrzv.repertorytranslator.domain.accounting.BudgetReservationView;
 import com.github.denrzv.repertorytranslator.domain.accounting.MoneyRules;
@@ -240,24 +239,36 @@ class SqliteReservationLedgerTest {
         LedgerFixture.run(TestMemory.STORAGE, workspace,
                 ledger -> ledger.create(RESERVATION, scope, usd("0.010000")));
 
-        AccountingStorage storage = new SqliteWorkspaceStorage(TestImports.CLOCK);
-        CountDownLatch start = new CountDownLatch(1);
-        List<Callable<Optional<Refusal>>> calls = new ArrayList<>();
-        for (int i = 0; i < 16; i++) {
-            AttemptRef ref = seed.ref(i + 1, 1);
-            calls.add(() -> {
-                start.await();
-                return storage.inTransaction(workspace,
-                        ledger -> ledger.consume(ref, RESERVATION, scope, usd("0.001000")));
-            });
-        }
+        SqliteWorkspaceStorage storage = new SqliteWorkspaceStorage(TestImports.CLOCK);
         List<Optional<Refusal>> results = new ArrayList<>();
-        try (ExecutorService pool = Executors.newFixedThreadPool(16)) {
-            List<Future<Optional<Refusal>>> futures = calls.stream().map(pool::submit).toList();
-            start.countDown();
-            for (Future<Optional<Refusal>> future : futures) {
-                results.add(future.get());
+        List<Connection> connections = new ArrayList<>();
+        try {
+            // openForWrite preflight requires the workspace lock, so opens are sequential;
+            // the BEGIN IMMEDIATE transactions themselves run concurrently on separate connections.
+            SqliteWorkspace sqlite = new SqliteWorkspace(TestImports.CLOCK);
+            for (int i = 0; i < 16; i++) {
+                connections.add(sqlite.openForWrite(workspace));
             }
+            CountDownLatch start = new CountDownLatch(1);
+            List<Callable<Optional<Refusal>>> calls = new ArrayList<>();
+            for (int i = 0; i < 16; i++) {
+                AttemptRef ref = seed.ref(i + 1, 1);
+                Connection connection = connections.get(i);
+                calls.add(() -> {
+                    start.await();
+                    return storage.inTransaction(connection,
+                            ledger -> ledger.consume(ref, RESERVATION, scope, usd("0.001000")));
+                });
+            }
+            try (ExecutorService pool = Executors.newFixedThreadPool(16)) {
+                List<Future<Optional<Refusal>>> futures = calls.stream().map(pool::submit).toList();
+                start.countDown();
+                for (Future<Optional<Refusal>> future : futures) {
+                    results.add(future.get());
+                }
+            }
+        } finally {
+            connections.forEach(SqliteWorkspace::closeQuietly);
         }
 
         assertThat(results).filteredOn(Optional::isEmpty).hasSize(10);
