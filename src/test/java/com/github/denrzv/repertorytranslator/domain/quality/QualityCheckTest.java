@@ -80,6 +80,14 @@ class QualityCheckTest {
     }
 
     @Test
+    void flagsReliefStrengthForTemporalPassagePhrases() {
+        assertThat(check("Pain, better in evening", List.of(), "боль облегчается и проходит по вечерам"))
+                .contains(QualityFlag.RELIEF_STRENGTH);
+        assertThat(check("Pain, better after 3 hours", List.of(), "боль облегчается и проходит через 3 часа"))
+                .contains(QualityFlag.RELIEF_STRENGTH);
+    }
+
+    @Test
     void flagsAddedAnatomyAbsentFromContext() {
         assertThat(check("after eating", List.of("Nausea"), "тошнота в животе после еды"))
                 .containsExactly(QualityFlag.ADDED_ANATOMY);

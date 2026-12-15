@@ -37,7 +37,7 @@ public final class QualityCheck {
             + "|проходит|проходят|прошла|прошло|прошел|прошёл" + WORD_END);
     private static final Pattern PASSAGE_VERB = pattern("проходит|проходят|прошла|прошло|прошел|прошёл");
     private static final Pattern PASSAGE_FOLLOW = pattern(
-            "\\s+(?:слева|справа|сверху|снизу|через|вдоль|по)\\b");
+            "\\s+(?:слева|справа|сверху|снизу|вдоль)\\b");
     private static final Pattern LATIN_WORD = pattern(
             "(?<![\\p{L}\\p{N}])[\\p{IsLatin}]{3,}(?![\\p{L}\\p{N}])");
 
