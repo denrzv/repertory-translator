@@ -67,8 +67,29 @@ class QualityCheckTest {
     }
 
     @Test
+    void flagsReliefStrengthWhenTargetHasMoreDisappearanceCuesThanContext() {
+        assertThat(check("Pain better when motion ceases", List.of(),
+                "боль облегчается и исчезает при прекращении движения"))
+                .contains(QualityFlag.RELIEF_STRENGTH);
+    }
+
+    @Test
+    void doesNotFlagReliefStrengthForPassageDirections() {
+        assertThat(check("Pain extending from left to right", List.of(), "боль проходит слева направо"))
+                .doesNotContain(QualityFlag.RELIEF_STRENGTH);
+    }
+
+    @Test
     void flagsAddedAnatomyAbsentFromContext() {
         assertThat(check("after eating", List.of("Nausea"), "тошнота в животе после еды"))
+                .containsExactly(QualityFlag.ADDED_ANATOMY);
+    }
+
+    @Test
+    void doesNotFlagAnimalWordsAsAbdomenAnatomy() {
+        assertThat(check("Fear of animals", List.of("Mind"), "страх животных"))
+                .doesNotContain(QualityFlag.ADDED_ANATOMY);
+        assertThat(check("Pain", List.of(), "боль в животе"))
                 .containsExactly(QualityFlag.ADDED_ANATOMY);
     }
 

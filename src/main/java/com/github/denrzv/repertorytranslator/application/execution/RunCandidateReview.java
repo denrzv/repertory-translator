@@ -71,7 +71,7 @@ public final class RunCandidateReview {
         ExecutionContextContent content = decode(data.context());
         verifyContextBinding(data, content);
         WorkItemDeriver.Derived derived = WorkItemDeriver.derive(content);
-        Map<Integer, WorkItemDeriver.Membership> succeeded = succeededMemberships(data.succeededWorkItems(), derived);
+        SucceededIndex succeeded = succeededMemberships(data.succeededWorkItems(), derived);
         PlanItemIndex planItems = PlanItemIndex.of(content);
         Map<Integer, RunExportService.Candidate> seen = new HashMap<>();
         List<RunExportService.Candidate> candidates = data.candidates();
@@ -120,13 +120,14 @@ public final class RunCandidateReview {
         }
     }
 
-    private static Map<Integer, WorkItemDeriver.Membership> succeededMemberships(
-            List<RunQueries.SucceededWorkItem> items, WorkItemDeriver.Derived derived) {
+    private static SucceededIndex succeededMemberships(List<RunQueries.SucceededWorkItem> items,
+            WorkItemDeriver.Derived derived) {
         Map<Integer, WorkItemDeriver.Membership> byPosition = new HashMap<>();
         for (WorkItemDeriver.Membership membership : derived.memberships()) {
             byPosition.put(membership.workItemPosition(), membership);
         }
         Map<Integer, WorkItemDeriver.Membership> succeeded = new HashMap<>();
+        Map<Integer, Integer> workItemByPlanPosition = new HashMap<>();
         for (RunQueries.SucceededWorkItem item : items) {
             WorkItemDeriver.Membership membership = byPosition.get(item.position());
             if (membership == null) {
@@ -138,13 +139,16 @@ public final class RunCandidateReview {
                         + " kind does not match its derived kind");
             }
             succeeded.put(item.position(), membership);
+            for (int planPosition : membership.planPositions()) {
+                workItemByPlanPosition.put(planPosition, item.position());
+            }
         }
-        return succeeded;
+        return new SucceededIndex(succeeded, workItemByPlanPosition);
     }
 
-    private static Set<Integer> expectedPositions(Map<Integer, WorkItemDeriver.Membership> succeeded) {
+    private static Set<Integer> expectedPositions(SucceededIndex succeeded) {
         Set<Integer> expected = new HashSet<>();
-        for (WorkItemDeriver.Membership membership : succeeded.values()) {
+        for (WorkItemDeriver.Membership membership : succeeded.memberships().values()) {
             if (membership.kind() == WorkItemKind.DISPATCH || membership.kind() == WorkItemKind.APPLY) {
                 expected.addAll(membership.planPositions());
             }
@@ -154,7 +158,7 @@ public final class RunCandidateReview {
 
     private static PlanItem verifyCandidate(RunExportService.Candidate candidate, RunQueries.LivePlanBinding live,
             RunQueries.ExportData data, ExecutionContextContent content, PlanItemIndex planItems,
-            Map<Integer, WorkItemDeriver.Membership> succeeded) {
+            SucceededIndex succeeded) {
         verifyRunBinding(candidate, data.status(), content);
         if (!candidate.snapshotRef().equals(content.snapshotRef())) {
             throw binding(candidate.candidateId(), "snapshotRef", THE_CONTEXT);
@@ -165,12 +169,12 @@ public final class RunCandidateReview {
         PlanItem item = resolvePlanItem(candidate, planItems);
         verifyPlanItemBinding(candidate, item);
         verifyLivePlanBinding(candidate, live, item);
-        WorkItemDeriver.Membership membership = succeeded.get(candidate.workItemPosition());
+        WorkItemDeriver.Membership membership = succeeded.memberships().get(candidate.workItemPosition());
         if (membership == null) {
             throw new InputRejected(CANDIDATE + candidate.candidateId() + " " + WORK_ITEM_POSITION
                     + candidate.workItemPosition() + " is not a SUCCEEDED work item");
         }
-        if (!membership.planPositions().contains(item.position())) {
+        if (!succeeded.covers(candidate.workItemPosition(), item.position())) {
             throw new InputRejected(CANDIDATE + candidate.candidateId() + " " + WORK_ITEM_POSITION
                     + candidate.workItemPosition() + " does not cover " + PLAN_POSITION + item.position());
         }
@@ -283,6 +287,15 @@ public final class RunCandidateReview {
 
     private static InputRejected binding(long candidateId, String field, String expected) {
         return new InputRejected(CANDIDATE + candidateId + " " + field + DOES_NOT_MATCH + expected);
+    }
+
+    private record SucceededIndex(Map<Integer, WorkItemDeriver.Membership> memberships,
+            Map<Integer, Integer> workItemByPlanPosition) {
+
+        boolean covers(int workItemPosition, int planPosition) {
+            Integer owner = workItemByPlanPosition.get(planPosition);
+            return owner != null && owner.intValue() == workItemPosition;
+        }
     }
 
     private record PlanItemIndex(Map<String, PlanItem> items, Set<String> ambiguous) {

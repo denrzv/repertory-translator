@@ -29,6 +29,7 @@ import java.util.EnumSet;
 import java.util.List;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 
 /** Structural integrity of successful candidates on the run read path. */
@@ -161,6 +162,26 @@ class RunCandidateReviewTest {
         List<String> lines = Files.readAllLines(output);
         assertThat(lines).hasSize(3).anyMatch(line -> line.contains("\"rowKey\":\"c1\""))
                 .anyMatch(line -> line.contains("\"rowKey\":\"c2\""));
+    }
+
+    @Test
+    @Timeout(15)
+    void acceptsLargeSharedInputFanOutInLinearTime() throws Exception {
+        int count = 2_000;
+        String[] rows = new String[count];
+        for (int i = 1; i <= count; i++) {
+            rows[i - 1] = row("large-fanout", "r" + i, Integer.toString(i), null, "Sleep");
+        }
+        importRows("large-fanout", rows);
+        Plan plan = createPlan("large-fanout", false);
+        long runId = executeMockRun(plan);
+
+        RunCandidateReview.Review review = review(runId);
+
+        assertThat(review.candidates()).hasSize(count);
+        assertThat(review.candidates().stream().map(entry -> entry.candidate().effectiveInputId()).distinct().count())
+                .isEqualTo(1);
+        assertThat(review.status().candidateCount()).isEqualTo(count);
     }
 
     @Test

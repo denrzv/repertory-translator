@@ -32,9 +32,12 @@ public final class QualityCheck {
             + "|cessation|stops|stopped|verschwind" + WORD_CHARS + "|verschwunden|aufhör" + WORD_CHARS
             + "|hört auf" + WORD_END);
     private static final Pattern DISAPPEARANCE_TARGET = pattern(WORD_START
-            + "исчеза" + WORD_CHARS + "|исчез" + WORD_CHARS + "|прекраща" + WORD_CHARS + "|прекрат" + WORD_CHARS
+            + "исчеза" + WORD_CHARS + "|исчез" + WORD_CHARS + "|прекращ" + WORD_CHARS + "|прекрат" + WORD_CHARS
             + "|пропада" + WORD_CHARS + "|пропад" + WORD_CHARS
             + "|проходит|проходят|прошла|прошло|прошел|прошёл" + WORD_END);
+    private static final Pattern PASSAGE_VERB = pattern("проходит|проходят|прошла|прошло|прошел|прошёл");
+    private static final Pattern PASSAGE_FOLLOW = pattern(
+            "\\s+(?:слева|справа|сверху|снизу|через|вдоль|по)\\b");
     private static final Pattern LATIN_WORD = pattern(
             "(?<![\\p{L}\\p{N}])[\\p{IsLatin}]{3,}(?![\\p{L}\\p{N}])");
 
@@ -71,7 +74,7 @@ public final class QualityCheck {
     private static final List<Cue> ANATOMY_CUES = List.of(
             new Cue(pattern(WORD_START + "abdomen|abdominal|belly|bauch" + WORD_CHARS + "|unterleib"
                     + WORD_CHARS + WORD_END),
-                    pattern(WORD_START + "живот" + WORD_CHARS + "|брюшн" + WORD_CHARS + "|абдоминальн"
+                    pattern(WORD_START + "живот(?!н)" + WORD_CHARS + "|брюшн" + WORD_CHARS + "|абдоминальн"
                             + WORD_CHARS + WORD_END)),
             new Cue(pattern(WORD_START + "stomach|gastric|magen" + WORD_CHARS + WORD_END),
                     pattern(WORD_START + "желуд" + WORD_CHARS + WORD_END)),
@@ -200,8 +203,42 @@ public final class QualityCheck {
     }
 
     private static boolean reliefStrength(String source, List<String> ancestors, String target) {
-        return DISAPPEARANCE_TARGET.matcher(target).find()
-                && !anyMatch(DISAPPEARANCE_SOURCE, source, ancestors);
+        int targetMatches = disappearanceTargetMatches(target);
+        if (targetMatches == 0) {
+            return false;
+        }
+        int sourceMatches = disappearanceSourceMatches(source);
+        for (String ancestor : ancestors) {
+            sourceMatches += disappearanceSourceMatches(ancestor);
+        }
+        return targetMatches > sourceMatches;
+    }
+
+    private static int disappearanceTargetMatches(String target) {
+        Matcher matcher = DISAPPEARANCE_TARGET.matcher(target);
+        int matches = 0;
+        while (matcher.find()) {
+            if (!isPassageUse(target, matcher)) {
+                matches++;
+            }
+        }
+        return matches;
+    }
+
+    private static boolean isPassageUse(String target, Matcher matcher) {
+        if (!PASSAGE_VERB.matcher(matcher.group()).matches()) {
+            return false;
+        }
+        return PASSAGE_FOLLOW.matcher(target).region(matcher.end(), target.length()).lookingAt();
+    }
+
+    private static int disappearanceSourceMatches(String text) {
+        Matcher matcher = DISAPPEARANCE_SOURCE.matcher(text);
+        int matches = 0;
+        while (matcher.find()) {
+            matches++;
+        }
+        return matches;
     }
 
     private static boolean addedAnatomy(String source, List<String> ancestors, String target) {
