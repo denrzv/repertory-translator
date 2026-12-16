@@ -26,6 +26,10 @@ The owner chose to translate each path node once, with its parent path as contex
   - When an ancestor has no successful candidate, `targetPath` is null and the row carries the advisory flag `PATH_INCOMPLETE`.
   - Other rows have a null `targetPath`.
   - The format stays `repertory-run-export-v1`, because the field is added.
+- **Request pacing:** an optional `dispatch.minIntervalMillis` setting, default 0, which leaves fingerprints unchanged. With it, runs wait between external transmissions.
+  - It was added after the first live segment run on Sleep. DeepL Free returned `429` for 222 of 296 requests after 74 had succeeded within about 50 seconds.
+  - A failed item is terminal, and `targetPath` assembles only within one run, so a chapter cannot be completed without pacing.
+  - There is no retry.
 - **Out of scope:**
   - changes to import adapters or stored source rows;
   - automatically adding missing ancestors to a plan;
@@ -45,6 +49,7 @@ None.
 - `deepl-provider`: new requirement "Segment units carry their parent path".
 - `cli-contract`: new requirement "Assembled segment paths in export".
 - `localization-quality`: new requirement "Incomplete assembled paths".
+- `run-execution`: new requirement "Optional request pacing".
 
 ## Impact
 

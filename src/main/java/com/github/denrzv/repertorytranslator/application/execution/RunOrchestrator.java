@@ -71,6 +71,7 @@ import com.github.denrzv.repertorytranslator.domain.source.RowKey;
 import com.github.denrzv.repertorytranslator.domain.source.SnapshotRef;
 import java.nio.file.Path;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -172,6 +173,15 @@ public final class RunOrchestrator {
         }
     }
 
+    private static final class PassInterrupted extends RuntimeException {
+
+        private static final long serialVersionUID = 1L;
+
+        PassInterrupted() {
+            super(null, null, false, false);
+        }
+    }
+
     private final ExecutionStorage storage;
     private final RunStorage runStorage;
     private final ProviderStorage providerStorage;
@@ -180,6 +190,8 @@ public final class RunOrchestrator {
     private final ProviderSettingsReader settingsReader;
     private final CredentialSource credentials;
     private final Clock clock;
+    private final Sleeper sleeper;
+    private Instant lastExternalTransmissionStart;
     private final PermitRegistry permits;
     private final ReservationFactory reservations = new ReservationFactory();
     private final ExecutionContextBuilder builder;
@@ -191,6 +203,13 @@ public final class RunOrchestrator {
     public RunOrchestrator(ExecutionStorage storage, RunStorage runStorage, ProviderStorage providerStorage,
             ProviderFactory providerFactory, ProfileReader profiles, ProviderSettingsReader settingsReader,
             ExecutionContextCodec codec, CredentialSource credentials, Clock clock) {
+        this(storage, runStorage, providerStorage, providerFactory, profiles, settingsReader, codec, credentials,
+                clock, millis -> Thread.sleep(millis));
+    }
+
+    public RunOrchestrator(ExecutionStorage storage, RunStorage runStorage, ProviderStorage providerStorage,
+            ProviderFactory providerFactory, ProfileReader profiles, ProviderSettingsReader settingsReader,
+            ExecutionContextCodec codec, CredentialSource credentials, Clock clock, Sleeper sleeper) {
         this.storage = Objects.requireNonNull(storage, "storage");
         this.runStorage = Objects.requireNonNull(runStorage, "runStorage");
         this.providerStorage = Objects.requireNonNull(providerStorage, "providerStorage");
@@ -199,6 +218,7 @@ public final class RunOrchestrator {
         this.settingsReader = Objects.requireNonNull(settingsReader, "settingsReader");
         this.credentials = Objects.requireNonNull(credentials, "credentials");
         this.clock = Objects.requireNonNull(clock, "clock");
+        this.sleeper = Objects.requireNonNull(sleeper, "sleeper");
         this.permits = new PermitRegistry(this.clock);
         this.builder = new ExecutionContextBuilder(providerFactory, profiles, settingsReader, codec);
         this.verifier = new ExecutionContextVerifier(codec, settingsReader, profiles, providerFactory);
@@ -382,8 +402,12 @@ public final class RunOrchestrator {
 
     private ExecutionReport processPending(Verified verified, OptIn optIn, List<WorkItem> workItems) {
         List<OutcomeReport> outcomes = new ArrayList<>();
-        for (WorkItem workItem : workItems) {
-            processWorkItem(verified, workItem, optIn, outcomes);
+        try {
+            for (WorkItem workItem : workItems) {
+                processWorkItem(verified, workItem, optIn, outcomes);
+            }
+        } catch (PassInterrupted interrupted) {
+            // The interrupt flag is already restored; stop the pass without sending.
         }
         RunState state = readRun(verified.workspace(), verified.runId()).state();
         return report(verified.runId(), state, outcomes);
@@ -453,6 +477,7 @@ public final class RunOrchestrator {
 
     private Optional<Dispatched> dispatchBillable(Verified verified, WorkItem workItem, ProviderRequest request,
             PreparedRequest prepared, ReservationEstimate estimate, OptIn optIn) {
+        paceBeforeExternalTransmission(verified);
         String reservationId = reservationId(verified.runId());
         PreDispatch pre;
         try {
@@ -466,8 +491,35 @@ public final class RunOrchestrator {
             return Optional.empty();
         }
         DispatchService service = new DispatchService(pre.gate(), permits, clock);
+        Instant startedAt = clock.instant();
         ProviderOutcome outcome = service.translate(pre.authorized(), verified.provider());
+        if (transmitted(outcome)) {
+            lastExternalTransmissionStart = startedAt;
+        }
         return Optional.of(new Dispatched(pre.ref(), outcome));
+    }
+
+    /** Waits outside any transaction until the previous external transmission began at least the interval ago. */
+    private void paceBeforeExternalTransmission(Verified verified) {
+        int minIntervalMillis = verified.settings().dispatch().minIntervalMillis();
+        if (minIntervalMillis <= 0 || lastExternalTransmissionStart == null) {
+            return;
+        }
+        long elapsedMillis = Duration.between(lastExternalTransmissionStart, clock.instant()).toMillis();
+        long waitMillis = minIntervalMillis - elapsedMillis;
+        if (waitMillis <= 0) {
+            return;
+        }
+        try {
+            sleeper.sleep(waitMillis);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new PassInterrupted();
+        }
+    }
+
+    private static boolean transmitted(ProviderOutcome outcome) {
+        return !(outcome instanceof ProviderOutcome.Failed failed && failed.kind() == FailureKind.NOT_SENT);
     }
 
     private PreDispatch preDispatchBillable(ExecutionTransaction tx, Verified verified, WorkItem workItem,

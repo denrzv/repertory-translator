@@ -42,10 +42,16 @@
 6. **Memory.** For a segment row with a derived parent, memory results describe the whole path, not the unit text. Codex review found that reusing them would assemble paths such as `Сон, Сон, глубокий`. Such rows therefore never route to `MEMORY` and never transmit hints. The decision stays in reports, and roots keep normal routing. Unit-level memory matching is deferred, because OOREP has no supplied labels. For the same reason, glossary entries for segment rows are matched on the unit text, not the whole path. Otherwise an approved term in a parent heading would attach to every child request, and with external DeepL glossaries disabled that would refuse the whole subtree.
 7. **Flags.** `PATH_INCOMPLETE` is inserted alphabetically into `QualityFlag`. `SEGMENTS_MERGED` uses each candidate's own source and target texts, for `FLAT_PATH` and for segment-strategy rows, but not for tree labels of explicit trees. `INCONSISTENT_HEADING` stays limited to `FLAT_PATH`.
 
+8. **Pacing.** This decision was added after the live run.
+   - `DispatchSettings` gains `minIntervalMillis` (0–60000). It enters the canonical fields only when it is positive, as `flatPathContext` does.
+   - The run loop keeps the start instant of the last external transmission and, before acquiring the next permit, waits through an injected clock and sleeper. Tests therefore never sleep, and no transaction is open while waiting.
+   - Mock, memory and blocked items are not paced.
+   - Alternative rejected: honoring `Retry-After` with automatic retries. That would resend refused, unknown-cost requests, which project rules forbid without owner action. Pacing prevents the refusal instead.
+
 ## Risks / Trade-offs
 
 - [Very short fragments such as "during" or "that he was" may translate poorly] → The parent path is always sent as context, and the planned Sleep rerun measures this against runs 1 and 2 before any bulk use.
-- [Many small requests risk rate limiting (`429`), which is not retried] → A failed request leaves its rows failed and visibly incomplete, and the owner can resume or rerun. Sleep is small enough to observe this.
+- [Many small requests risk rate limiting (`429`), which is not retried] → This was confirmed live: 222 of 296 Sleep requests were refused. Decision 8 adds opt-in pacing, and refused rows stay failed and visibly incomplete.
 - [A parent filtered out of the selection leaves descendants with `PATH_INCOMPLETE`] → It is reported, not hidden. Chapter selections include their parents, because prefixes share the chapter's first segment.
 - [Duplicate paths (one pair in Publicum)] → The lowest source position is chosen deterministically as the parent.
 - [Multi-segment remainders (25% of Sleep, 29% of Publicum) can still be merged inside one text] → They are reported by `SEGMENTS_MERGED`, and the Sleep rerun counts them separately.

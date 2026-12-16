@@ -134,6 +134,29 @@ class JsonProviderSettingsReaderTest {
     }
 
     @Test
+    void minIntervalMillisParsesStrictlyRangeChecksAndCanonicalizesOnlyWhenPositive() throws IOException {
+        ProviderSettingsFile absent = read(HEAD + DEEPL + "}");
+        ProviderSettingsFile explicitZero = read(HEAD + "\"dispatch\":{\"minIntervalMillis\":0}," + DEEPL + "}");
+        ProviderSettingsFile enabled = read(HEAD + "\"dispatch\":{\"permitTtlSeconds\":60,"
+                + "\"minIntervalMillis\":60000}," + DEEPL + "}");
+
+        assertThat(absent.dispatch().minIntervalMillis()).isZero();
+        assertThat(explicitZero.dispatch().minIntervalMillis()).isZero();
+        assertThat(reader.canonicalJson(explicitZero)).isEqualTo(reader.canonicalJson(absent))
+                .doesNotContain("minIntervalMillis");
+        assertThat(enabled.dispatch().minIntervalMillis()).isEqualTo(60_000);
+        String canonical = reader.canonicalJson(enabled);
+        assertThat(canonical).contains("\"permitTtlSeconds\":60,\"minIntervalMillis\":60000");
+        assertThat(reader.parse(canonical)).isEqualTo(enabled);
+        assertThat(reader.canonicalJson(reader.parse(canonical))).isEqualTo(canonical);
+        rejected(HEAD + "\"dispatch\":{\"minIntervalMillis\":-1}}", "dispatch.minIntervalMillis must be between 0 and 60000");
+        rejected(HEAD + "\"dispatch\":{\"minIntervalMillis\":60001}}",
+                "dispatch.minIntervalMillis must be between 0 and 60000");
+        rejected(HEAD + "\"dispatch\":{\"minIntervalMillis\":\"1000\"}}",
+                "dispatch.minIntervalMillis must be an integer");
+    }
+
+    @Test
     void byteOrderMarkAndSizeCapAndMissingFile() throws IOException {
         Path bom = directory.resolve("bom.json");
         byte[] text = (HEAD + "\"mock\":{}}").getBytes(StandardCharsets.UTF_8);
