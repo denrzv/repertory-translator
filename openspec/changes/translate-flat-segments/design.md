@@ -45,3 +45,5 @@
 - [Many small requests risk rate limiting (`429`), which is not retried] → A failed request leaves its rows failed and visibly incomplete, and the owner can resume or rerun. Sleep is small enough to observe this.
 - [A parent filtered out of the selection leaves descendants with `PATH_INCOMPLETE`] → It is reported, not hidden. Chapter selections include their parents, because prefixes share the chapter's first segment.
 - [Duplicate paths (one pair in Publicum)] → The lowest source position is chosen deterministically as the parent.
+- [Multi-segment remainders (25% of Sleep, 29% of Publicum) can still be merged inside one text] → They are reported by `SEGMENTS_MERGED`, and the Sleep rerun counts them separately.
+  - Alternative deferred: translation-only nodes. These would be plan entries for missing in-between paths, with their own work items and candidates. That needs a migration and changes to run accounting and export, and it is justified only if the measured merge rate in that subset is material.

@@ -16,6 +16,10 @@ The owner chose to translate each path node once, with its parent path as contex
   - the **derived parent row key**, recorded in the plan item.
 
   Rows without such a prefix keep their whole path as their text. The derivation is for translation only: source rows, row keys, native IDs and coverage are unchanged.
+- **Known limitation, by owner decision (option A).** Some rows have no rubric for their in-between path: 25% of Sleep and 29% of Publicum.
+  - Their text is the multi-segment remainder, usually two segments, such as `banquet, of being at a`, sent as one text. DeepL can still merge segments inside it, and `SEGMENTS_MERGED` reports this.
+  - Shared headings stay consistent, because every heading shared by several rubrics exists as a rubric. In Sleep, the 447 missing in-between paths serve 404 rows.
+  - Translation-only nodes for those paths would need plan entries that are not source rows, together with a migration and accounting changes. They are deferred until the Sleep measurement shows they are needed.
 - **DeepL:** `FLAT_SEGMENT` items share a request with their siblings and carry the parent path as `context`, as tree labels already do. `flatPathContext` does not apply to them.
 - **Review and export:** each `FLAT_SEGMENT` row gains `targetPath`. It is the assembled Russian path, built from the same run's successful candidates of its ancestors and itself and joined with `, `.
   - When an ancestor has no successful candidate, `targetPath` is null and the row carries the advisory flag `PATH_INCOMPLETE`.

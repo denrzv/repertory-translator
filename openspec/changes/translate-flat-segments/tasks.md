@@ -18,3 +18,5 @@
 
 - Draft PR with `Refs #31`, then Codex review, then owner acceptance. After that, archive the change, sync the four specs and merge with owner approval.
 - After merge, with owner authorization: a Sleep rerun with `--flat-strategy segments` (about 15k Free characters), compared with runs 1 and 2 on structure, headings, misreadings and a review sample.
+  - Report `SEGMENTS_MERGED` separately for rows with a single-segment remainder and rows with a multi-segment remainder (404 rows in Sleep).
+  - Decide on translation-only nodes from that rate.
