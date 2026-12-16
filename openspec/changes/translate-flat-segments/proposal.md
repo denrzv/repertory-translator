@@ -1,0 +1,49 @@
+# Proposal
+
+## Why
+
+Issue #31. Two supervised DeepL runs on Publicum Sleep showed that sending whole comma paths cannot give repertory-quality output.
+- **Without context:** DeepL misread paths as sentences: 8 imperatives, and "chill" read as "relax".
+- **With chapter context:** it fixed those misreadings, but rewrote paths into fluent prose. Merged segments went from 77 to 121, and 11 of 32 headings stayed inconsistent.
+
+The owner chose to translate each path node once, with its parent path as context, and assemble the Russian path. This guarantees structure and consistent headings. It also cuts billed characters for Sleep from about 52k to about 15k, and for all of Publicum from 2.96M to about 0.7M.
+
+## What Changes
+
+- **New plan option `--flat-strategy path|segments`** (default `path`, so existing plans and digests are unchanged). With `segments`, each flat-path row gets:
+  - a **derived parent**: the longest proper top-level prefix of its path that is itself a row of the snapshot;
+  - a `FLAT_SEGMENT` **unit** whose text is the remaining segment(s) and whose only context is the parent's verbatim path;
+  - the **derived parent row key**, recorded in the plan item.
+
+  Rows without such a prefix keep their whole path as their text. The derivation is for translation only: source rows, row keys, native IDs and coverage are unchanged.
+- **DeepL:** `FLAT_SEGMENT` items share a request with their siblings and carry the parent path as `context`, as tree labels already do. `flatPathContext` does not apply to them.
+- **Review and export:** each `FLAT_SEGMENT` row gains `targetPath`. It is the assembled Russian path, built from the same run's successful candidates of its ancestors and itself and joined with `, `.
+  - When an ancestor has no successful candidate, `targetPath` is null and the row carries the advisory flag `PATH_INCOMPLETE`.
+  - Other rows have a null `targetPath`.
+  - The format stays `repertory-run-export-v1`, because the field is added.
+- **Out of scope:**
+  - changes to import adapters or stored source rows;
+  - automatically adding missing ancestors to a plan;
+  - glossaries and automatic repair;
+  - any change for explicit trees.
+  - A live comparison run is a separate owner-authorized step after merge.
+
+## Capabilities
+
+### New Capabilities
+
+None.
+
+### Modified Capabilities
+
+- `translation-planning`: "Translation units and context hashes" names `FLAT_SEGMENT`, and a new requirement "Segment strategy for flat paths" is added.
+- `deepl-provider`: new requirement "Segment units carry their parent path".
+- `cli-contract`: new requirement "Assembled segment paths in export".
+- `localization-quality`: new requirement "Incomplete assembled paths".
+
+## Impact
+
+- **Code:** plan option, definition and item record (`item_json`, no migration), `ItemBinder` and the snapshot model (prefix index), the new `Strategy` value, the DeepL body, review assembly and the export field, and the new flag.
+- **Tests:** synthetic fixtures for derivation, units, grouping, assembly, the incomplete flag and digest compatibility.
+- **Docs:** `docs/translation-strategies.md`, `docs/translation-planning.md` and `docs/execution.md`.
+- Refs #31.
