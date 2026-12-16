@@ -44,7 +44,7 @@
 
 8. **Pacing.** This decision was added after the live run.
    - `DispatchSettings` gains `minIntervalMillis` (0–60000). It enters the canonical fields only when it is positive, as `flatPathContext` does.
-   - The run loop keeps the start instant of the last external transmission and, before acquiring the next permit, waits through an injected clock and sleeper. Tests therefore never sleep, and no transaction is open while waiting.
+   - The run loop records the instant the last external transmission completed and, before acquiring the next permit, waits through an injected clock and sleeper. Measuring from completion rather than from the dispatch call keeps spacing correct even when send-time revalidation is slow. Codex review found that measuring from the dispatch call did not. Tests therefore never sleep, and no transaction is open while waiting.
    - Mock, memory and blocked items are not paced.
    - Alternative rejected: honoring `Retry-After` with automatic retries. That would resend refused, unknown-cost requests, which project rules forbid without owner action. Pacing prevents the refusal instead.
 

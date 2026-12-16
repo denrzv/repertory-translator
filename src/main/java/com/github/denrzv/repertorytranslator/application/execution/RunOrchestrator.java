@@ -191,7 +191,7 @@ public final class RunOrchestrator {
     private final CredentialSource credentials;
     private final Clock clock;
     private final Sleeper sleeper;
-    private Instant lastExternalTransmissionStart;
+    private Instant lastExternalTransmissionEnd;
     private final PermitRegistry permits;
     private final ReservationFactory reservations = new ReservationFactory();
     private final ExecutionContextBuilder builder;
@@ -491,21 +491,20 @@ public final class RunOrchestrator {
             return Optional.empty();
         }
         DispatchService service = new DispatchService(pre.gate(), permits, clock);
-        Instant startedAt = clock.instant();
         ProviderOutcome outcome = service.translate(pre.authorized(), verified.provider());
         if (transmitted(outcome)) {
-            lastExternalTransmissionStart = startedAt;
+            lastExternalTransmissionEnd = clock.instant();
         }
         return Optional.of(new Dispatched(pre.ref(), outcome));
     }
 
-    /** Waits outside any transaction until the previous external transmission began at least the interval ago. */
+    /** Waits outside any transaction until the previous external transmission ended at least the interval ago. */
     private void paceBeforeExternalTransmission(Verified verified) {
         int minIntervalMillis = verified.settings().dispatch().minIntervalMillis();
-        if (minIntervalMillis <= 0 || lastExternalTransmissionStart == null) {
+        if (minIntervalMillis <= 0 || lastExternalTransmissionEnd == null) {
             return;
         }
-        long elapsedMillis = Duration.between(lastExternalTransmissionStart, clock.instant()).toMillis();
+        long elapsedMillis = Duration.between(lastExternalTransmissionEnd, clock.instant()).toMillis();
         long waitMillis = minIntervalMillis - elapsedMillis;
         if (waitMillis <= 0) {
             return;

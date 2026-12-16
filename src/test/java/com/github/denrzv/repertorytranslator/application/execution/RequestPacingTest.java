@@ -77,9 +77,11 @@ class RequestPacingTest {
     private final List<Long> sleeps = new ArrayList<>();
     private final List<Boolean> sleepsInTransaction = new ArrayList<>();
     private final List<Instant> sendStarts = new ArrayList<>();
+    private final List<Instant> sendEnds = new ArrayList<>();
     private final List<String> sentRequestIds = new ArrayList<>();
     private final AtomicInteger transactionDepth = new AtomicInteger();
     private final AtomicInteger interruptOnSleep = new AtomicInteger();
+    private Duration slowFirstDispatch = Duration.ZERO;
     private MutableClock clock;
     private Sleeper sleeper;
     private ProviderFactory factory;
@@ -179,6 +181,27 @@ class RequestPacingTest {
         server.verify(1, postRequestedFor(urlEqualTo(TRANSLATE_URL)).withRequestBody(containing("\"text\":[\"Root\"]")));
         server.verify(1, postRequestedFor(urlEqualTo(TRANSLATE_URL)).withRequestBody(containing("\"text\":[\"Child\"]")));
         server.verify(1, postRequestedFor(urlEqualTo(TRANSLATE_URL)).withRequestBody(containing("\"text\":[\"Leaf\"]")));
+    }
+
+    @Test
+    void slowFirstDispatchSpacesTheNextSendFromThePreviousCompletion() throws IOException {
+        long planId = threeRequestPlan();
+        slowFirstDispatch = Duration.ofMillis(300);
+        RunOrchestrator orchestrator = orchestrator(
+                new TrackingExecutionStorage(TestMemory.STORAGE, transactionDepth), sleeper);
+        RunOrchestrator.Started started = orchestrator.start(startRequest(planId, settings(1000)));
+
+        RunOrchestrator.ExecutionReport report = orchestrator.execute(workspace, started.runId(), optIn(started));
+
+        assertThat(report.state()).isEqualTo(RunState.COMPLETED);
+        assertThat(report.dispatched()).isEqualTo(3);
+        assertThat(server.getAllServeEvents()).hasSize(3);
+        assertThat(sendStarts).hasSize(3);
+        assertThat(sendEnds).hasSize(3);
+        assertThat(Duration.between(sendEnds.get(0), sendStarts.get(1)).toMillis()).isGreaterThanOrEqualTo(1000L);
+        assertThat(Duration.between(sendEnds.get(1), sendStarts.get(2)).toMillis()).isGreaterThanOrEqualTo(1000L);
+        assertThat(sleeps).containsExactly(1000L, 1000L);
+        assertThat(sleepsInTransaction).containsOnly(false);
     }
 
     @Test
@@ -324,9 +347,14 @@ class RequestPacingTest {
 
         @Override
         public ProviderOutcome send(PreparedRequest prepared, ConsumedPermit permit) {
+            if (!slowFirstDispatch.isZero() && sendStarts.isEmpty()) {
+                clock.advance(slowFirstDispatch);
+            }
             sendStarts.add(clock.instant());
             sentRequestIds.add(prepared.requestId());
-            return delegate.send(prepared, permit);
+            ProviderOutcome outcome = delegate.send(prepared, permit);
+            sendEnds.add(clock.instant());
+            return outcome;
         }
     }
 
