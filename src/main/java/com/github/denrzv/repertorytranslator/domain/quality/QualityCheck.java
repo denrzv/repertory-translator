@@ -104,6 +104,15 @@ public final class QualityCheck {
     /** Returns the distinct risk flags detected for the candidate, sorted in enum order. */
     public static List<QualityFlag> check(String sourceText, List<String> ancestors, String targetText,
             Strategy strategy) {
+        return check(sourceText, ancestors, targetText, strategy, false);
+    }
+
+    /**
+     * Returns the distinct risk flags for a candidate; {@code segmentStrategy} marks a flat row planned with the
+     * segment strategy, whose unit is a {@code TREE_LABEL}, for {@code SEGMENTS_MERGED}.
+     */
+    public static List<QualityFlag> check(String sourceText, List<String> ancestors, String targetText,
+            Strategy strategy, boolean segmentStrategy) {
         String source = safe(sourceText);
         String target = safe(targetText);
         List<String> ancestorLabels = ancestorLabels(ancestors);
@@ -132,7 +141,7 @@ public final class QualityCheck {
         if (hasScript(target)) {
             flags.add(QualityFlag.SCRIPT);
         }
-        if (strategy == Strategy.FLAT_PATH && segmentsMerged(source, target)) {
+        if ((strategy == Strategy.FLAT_PATH || segmentStrategy) && segmentsMerged(source, target)) {
             flags.add(QualityFlag.SEGMENTS_MERGED);
         }
         return List.copyOf(flags);

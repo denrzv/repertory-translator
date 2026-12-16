@@ -90,7 +90,7 @@ final class PlanReport {
         pinned.put("glossaryVersion", inputs.glossaryVersion());
         pinned.put("profileSha256", inputs.profile() == null ? null : inputs.profile().sha256());
         pinned.put("budget", inputs.budget() == null ? null : inputs.budget().text());
-        pinned.put("rules", PlanComputation.RULES);
+        pinned.put("rules", inputs.planRules());
         return pinned;
     }
 
@@ -250,6 +250,9 @@ final class PlanReport {
         map.put("chapterId", row.chapterId());
         map.put("depth", plan.model().depth(item.row()));
         map.put("sourceText", row.sourceText());
+        if (item.segmentStrategy()) {
+            map.put("flatParentRowKey", item.flatParentRowKey());
+        }
         map.put("labelState", labelState(row));
         map.put("route", item.route().name());
         map.put("memoryDecision", item.result().decision().name());

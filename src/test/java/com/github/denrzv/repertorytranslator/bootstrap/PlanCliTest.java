@@ -163,6 +163,7 @@ class PlanCliTest {
     @CsvSource(delimiter = '|', value = {
         "--rank-batch-size|0|--rank-batch-size",
         "--mode|everything|mode",
+        "--flat-strategy|everything|flat strategy",
         "--budget|EUR-100|budget",
         "--budget|ABC:100|not an ISO 4217 currency code",
         "--id|40|ambiguous",
@@ -174,6 +175,31 @@ class PlanCliTest {
         assertThat(run.exit()).isEqualTo(2);
         assertThat(run.out()).isEmpty();
         assertThat(run.err()).contains(message);
+    }
+
+    @Test
+    void flatStrategySegmentsIsRecordedAndAddsItemFieldsOnlyToSegmentsPlans() {
+        TestImports.importFile("jsonl", "demo", Path.of("src/test/resources/fixtures/jsonl/flat.jsonl"), ws);
+        Run defaultCreated = run(PLAN, CREATE, DATASET, "demo", WORKSPACE, ws, JSON);
+        assertThat(defaultCreated.exit()).as(defaultCreated.err()).isZero();
+        long defaultId = defaultCreated.json().get("planId").longValue();
+        Run defaultShown = run(PLAN, SHOW, PLAN_ID, defaultId, WORKSPACE, ws, JSONL);
+        assertThat(defaultShown.exit()).as(defaultShown.err()).isZero();
+        assertThat(defaultShown.out()).doesNotContain("flatParentRowKey", "flatStrategy")
+                .contains("\"strategy\":\"FLAT_PATH\"");
+
+        Run segmentsCreated = run(PLAN, CREATE, DATASET, "demo", "--flat-strategy", "segments", WORKSPACE, ws, JSON);
+        assertThat(segmentsCreated.exit()).as(segmentsCreated.err()).isZero();
+        assertThat(segmentsCreated.json().get("status").stringValue()).isEqualTo("CREATED");
+        long segmentsId = segmentsCreated.json().get("planId").longValue();
+        Run segmentsShown = run(PLAN, SHOW, PLAN_ID, segmentsId, WORKSPACE, ws, JSONL);
+        assertThat(segmentsShown.exit()).as(segmentsShown.err()).isZero();
+        assertThat(segmentsShown.out()).contains("\"strategy\":\"TREE_LABEL\"", "\"flatParentRowKey\":null");
+        Run segmentsReport = run(PLAN, SHOW, PLAN_ID, segmentsId, WORKSPACE, ws, JSON);
+        assertThat(segmentsReport.json().get(PLAN).get("definition").get("flatStrategy").get(0).stringValue())
+                .isEqualTo("SEGMENTS");
+        assertThat(segmentsReport.json().get(PLAN).get("definition").get("rules").toString())
+                .contains("tp-flat-seg-v1");
     }
 
     @Test

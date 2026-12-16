@@ -86,6 +86,10 @@ public final class PlanCommand extends GroupCommand {
                 + " path-coverage).")
         String priority;
 
+        @Option(names = "--flat-strategy", paramLabel = "path|segments", description = "Flat-path translation"
+                + " strategy: whole paths, or derived segments with their parent path as context (default: path).")
+        String flatStrategy;
+
         @Option(names = "--rank-batch-size", paramLabel = "<n>", description = "Items per ranking round, 1 to"
                 + " 10000 (default: 100).")
         Integer rankBatchSize;
@@ -110,7 +114,7 @@ public final class PlanCommand extends GroupCommand {
             PlanRequest.Filters filters = new PlanRequest.Filters(allScopes, chapters, subtrees, subtreeIds, rows,
                     ids, terms, states, decisions);
             return new PlanRequest(dataset, snapshot, filters, mode, memoryOnly, priority, rankBatchSize,
-                    memoryRevision, glossaryVersion, profile, budget, workspace);
+                    memoryRevision, glossaryVersion, profile, budget, workspace, flatStrategy);
         }
     }
 

@@ -32,7 +32,7 @@ final class SqliteProviderQueries extends SqlitePlanQueries implements ProviderQ
     private static final String ITEMS_SELECT = "SELECT i.position, i.row_key, i.route, i.remote_translation,"
             + " u.unit_id, u.source_language, u.target_language, u.strategy, u.source_text, u.context_json,"
             + " e.effective_input_id, e.glossary_json, e.hints_json, i.local_apply, i.remote_verification,"
-            + " i.reuse_text, i.reuse_evidence_json FROM plan_item i"
+            + " i.reuse_text, i.reuse_evidence_json, i.item_json FROM plan_item i"
             + " JOIN translation_plan p ON p.plan_id = i.plan_id AND p.status = 'PUBLISHED'"
             + " JOIN translation_unit u ON u.unit_id = i.unit_id"
             + " JOIN effective_input e ON e.effective_input_id = i.effective_input_id"
@@ -151,13 +151,16 @@ final class SqliteProviderQueries extends SqlitePlanQueries implements ProviderQ
     }
 
     private static StoredPlanItem item(ResultSet r) throws SQLException {
+        String itemJson = r.getString(18);
+        boolean segment = JsonCodec.hasField(itemJson, "flatParentRowKey");
         TranslationUnit unit = new TranslationUnit(r.getString(5), r.getString(6), r.getString(7),
                 Strategy.valueOf(r.getString(8)), JsonCodec.parseStrings(r.getString(10)), r.getString(9));
         EffectiveInput input = input(r);
         String evidence = r.getString(17);
         return new StoredPlanItem(r.getInt(1), r.getString(2), Route.valueOf(r.getString(3)), unit, input,
                 r.getString(14), r.getString(4), r.getString(15), r.getString(16),
-                evidence == null ? null : JsonCodec.parseStrings(evidence));
+                evidence == null ? null : JsonCodec.parseStrings(evidence),
+                segment ? JsonCodec.optionalString(itemJson, "flatParentRowKey") : null, segment);
     }
 
     private static EffectiveInput input(ResultSet r) throws SQLException {

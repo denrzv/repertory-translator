@@ -2,17 +2,17 @@
 
 ## 1. Planning (prerequisite: none)
 
-- [ ] 1.1 Add `--flat-strategy path|segments`, the prefix index, parent derivation, `FLAT_SEGMENT` units, the `flatParentRowKey` item field and the `tp-flat-seg-v1` rule (design decisions 1–3; "Segment strategy for flat paths" and "Translation units and context hashes"). Verify: planning tests cover every scenario. A golden test shows default plan digests and reports are unchanged, and `plan show --jsonl` prints the new fields only for `segments` plans.
+- [x] 1.1 Add `--flat-strategy path|segments`, the prefix index, parent derivation, segment units as `TREE_LABEL` with the parent path as ancestor, the `flatParentRowKey` item field and the `tp-flat-seg-v1` rule (design decisions 1–3; "Segment strategy for flat paths" and "Translation units and context hashes"). Verify: planning tests cover every scenario. A golden test shows default plan digests and reports are unchanged, and `plan show --jsonl` prints the new fields only for `segments` plans.
 
 ## 2. Dispatch, assembly and flags (prerequisite: group 1)
 
-- [ ] 2.1 Send the parent path as DeepL `context` for `FLAT_SEGMENT` items, and keep `flatPathContext` for `FLAT_PATH` only (design decision 4; "Segment units carry their parent path"). Verify: localhost WireMock body and grouping tests, and a preview test showing sibling grouping.
-- [ ] 2.2 Assemble `targetPath` in review, add it to the export and add `PATH_INCOMPLETE` (design decisions 5–6; "Assembled segment paths in export" and "Incomplete assembled paths"). Verify: unit and CLI tests for the assembled path, a missing ancestor, rows without a parent, other strategies (null), `SEGMENTS_MERGED` on labels, and a synthetic OOREP end-to-end run with `--flat-strategy segments` and mock.
+- [x] 2.1 Confirm that segment items are sent as `TREE_LABEL` items with the parent path as DeepL `context`, and that `flatPathContext` stays `FLAT_PATH`-only (design decision 4; "Segment units carry their parent path"). Verify: localhost WireMock body and grouping tests, and a preview test showing sibling grouping.
+- [x] 2.2 Assemble `targetPath` in review, add it to the export and add `PATH_INCOMPLETE` (design decisions 5–6; "Assembled segment paths in export" and "Incomplete assembled paths"). Verify: unit and CLI tests for the assembled path, a missing ancestor, rows without a parent, other strategies (null), `SEGMENTS_MERGED` on labels, and a synthetic OOREP end-to-end run with `--flat-strategy segments` and mock.
 
 ## 3. Documentation and verification (prerequisite: groups 1–2)
 
-- [ ] 3.1 Document the strategy in `docs/translation-strategies.md` and `docs/translation-planning.md`, and `targetPath` with `PATH_INCOMPLETE` in `docs/execution.md`. Verify: the documented commands run on the synthetic fixture.
-- [ ] 3.2 Run full verification. Verify: `./mvnw -B -ntp clean verify` passes locally on macOS, `openspec validate translate-flat-segments --strict` and `openspec validate --all --strict` pass, and `gitleaks git --redact .` and `git diff --check` are clean.
+- [x] 3.1 Document the strategy in `docs/translation-strategies.md` and `docs/translation-planning.md`, and `targetPath` with `PATH_INCOMPLETE` in `docs/execution.md`. Verify: the documented commands run on the synthetic fixture.
+- [x] 3.2 Run full verification. Verify: `./mvnw -B -ntp clean verify` passes locally on macOS, `openspec validate translate-flat-segments --strict` and `openspec validate --all --strict` pass, and `gitleaks git --redact .` and `git diff --check` are clean.
 
 ## Workflow follow-up
 

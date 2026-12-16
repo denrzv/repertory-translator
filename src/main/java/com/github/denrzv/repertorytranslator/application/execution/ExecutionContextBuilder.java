@@ -194,7 +194,8 @@ public final class ExecutionContextBuilder {
         for (StoredPlanItem item : items) {
             result.add(new ExecutionContextContent.PlanItem(item.position(), item.rowKey(), item.route(),
                     item.unit(), item.input().effectiveInputId(), item.localApply(), item.remoteTranslation(),
-                    item.remoteVerification(), item.reuseText(), item.reuseEvidenceIds()));
+                    item.remoteVerification(), item.reuseText(), item.reuseEvidenceIds(),
+                    item.flatParentRowKey(), item.segmentStrategy()));
         }
         return result;
     }

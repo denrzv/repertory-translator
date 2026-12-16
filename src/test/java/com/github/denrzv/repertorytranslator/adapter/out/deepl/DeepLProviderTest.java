@@ -13,6 +13,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import com.github.denrzv.repertorytranslator.adapter.out.http.OfficialDestinations;
 import com.github.denrzv.repertorytranslator.application.provider.Contexts;
 import com.github.denrzv.repertorytranslator.application.provider.RequestBuilder;
+import com.github.denrzv.repertorytranslator.domain.planning.Strategy;
 import com.github.denrzv.repertorytranslator.domain.provider.BillingCertainty;
 import com.github.denrzv.repertorytranslator.domain.provider.ConsumedPermit;
 import com.github.denrzv.repertorytranslator.domain.provider.DeepLSettings;
@@ -171,6 +172,43 @@ class DeepLProviderTest {
         assertThat(onProvider.contract().ruleVersions()).containsExactly("deepl-translate-v1",
                 "deepl-context-v1", "deepl-glossary-v2", DeepLProvider.FLAT_CONTEXT_RULE);
         assertThat(onProvider.settingsFingerprint()).isNotEqualTo(offProvider.settingsFingerprint());
+    }
+
+    @Test
+    void flatSegmentCarriesParentPathAsContext() throws IOException {
+        reply(200, translations("во время менструации", "после ужина"));
+        ProviderRequest request = DeepLStubs.request(Strategy.TREE_LABEL, List.of("Sleep, deep"),
+                "menses, during", "dinner, after");
+        PreparedRequest prepared = stubs.provider.prepare(request, null);
+        String body = new String(prepared.body(), StandardCharsets.UTF_8);
+
+        assertThat(context(prepared)).isEqualTo("Sleep, deep");
+        assertThat(body).doesNotContain("Homeopathic repertory");
+        assertThat(stubs.provider.send(prepared, TestPermits.consumed(prepared)))
+                .isInstanceOf(ProviderOutcome.Translated.class);
+        stubs.server.verify(1, postRequestedFor(urlEqualTo(DeepLStubs.TRANSLATE))
+                .withRequestBody(equalTo(body)));
+    }
+
+    @Test
+    void flatSegmentWithoutParentHasNoContextEvenWhenFlatPathContextEnabled() {
+        closeAndReplace(DeepLStubs.settings(50, 131_072, true, true));
+        ProviderRequest request = DeepLStubs.request(Strategy.TREE_LABEL, List.of(), "Sleep");
+        String body = new String(stubs.provider.prepare(request, null).body(), StandardCharsets.UTF_8);
+
+        assertThat(body).doesNotContain("\"context\"");
+        assertThat(body).doesNotContain("Homeopathic repertory");
+    }
+
+    @Test
+    void flatSegmentParentContextWinsOverFlatPathChapterContext() {
+        closeAndReplace(DeepLStubs.settings(50, 131_072, true, true));
+        ProviderRequest request = DeepLStubs.request(Strategy.TREE_LABEL, List.of("Sleep, deep"),
+                "menses, during");
+        PreparedRequest prepared = stubs.provider.prepare(request, null);
+
+        assertThat(context(prepared)).isEqualTo("Sleep, deep");
+        assertThat(context(prepared)).doesNotContain("Homeopathic repertory");
     }
 
     @Test

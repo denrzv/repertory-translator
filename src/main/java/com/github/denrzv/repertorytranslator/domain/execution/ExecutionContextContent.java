@@ -2,6 +2,7 @@ package com.github.denrzv.repertorytranslator.domain.execution;
 
 import com.github.denrzv.repertorytranslator.domain.planning.EffectiveInput;
 import com.github.denrzv.repertorytranslator.domain.planning.Route;
+import com.github.denrzv.repertorytranslator.domain.planning.Strategy;
 import com.github.denrzv.repertorytranslator.domain.planning.TranslationUnit;
 import com.github.denrzv.repertorytranslator.domain.provider.GlossaryEntrySet;
 import com.github.denrzv.repertorytranslator.domain.provider.ProviderContract;
@@ -34,10 +35,17 @@ public final class ExecutionContextContent {
     public static final String FORMAT = "execution-context-v1";
     private static final Pattern DIGEST = Pattern.compile("[0-9a-f]{64}");
 
-    /** One scheduled plan item with its frozen unit and effective-input identity. */
+    /** One scheduled plan item with its frozen unit, effective-input identity and segment-strategy binding. */
     public record PlanItem(int position, String rowKey, Route route, TranslationUnit unit, String effectiveInputId,
             String localApply, String remoteTranslation, String remoteVerification, String reuseText,
-            List<String> reuseEvidenceIds) {
+            List<String> reuseEvidenceIds, String flatParentRowKey, boolean segmentStrategy) {
+
+        public PlanItem(int position, String rowKey, Route route, TranslationUnit unit, String effectiveInputId,
+                String localApply, String remoteTranslation, String remoteVerification, String reuseText,
+                List<String> reuseEvidenceIds) {
+            this(position, rowKey, route, unit, effectiveInputId, localApply, remoteTranslation, remoteVerification,
+                    reuseText, reuseEvidenceIds, null, false);
+        }
 
         public PlanItem {
             Objects.requireNonNull(rowKey, "rowKey");
@@ -50,6 +58,12 @@ public final class ExecutionContextContent {
             reuseEvidenceIds = reuseEvidenceIds == null ? null : List.copyOf(reuseEvidenceIds);
             if (position < 1) {
                 throw new IllegalArgumentException("plan item position must be at least 1");
+            }
+            if (flatParentRowKey != null && !segmentStrategy) {
+                throw new IllegalArgumentException("only a segment-strategy plan item can have a parent row key");
+            }
+            if (segmentStrategy && unit.strategy() != Strategy.TREE_LABEL) {
+                throw new IllegalArgumentException("a segment-strategy plan item is a tree-label unit");
             }
         }
 

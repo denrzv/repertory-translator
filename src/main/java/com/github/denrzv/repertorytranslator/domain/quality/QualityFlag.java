@@ -7,6 +7,7 @@ public enum QualityFlag {
     MODALITY,
     NEGATION,
     NUMBER,
+    PATH_INCOMPLETE,
     RELIEF_STRENGTH,
     SCRIPT,
     SEGMENTS_MERGED,

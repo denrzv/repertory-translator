@@ -138,6 +138,46 @@ class RequestBuilderTest {
     }
 
     @Test
+    void flatSegmentSiblingsShareOneRequestPerParentPath() {
+        RequestBuilder.Build build = deeplBuild(Contexts.plan()
+                .segment(List.of("Sleep, deep"), "menses, during")
+                .segment(List.of("Sleep, deep"), "dinner, after")
+                .segment(List.of("Sleep"), "deep"));
+
+        assertThat(build.requests()).hasSize(2);
+        assertThat(build.requests().get(0).items()).extracting(RequestItem::source)
+                .containsExactly("menses, during", "dinner, after");
+        assertThat(build.requests().get(0).items()).allMatch(i -> i.context().equals(List.of("Sleep, deep")));
+        assertThat(build.requests().get(1).items()).extracting(RequestItem::source).containsExactly("deep");
+        assertThat(build.requests().get(1).items().getFirst().context()).containsExactly("Sleep");
+    }
+
+    @Test
+    void flatPathChapterContextDoesNotGroupFlatSegmentItems() {
+        DeepLSettings d = deepl();
+        DeepLSettings flat = new DeepLSettings(d.plan(), d.modelType(), d.maxTextsPerRequest(), d.maxRequestBytes(),
+                d.glossaries(), d.maxGlossaryCandidates(), d.connectTimeoutSeconds(), d.requestTimeoutSeconds(),
+                d.totalDeadlineSeconds(), d.responseCapBytes(), true);
+        RequestBuilder.Build build = new RequestBuilder(new FakeProvider(flat)).build(Contexts.plan()
+                .segment(List.of(), "Sleep").segment(List.of(), "Vertigo").build());
+
+        assertThat(build.requests()).singleElement().satisfies(request ->
+                assertThat(request.items()).extracting(RequestItem::source).containsExactly("Sleep", "Vertigo"));
+    }
+
+    @Test
+    void flatSegmentItemsWithDifferentParentsAreSplitEvenWithFlatPathContext() {
+        DeepLSettings d = deepl();
+        DeepLSettings flat = new DeepLSettings(d.plan(), d.modelType(), d.maxTextsPerRequest(), d.maxRequestBytes(),
+                d.glossaries(), d.maxGlossaryCandidates(), d.connectTimeoutSeconds(), d.requestTimeoutSeconds(),
+                d.totalDeadlineSeconds(), d.responseCapBytes(), true);
+        RequestBuilder.Build build = new RequestBuilder(new FakeProvider(flat)).build(Contexts.plan()
+                .segment(List.of("Sleep"), "deep").segment(List.of("Sleep, deep"), "during").build());
+
+        assertThat(build.requests()).hasSize(2);
+    }
+
+    @Test
     void glossarySetsSplitDeepLGroups() {
         RequestBuilder.Build build = deeplBuild(Contexts.plan()
                 .item(SLEEP_WAKING, "burning", List.of(), List.of(term("g1", "burning", "жгучая")))

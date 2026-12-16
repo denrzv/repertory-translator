@@ -9,6 +9,7 @@ import com.github.denrzv.repertorytranslator.application.memory.LookupService;
 import com.github.denrzv.repertorytranslator.domain.estimate.Budget;
 import com.github.denrzv.repertorytranslator.domain.estimate.EstimateItem;
 import com.github.denrzv.repertorytranslator.domain.glossary.GlossaryEntry;
+import com.github.denrzv.repertorytranslator.domain.planning.FlatStrategy;
 import com.github.denrzv.repertorytranslator.domain.planning.Mode;
 import com.github.denrzv.repertorytranslator.domain.planning.PathRanker;
 import com.github.denrzv.repertorytranslator.domain.planning.PlanSelection;
@@ -125,13 +126,15 @@ public final class PlanService {
                 : Priority.parse(request.priority()));
         int batch = batchSize(request.rankBatchSize());
         Budget budget = request.budget() == null ? null : option(() -> Budget.parse(request.budget()));
+        FlatStrategy flatStrategy = option(() -> request.flatStrategy() == null ? FlatStrategy.PATH
+                : FlatStrategy.parse(request.flatStrategy()));
         long revision = LookupService.revision(queries, request.memoryRevision());
         int version = glossaryVersion(queries, request.glossaryVersion());
         List<GlossaryEntry> active = queries.glossaryEntries(version).stream().filter(e -> e.activeAt(version))
                 .toList();
         ProfileReader.LoadedProfile profile = request.profile() == null ? null : profiles.read(request.profile());
         return new PlanInputs(snapshot, selection, mode, request.memoryOnly(), priority, batch, revision, version,
-                active, profile, budget);
+                active, profile, budget, flatStrategy);
     }
 
     private static PlanSelection selection(PlanRequest.Filters f) {

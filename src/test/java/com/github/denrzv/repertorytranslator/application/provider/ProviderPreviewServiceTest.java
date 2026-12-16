@@ -8,8 +8,11 @@ import com.github.denrzv.repertorytranslator.adapter.out.filesystem.JsonProfileR
 import com.github.denrzv.repertorytranslator.adapter.out.http.OfficialDestinations;
 import com.github.denrzv.repertorytranslator.adapter.out.mock.MockProvider;
 import com.github.denrzv.repertorytranslator.adapter.out.openai.OpenAiProvider;
+import com.github.denrzv.repertorytranslator.adapter.out.report.JsonReportCodec;
 import com.github.denrzv.repertorytranslator.application.importing.ImportRequest;
 import com.github.denrzv.repertorytranslator.application.importing.InvalidRequest;
+import com.github.denrzv.repertorytranslator.application.planning.PlanRequest;
+import com.github.denrzv.repertorytranslator.application.planning.PlanService;
 import com.github.denrzv.repertorytranslator.domain.provider.DeepLSettings;
 import com.github.denrzv.repertorytranslator.domain.provider.DispatchSettings;
 import com.github.denrzv.repertorytranslator.domain.provider.GateRefusal.Refusal;
@@ -27,9 +30,15 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 /** Task 8.2: provider previews over synthetic plans, read-only and without sending. */
 class ProviderPreviewServiceTest {
@@ -207,9 +216,54 @@ class ProviderPreviewServiceTest {
         assertThat(credentials.reads()).isZero();
     }
 
-    private static String flatRow(String key, String text) {
-        return "{\"datasetId\": \"flat-chapters\", \"rowKey\": \"" + key + "\", \"rubricId\": \"" + key
+    @Test
+    void deeplPreviewGroupsFlatSegmentSiblingsByParentPath() throws IOException {
+        String dataset = "flat-segments";
+        Path input = files.resolve("flat-segments.jsonl");
+        Files.writeString(input, String.join("\n",
+                flatSegmentRow(dataset, "r1", "Sleep"),
+                flatSegmentRow(dataset, "r2", "Sleep, deep"),
+                flatSegmentRow(dataset, "r3", "Sleep, deep, menses, during"),
+                flatSegmentRow(dataset, "r4", "Sleep, deep, dinner, after")) + "\n");
+        TestImports.importService().importSnapshot(new ImportRequest("jsonl", dataset, input, workspace, null, null,
+                List.of(ProviderPlans.PERMITTED)));
+        PlanService.Created created = new PlanService(TestMemory.mutation(), TestMemory.STORAGE,
+                new JsonProfileReader(), new JsonReportCodec()).create(new PlanRequest(dataset, null,
+                        PlanRequest.Filters.none(false), null, false, null, null, null, null, null, null, workspace,
+                        "segments"));
+        ProviderSettingsFile flatSettings = new ProviderSettingsFile(DispatchSettings.DEFAULT, null,
+                new DeepLSettings(DeepLSettings.Plan.PRO, "quality_optimized", 50, 131_072, true, 3, 10, 30, 60,
+                        1_048_576, true), null);
+        JsonMapper mapper = JsonMapper.builder().build();
+
+        ProviderPreview preview = service.preview(new ProviderPreviewService.Request(created.planId(),
+                ProviderName.DEEPL, flatSettings, true, workspace));
+
+        Map<String, List<String>> textsByContext = new LinkedHashMap<>();
+        Set<String> seen = new HashSet<>();
+        for (ProviderPreview.Request request : preview.requests()) {
+            JsonNode payload = mapper.readTree(request.payload());
+            String context = payload.has("context") ? payload.get("context").stringValue() : "";
+            assertThat(seen.add(context)).as("one request per distinct parent path").isTrue();
+            textsByContext.put(context, payload.get("text").valueStream().map(JsonNode::stringValue).toList());
+        }
+        assertThat(textsByContext).containsOnlyKeys("", "Sleep", "Sleep, deep");
+        assertThat(textsByContext.get("")).containsExactly("Sleep");
+        assertThat(textsByContext.get("Sleep")).containsExactly("deep");
+        assertThat(textsByContext.get("Sleep, deep")).containsExactlyInAnyOrder("menses, during",
+                "dinner, after");
+        assertThat(preview.requests()).allSatisfy(r -> assertThat(r.payload())
+                .doesNotContain("Homeopathic repertory"));
+        assertThat(credentials.reads()).isZero();
+    }
+
+    private static String flatSegmentRow(String dataset, String key, String text) {
+        return "{\"datasetId\": \"" + dataset + "\", \"rowKey\": \"" + key + "\", \"rubricId\": \"" + key
                 + "\", \"structure\": \"FLAT_PATH\", \"sourceLanguage\": \"en\", \"sourceText\": \"" + text + "\"}";
+    }
+
+    private static String flatRow(String key, String text) {
+        return flatSegmentRow("flat-chapters", key, text);
     }
 
     @Test

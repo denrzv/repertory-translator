@@ -25,19 +25,21 @@
    - The planner builds a prefix index once per plan: a map from a row's top-level segment list to the lowest source position.
    - For each scheduled `FLAT` row it tries prefixes from longest to shortest. This is linear in the number of segments.
    - Alternative rejected: a new import adapter version with stored parents. That changes source identity and content digests, and would present inferred structure as source data.
-2. **Unit shape.** `FLAT_SEGMENT` text is the verbatim substring after the parent's path and its separator, preserving the source's own spacing. Its ancestor list is the single verbatim parent path. `tu-id-v1` covers the strategy, so units never collide with `FLAT_PATH` or `TREE_LABEL`.
-   - Alternative rejected: using the parent's own segment chain as ancestors. A full parent path reads as natural document content, and DeepL documents `context` as that kind of text.
+2. **Unit shape: a tree label.** A segment is a label translated with its ancestor context, which is exactly the existing `TREE_LABEL` meaning. The unit is therefore `TREE_LABEL`: its text is the verbatim substring after the parent's path and its separator (keeping the source's own spacing), and its single ancestor is the parent's verbatim path. Roots have no ancestor.
+   - Equal text and context yield the same content-addressed unit as any identical tree-label request, which is correct, because it is the same translation request.
+   - Segment rows are recognised by their `FLAT` path kind together with a `flatParentRowKey` field in the item record, never by a strategy value.
+   - Rejected during implementation: a new `FLAT_SEGMENT` strategy. V004's `CHECK` on `translation_unit.strategy` and its context rule would have needed a table-rebuild migration. The interim workaround, storing `TREE_LABEL` in the column while the unit identity says otherwise, would have recorded misleading data.
 3. **Definition and rules.**
    - `--flat-strategy` enters the plan definition only when it is `segments`, so default definitions, digests and reports stay byte-identical. A golden test pins this.
    - A new rule version `tp-flat-seg-v1` is pinned only for `segments` plans.
-   - The item record gains `flatParentRowKey` (string or null) only for `FLAT_SEGMENT` items.
-4. **DeepL.** `body` sends `context` when the head item is `TREE_LABEL` or `FLAT_SEGMENT` and its context is non-empty, using the existing `\n` separator. A `FLAT_SEGMENT` item has only one ancestor, so the context is the parent path. The existing grouping key already separates by context and strategy, so siblings share a request. `flatPathContext` checks only `FLAT_PATH`. With `segments`, Sleep becomes roughly one request per distinct parent path: a few hundred small sequential requests with no retries.
+   - The item record gains `flatParentRowKey` (string or null) only for segment-strategy items, and the frozen execution context carries it.
+4. **DeepL.** There is no code change: `TREE_LABEL` items already send their ancestors as `context` and are grouped by context, so siblings share a request and the context is the parent path. `flatPathContext` checks only `FLAT_PATH`. With `segments`, Sleep becomes roughly one request per distinct parent path: a few hundred small sequential requests with no retries.
 5. **Assembly in review.**
-   - `targetPath` is computed once per review. Successful `FLAT_SEGMENT` candidates are indexed by row key, then each row's parent chain is resolved through `flatParentRowKey`, with memoization so the work is linear.
+   - `targetPath` is computed once per review. Successful segment-strategy candidates are indexed by row key, then each row's parent chain is resolved through `flatParentRowKey`, with memoization so the work is linear.
    - A row without a parent uses its own text. A row whose parent has no successful candidate, or whose parent's `targetPath` is null, gets `targetPath` null and `PATH_INCOMPLETE`.
    - Candidates stay immutable: `targetText` remains the provider's text for the unit, and `targetPath` is derived output.
    - Export writes `targetPath` right after `targetText`, and `null` for every other unit. The SQLite export proposal (#26) will carry it as a column.
-6. **Flags.** `PATH_INCOMPLETE` is inserted alphabetically into `QualityFlag`. `SEGMENTS_MERGED` uses the candidate's own source and target texts for both flat strategies. `INCONSISTENT_HEADING` stays limited to `FLAT_PATH`, since segment translation makes it impossible by construction.
+6. **Flags.** `PATH_INCOMPLETE` is inserted alphabetically into `QualityFlag`. `SEGMENTS_MERGED` uses each candidate's own source and target texts, for `FLAT_PATH` and for segment-strategy rows, but not for tree labels of explicit trees. `INCONSISTENT_HEADING` stays limited to `FLAT_PATH`.
 
 ## Risks / Trade-offs
 

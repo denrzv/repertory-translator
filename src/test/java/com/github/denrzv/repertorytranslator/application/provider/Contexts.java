@@ -66,6 +66,18 @@ public final class Contexts {
     public Contexts add(List<String> context, String source, List<String> hints, List<EffectiveInput.Term> terms,
             String eligibility, List<Refusal> glossaryProblems, List<Refusal> hintProblems) {
         Strategy strategy = context.isEmpty() ? Strategy.FLAT_PATH : Strategy.TREE_LABEL;
+        return add(strategy, context, source, hints, terms, eligibility, glossaryProblems, hintProblems);
+    }
+
+    /** Adds one segment-strategy tree-label item with its parent path as context (empty without a parent). */
+    public Contexts segment(List<String> context, String source) {
+        return add(Strategy.TREE_LABEL, context, source, List.of(), List.of(), DispatchEligibility.ELIGIBLE,
+                List.of(), List.of());
+    }
+
+    private Contexts add(Strategy strategy, List<String> context, String source, List<String> hints,
+            List<EffectiveInput.Term> terms, String eligibility, List<Refusal> glossaryProblems,
+            List<Refusal> hintProblems) {
         TranslationUnit unit = TranslationUnit.of(sourceLanguage, targetLanguage, strategy, context, source);
         EffectiveInput input = EffectiveInput.of(unit.unitId(), terms, hints);
         int position = items.size() + 1;
