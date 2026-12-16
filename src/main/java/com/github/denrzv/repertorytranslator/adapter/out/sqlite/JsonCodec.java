@@ -57,6 +57,17 @@ final class JsonCodec {
         return values;
     }
 
+    /** Reads an optional nullable string field of a stored JSON object; absent, null or non-string gives null. */
+    static String optionalString(String json, String field) {
+        JsonNode value = MAPPER.readTree(json).get(field);
+        return value != null && value.isString() ? value.stringValue() : null;
+    }
+
+    /** Whether a stored JSON object carries the given field, even when its value is null. */
+    static boolean hasField(String json, String field) {
+        return MAPPER.readTree(json).has(field);
+    }
+
     /** Encodes string pairs as a JSON object in the map's iteration order. */
     static String stringMap(Map<String, String> values) {
         ObjectNode object = MAPPER.createObjectNode();

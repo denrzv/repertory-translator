@@ -98,6 +98,7 @@ public final class JsonlRunExportWriter implements RunExportWriter {
         nativeId(node, c.nativeId());
         node.put("targetLanguage", c.targetLanguage());
         node.put("targetText", c.targetText());
+        nullable(node, "targetPath", row.targetPath());
         node.put("origin", c.origin().name());
         node.put("quality", c.quality().name());
         ArrayNode qualityFlags = node.putArray("qualityFlags");

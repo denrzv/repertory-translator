@@ -71,6 +71,11 @@ The report counts complete rows in the reporting scope at three stages:
 ## Units, hints and effective inputs
 
 - **Translation unit** (`tu-id-v1`): what is translated, namely the language pair, the strategy (`TREE_LABEL` with the verbatim ancestor texts, or `FLAT_PATH`) and the verbatim source text.
+- **Segment strategy** (`--flat-strategy segments`, rule `tp-flat-seg-v1`). This is opt-in; the default `path` leaves plans and digests unchanged.
+  - A flat row's derived parent is the longest proper top-level prefix of its path that is itself a row of the snapshot. When several rows share that path, the one with the lowest source position is chosen.
+  - The unit is a `TREE_LABEL` unit: its text is the verbatim remainder after that prefix, and the parent's verbatim path is its only ancestor. DeepL therefore receives the parent path as `context`, and siblings share a request. Rows without such a prefix keep their whole path.
+  - Items record `flatParentRowKey`. The derivation exists only for translation; source rows, row keys and coverage are unchanged.
+  - When a path in between is not a row, the remainder has several segments (about 29% of Publicum rows) and is sent as one text.
 - **Glossary entries** (`gloss-apply-v1`): approved entries active at the pinned glossary version whose term occurs as a word sequence in the row, for the dataset and chapter context they allow. They are owner decisions, transmitted without an extra dataset right.
 - **Transmitted hints** (`tm-hint-v1`): for `SUGGESTION` and `HINT` items, up to 3 target forms in lookup order. A form is transmitted only if every supporting evidence entry permits external processing. Cross-dataset reuse is a different right: evidence that may be *used* for a row may still be forbidden to *transmit*. Excluded forms are counted as `HINT_EXCLUDED_BY_RIGHTS`.
 - **Effective input** (`tp-input-v1`): the unit plus the transmitted glossary entries and hint texts. Two items with the same unit can have different effective inputs, for example under different glossary versions. Volumes are counted once per distinct effective input.

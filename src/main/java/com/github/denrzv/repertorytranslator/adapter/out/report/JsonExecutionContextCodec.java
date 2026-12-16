@@ -44,8 +44,12 @@ public final class JsonExecutionContextCodec implements ExecutionContextCodec {
     private static final Set<String> PRICING = Set.of("profileFileDigest", "profileContentDigest");
     private static final Set<String> INPUT = Set.of("effectiveInputId", "unitId", "glossary", "hints");
     private static final Set<String> TERM = Set.of("entryId", "sourceTerm", "targetTerm");
+    private static final String FLAT_PARENT_ROW_KEY = "flatParentRowKey";
     private static final Set<String> PLAN_ITEM = Set.of("position", "rowKey", "route", "unit", "effectiveInputId",
             "localApply", "remoteTranslation", "remoteVerification", "reuseText", "reuseEvidenceIds");
+    private static final Set<String> PLAN_ITEM_ALLOWED = Set.of("position", "rowKey", "route", "unit",
+            "effectiveInputId", "localApply", "remoteTranslation", "remoteVerification", "reuseText",
+            "reuseEvidenceIds", FLAT_PARENT_ROW_KEY);
     private static final Set<String> UNIT = Set.of("unitId", "sourceLanguage", "targetLanguage", "strategy",
             "context", "sourceText");
     private static final Set<String> REQUEST = Set.of("requestId", "provider", "ordinal", "sourceLanguage",
@@ -85,7 +89,8 @@ public final class JsonExecutionContextCodec implements ExecutionContextCodec {
         Obj settings = obj.object("settings", SETTINGS);
         Obj pricing = obj.object("pricing", PRICING);
         List<EffectiveInput> inputs = obj.objects("effectiveInputs", INPUT).stream().map(this::decodeInput).toList();
-        List<PlanItem> planItems = obj.objects("planItems", PLAN_ITEM).stream().map(this::decodePlanItem).toList();
+        List<PlanItem> planItems = obj.objects("planItems", PLAN_ITEM, PLAN_ITEM_ALLOWED).stream()
+                .map(this::decodePlanItem).toList();
         List<ProviderRequest> requests = obj.objects("requests", REQUEST).stream().map(this::decodeRequest).toList();
         List<Unbuilt> unbuilt = obj.objects("unbuilt", UNBUILT).stream().map(this::decodeUnbuilt).toList();
         return new ExecutionContextContent(obj.longValue("planId"), obj.string("planDigest"),
@@ -170,6 +175,13 @@ public final class JsonExecutionContextCodec implements ExecutionContextCodec {
         } else {
             ArrayNode ids = node.putArray("reuseEvidenceIds");
             item.reuseEvidenceIds().forEach(ids::add);
+        }
+        if (item.segmentStrategy()) {
+            if (item.flatParentRowKey() == null) {
+                node.putNull(FLAT_PARENT_ROW_KEY);
+            } else {
+                node.put(FLAT_PARENT_ROW_KEY, item.flatParentRowKey());
+            }
         }
         return node;
     }
@@ -279,10 +291,13 @@ public final class JsonExecutionContextCodec implements ExecutionContextCodec {
     }
 
     private PlanItem decodePlanItem(Obj obj) {
+        boolean segment = obj.has(FLAT_PARENT_ROW_KEY);
+        String flatParentRowKey = segment ? obj.nullableString(FLAT_PARENT_ROW_KEY) : null;
         return new PlanItem(obj.intValue("position"), obj.string("rowKey"), route(obj.string("route")),
                 decodeUnit(obj.object("unit", UNIT)), obj.string("effectiveInputId"), obj.string("localApply"),
                 obj.string("remoteTranslation"), obj.string("remoteVerification"),
-                obj.nullableString("reuseText"), nullableStrings(obj, "reuseEvidenceIds"));
+                obj.nullableString("reuseText"), nullableStrings(obj, "reuseEvidenceIds"), flatParentRowKey,
+                segment);
     }
 
     private TranslationUnit decodeUnit(Obj obj) {
@@ -363,20 +378,28 @@ public final class JsonExecutionContextCodec implements ExecutionContextCodec {
         private final JsonNode node;
 
         Obj(JsonNode node, Set<String> fields, String path) {
+            this(node, fields, fields, path);
+        }
+
+        Obj(JsonNode node, Set<String> required, Set<String> allowed, String path) {
             if (node == null || !node.isObject()) {
                 throw invalid(path + " must be a JSON object");
             }
             this.node = node;
             for (Map.Entry<String, JsonNode> property : node.properties()) {
-                if (!fields.contains(property.getKey())) {
+                if (!allowed.contains(property.getKey())) {
                     throw invalid(path + " has an unknown field " + property.getKey());
                 }
             }
-            for (String field : fields) {
+            for (String field : required) {
                 if (!node.has(field)) {
                     throw invalid(path + " lacks the field " + field);
                 }
             }
+        }
+
+        boolean has(String field) {
+            return node.has(field);
         }
 
         boolean isNull(String field) {
@@ -454,13 +477,17 @@ public final class JsonExecutionContextCodec implements ExecutionContextCodec {
         }
 
         List<Obj> objects(String field, Set<String> fields) {
+            return objects(field, fields, fields);
+        }
+
+        List<Obj> objects(String field, Set<String> required, Set<String> allowed) {
             JsonNode array = node.get(field);
             if (!array.isArray()) {
                 throw invalid("field " + field + " must be an array");
             }
             List<Obj> values = new ArrayList<>();
             for (JsonNode element : array) {
-                values.add(new Obj(element, fields, CONTEXT));
+                values.add(new Obj(element, required, allowed, CONTEXT));
             }
             return values;
         }

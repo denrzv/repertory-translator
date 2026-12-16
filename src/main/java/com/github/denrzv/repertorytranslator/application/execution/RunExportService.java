@@ -47,8 +47,8 @@ public final class RunExportService {
         }
     }
 
-    /** One exported candidate row with its offline quality flags and no source text or context. */
-    public record Row(Candidate candidate, List<QualityFlag> qualityFlags) {
+    /** One exported candidate row with its offline quality flags, assembled segment path and no source text. */
+    public record Row(Candidate candidate, List<QualityFlag> qualityFlags, String targetPath) {
 
         public Row {
             Objects.requireNonNull(candidate, "candidate");
@@ -82,7 +82,7 @@ public final class RunExportService {
         Path target = checkOutput(output, workspace);
         RunCandidateReview.Review reviewed = review.review(workspace, runId);
         List<Row> rows = reviewed.candidates().stream()
-                .map(entry -> new Row(entry.candidate(), entry.qualityFlags()))
+                .map(entry -> new Row(entry.candidate(), entry.qualityFlags(), entry.targetPath()))
                 .toList();
         int notRedistributable = (int) rows.stream()
                 .filter(row -> row.candidate().redistribution() != RightsDecision.PERMITTED).count();

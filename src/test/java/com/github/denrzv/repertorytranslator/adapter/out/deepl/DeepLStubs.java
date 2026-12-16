@@ -50,11 +50,14 @@ final class DeepLStubs implements AutoCloseable {
     }
 
     static ProviderRequest request(List<String> context, String... sources) {
+        return request(context.isEmpty() ? Strategy.FLAT_PATH : Strategy.TREE_LABEL, context, sources);
+    }
+
+    static ProviderRequest request(Strategy strategy, List<String> context, String... sources) {
         List<RequestItem> items = new ArrayList<>();
         for (int i = 0; i < sources.length; i++) {
             items.add(new RequestItem(ProviderRequest.key(i + 1), "e" + i + "0".repeat(63), "en", "ru",
-                    context.isEmpty() ? Strategy.FLAT_PATH : Strategy.TREE_LABEL, sources[i], context, List.of(),
-                    List.of(), 0, List.of(), List.of(i + 1)));
+                    strategy, sources[i], context, List.of(), List.of(), 0, List.of(), List.of(i + 1)));
         }
         return new ProviderRequest(ProviderRequest.id("d".repeat(64), ProviderName.DEEPL, "f".repeat(64), 1),
                 ProviderName.DEEPL, 1, "en", "ru", items, null);

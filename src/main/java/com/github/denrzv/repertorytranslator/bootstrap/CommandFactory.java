@@ -178,7 +178,7 @@ final class CommandFactory implements IFactory {
             SqliteWorkspaceStorage storage = storage();
             RunOrchestrator orchestrator = new RunOrchestrator(storage, storage, storage, new ProviderAdapters(clock),
                     new JsonProfileReader(), new JsonProviderSettingsReader(), new JsonExecutionContextCodec(),
-                    new EnvironmentCredentials(), clock);
+                    new EnvironmentCredentials(), clock, millis -> Thread.sleep(millis));
             return new ResumeService(mutation(), storage, orchestrator);
         }
 

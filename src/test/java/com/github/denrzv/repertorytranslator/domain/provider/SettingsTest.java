@@ -65,6 +65,19 @@ class SettingsTest {
     }
 
     @Test
+    void defaultMinIntervalIsOmittedAndKeepsTheExistingDefaultFingerprint() {
+        assertThat(DispatchSettings.DEFAULT.minIntervalMillis()).isZero();
+        assertThat(DispatchSettings.DEFAULT.canonicalFields()).containsOnlyKeys("permitTtlSeconds");
+        assertThat(SettingsFingerprint.of(contract(ProviderName.DEEPL), deepl(),
+                new DispatchSettings(60, 0)))
+                .isEqualTo("1d8dd431d230beef9222ae3853201c81bde615a095feb2ae7fd2b99d8532ef4d");
+        assertThat(DispatchSettings.DEFAULT.canonicalFields()).doesNotContainKey("minIntervalMillis");
+        assertThat(new DispatchSettings(60, 1000).canonicalFields()).containsEntry("minIntervalMillis", "1000");
+        assertThat(SettingsFingerprint.of(contract(ProviderName.DEEPL), deepl(), new DispatchSettings(60, 1000)))
+                .isNotEqualTo("1d8dd431d230beef9222ae3853201c81bde615a095feb2ae7fd2b99d8532ef4d");
+    }
+
+    @Test
     void invalidSettingsAreRejected() {
         DeepLSettings d = deepl();
         rejects(() -> new DeepLSettings(null, "quality_optimized", 50, 1, true, 3, 10, 60, 90, 1), "deepl.plan");
@@ -94,6 +107,8 @@ class SettingsTest {
                 "openai.temperature");
         rejects(() -> new DispatchSettings(0), "dispatch.permitTtlSeconds");
         rejects(() -> new DispatchSettings(301), "dispatch.permitTtlSeconds");
+        rejects(() -> new DispatchSettings(60, -1), "dispatch.minIntervalMillis");
+        rejects(() -> new DispatchSettings(60, 60_001), "dispatch.minIntervalMillis");
     }
 
     @Test

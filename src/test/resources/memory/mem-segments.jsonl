@@ -1,0 +1,4 @@
+{"datasetId": "mem-segments", "rowKey": "g-root", "rubricId": "1", "structure": "FLAT_PATH", "sourceLanguage": "en", "sourceText": "Sleep"}
+{"datasetId": "mem-segments", "rowKey": "g-child", "rubricId": "2", "structure": "FLAT_PATH", "sourceLanguage": "en", "sourceText": "Sleep, deep"}
+{"datasetId": "mem-segments", "rowKey": "e-root", "rubricId": "3", "structure": "FLAT_PATH", "sourceLanguage": "en", "sourceText": "Sleep", "textRu": "Сон", "textRuSource": "7.0 path"}
+{"datasetId": "mem-segments", "rowKey": "e-child", "rubricId": "4", "structure": "FLAT_PATH", "sourceLanguage": "en", "sourceText": "Sleep, deep", "textRu": "Сон, глубокий", "textRuSource": "7.0 path"}

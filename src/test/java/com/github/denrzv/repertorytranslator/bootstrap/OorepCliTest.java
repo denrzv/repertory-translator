@@ -3,6 +3,7 @@ package com.github.denrzv.repertorytranslator.bootstrap;
 import static com.github.denrzv.repertorytranslator.bootstrap.CliCommandsTest.run;
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.github.denrzv.repertorytranslator.adapter.out.mock.MockProvider;
 import com.github.denrzv.repertorytranslator.bootstrap.CliCommandsTest.Run;
 import com.github.denrzv.repertorytranslator.support.OorepFixture;
 import com.github.denrzv.repertorytranslator.support.TestImports;
@@ -11,6 +12,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -32,6 +34,7 @@ class OorepCliTest {
     private static final String JSON = "--json";
     private static final String PLAN = "plan";
     private static final String CREATE = "create";
+    private static final String SHOW = "show";
 
     @TempDir
     Path dir;
@@ -160,5 +163,76 @@ class OorepCliTest {
             assertThat(entries.map(p -> p.getFileName().toString()).toList())
                     .containsExactly(OorepFixture.FILE_NAME);
         }
+    }
+
+    @Test
+    void segmentsStrategyExportsAssembledTargetPathsFromSyntheticOorep() throws IOException {
+        Path data = fixtureData("segments-data");
+        String parentPath = OorepFixture.HEAD_PATH;
+        String childPath = parentPath + ", deep";
+        String grandchildPath = childPath + ", night";
+        Path input = OorepFixture.base()
+                .addPublicumRubric(11, 3, childPath)
+                .addPublicumRubric(12, 3, grandchildPath)
+                .buildIn(data);
+        Run imported = importOorep(input, PUBLICUM, "--rights", "external-processing=permitted", JSON);
+        assertThat(imported.exit()).as(imported.err()).isZero();
+        Run plan = run(PLAN, CREATE, DATASET, PUBLICUM, "--chapter", "3", "--flat-strategy", "segments",
+                WORKSPACE, ws, JSON);
+        assertThat(plan.exit()).as(plan.err()).isZero();
+        long planId = MAPPER.readTree(plan.out()).get("planId").longValue();
+
+        Run shown = run(PLAN, SHOW, "--plan", planId, WORKSPACE, ws, "--jsonl");
+        assertThat(shown.exit()).as(shown.err()).isZero();
+        Map<String, JsonNode> planItems = new java.util.LinkedHashMap<>();
+        for (String line : shown.out().lines().toList()) {
+            JsonNode item = MAPPER.readTree(line);
+            planItems.put(item.get("rowKey").stringValue(), item);
+        }
+        assertThat(planItems).hasSize(4);
+        List<String> parentKeys = new java.util.ArrayList<>();
+        String childKey = null;
+        String grandchildKey = null;
+        for (Map.Entry<String, JsonNode> entry : planItems.entrySet()) {
+            JsonNode item = entry.getValue();
+            assertThat(item.get("strategy").stringValue()).isEqualTo("TREE_LABEL");
+            String source = item.get("sourceText").stringValue();
+            if (source.equals(parentPath)) {
+                parentKeys.add(entry.getKey());
+                assertThat(item.get("flatParentRowKey").isNull()).isTrue();
+            } else if (source.equals(childPath)) {
+                childKey = entry.getKey();
+            } else if (source.equals(grandchildPath)) {
+                grandchildKey = entry.getKey();
+            }
+        }
+        assertThat(parentKeys).hasSize(2);
+        String childParentKey = planItems.get(childKey).get("flatParentRowKey").stringValue();
+        assertThat(parentKeys).contains(childParentKey);
+        assertThat(planItems.get(grandchildKey).get("flatParentRowKey").stringValue()).isEqualTo(childKey);
+        String parentKey = childParentKey;
+
+        Run start = run("run", "start", "--plan", planId, "--provider", "mock", WORKSPACE, ws, JSON);
+        assertThat(start.exit()).as(start.err()).isZero();
+        long runId = MAPPER.readTree(start.out()).get("runId").longValue();
+        Path output = Files.createDirectory(dir.resolve("segments-export")).resolve("results.jsonl");
+        Run exported = run("run", "export", "--run", runId, "--output", output, WORKSPACE, ws, JSON);
+        assertThat(exported.exit()).as(exported.err()).isZero();
+        Map<String, JsonNode> rows = new java.util.LinkedHashMap<>();
+        for (String line : Files.readAllLines(output)) {
+            JsonNode row = MAPPER.readTree(line);
+            rows.put(row.get("rowKey").stringValue(), row);
+        }
+        String parentTarget = MockProvider.translate("ru", parentPath);
+        String childTarget = MockProvider.translate("ru", "deep");
+        String grandchildTarget = MockProvider.translate("ru", "night");
+        assertThat(parentKeys).allSatisfy(key ->
+                assertThat(rows.get(key).get("targetPath").stringValue()).isEqualTo(parentTarget));
+        assertThat(rows.get(parentKey).get("targetPath").stringValue()).isEqualTo(parentTarget);
+        assertThat(rows.get(childKey).get("targetText").stringValue()).isEqualTo(childTarget);
+        assertThat(rows.get(childKey).get("targetPath").stringValue()).isEqualTo(parentTarget + ", " + childTarget);
+        assertThat(rows.get(grandchildKey).get("targetText").stringValue()).isEqualTo(grandchildTarget);
+        assertThat(rows.get(grandchildKey).get("targetPath").stringValue())
+                .isEqualTo(parentTarget + ", " + childTarget + ", " + grandchildTarget);
     }
 }

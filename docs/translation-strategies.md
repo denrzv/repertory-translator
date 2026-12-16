@@ -1,6 +1,11 @@
 # Translation strategies
 
-For explicit trees, translate a node label with its original ancestor chain as context. For flat paths use the full string as baseline and benchmark separate chapter context. Without context, DeepL read some Publicum Sleep paths as sentences, for example an imperative "Спи…" for `Sleep, …`. The opt-in DeepL setting `flatPathContext` sends a fixed description that names the chapter (rule `deepl-flat-context-v1`). The flags `SEGMENTS_MERGED` and `INCONSISTENT_HEADING` measure structural damage, so each strategy can be compared on the same chapter. Never reconstruct native hierarchy from translated punctuation.
+For explicit trees, translate a node label with its original ancestor chain as context. For flat paths use the full string as baseline and benchmark separate chapter context. Without context, DeepL read some Publicum Sleep paths as sentences, for example an imperative "Спи…" for `Sleep, …`. The opt-in DeepL setting `flatPathContext` sends a fixed description that names the chapter (rule `deepl-flat-context-v1`). The flags `SEGMENTS_MERGED` and `INCONSISTENT_HEADING` measure structural damage, so each strategy can be compared on the same chapter.
+- **Context results on Sleep.** Context removed the misreadings, but DeepL then rewrote paths into fluent prose: merged segments rose from 77 to 121.
+- **Segment strategy.** `plan create --flat-strategy segments` therefore translates each derived node, the remainder after the longest prefix that is itself a row, with its parent's verbatim path as context. The Russian path is assembled as `targetPath` from the run's translations, which keeps structure and makes shared headings consistent by construction.
+- **Billed characters.** About 0.67M instead of 2.96M for all of Publicum.
+
+Never reconstruct native hierarchy from translated punctuation.
 
 | Operation | Behavior |
 |---|---|

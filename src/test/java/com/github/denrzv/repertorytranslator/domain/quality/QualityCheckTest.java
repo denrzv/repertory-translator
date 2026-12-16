@@ -165,6 +165,19 @@ class QualityCheckTest {
     }
 
     @Test
+    void flagsMergedSegmentsOnSegmentStrategyLabelsButNotOnExplicitTreeLabels() {
+        assertThat(QualityCheck.check("menses, during", List.of("Sleep, deep"), "во время менструации",
+                Strategy.TREE_LABEL, true)).containsExactly(QualityFlag.SEGMENTS_MERGED);
+        assertThat(QualityCheck.check("deep", List.of("Sleep"), "глубокий", Strategy.TREE_LABEL, true)).isEmpty();
+        assertThat(QualityCheck.check("menses, during", List.of("Sleep, deep"), "менструация, во время",
+                Strategy.TREE_LABEL, true)).isEmpty();
+        assertThat(QualityCheck.check("menses, during", List.of("Sleep, deep"), "во время менструации",
+                Strategy.TREE_LABEL, false)).isEmpty();
+        assertThat(check("menses, during", List.of("Sleep, deep"), "во время менструации",
+                Strategy.TREE_LABEL)).isEmpty();
+    }
+
+    @Test
     void ignoresCommasInsideParenthesesForMergedSegments() {
         assertThat(check("Sleep, (chill, during)", List.of(), "Сон (озноб, днём)", Strategy.FLAT_PATH))
                 .containsExactly(QualityFlag.SEGMENTS_MERGED);
@@ -185,8 +198,8 @@ class QualityCheckTest {
     @Test
     void qualityFlagsAreAlphabeticallyOrdered() {
         assertThat(Arrays.stream(QualityFlag.values()).map(Enum::name).toList()).containsExactly(
-                "ADDED_ANATOMY", "INCONSISTENT_HEADING", "MODALITY", "NEGATION", "NUMBER", "RELIEF_STRENGTH",
-                "SCRIPT", "SEGMENTS_MERGED", "SIDE", "TIME");
+                "ADDED_ANATOMY", "INCONSISTENT_HEADING", "MODALITY", "NEGATION", "NUMBER", "PATH_INCOMPLETE",
+                "RELIEF_STRENGTH", "SCRIPT", "SEGMENTS_MERGED", "SIDE", "TIME");
     }
 
     @Test

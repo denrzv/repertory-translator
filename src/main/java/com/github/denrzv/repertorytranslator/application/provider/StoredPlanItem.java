@@ -12,7 +12,14 @@ import java.util.Objects;
  */
 public record StoredPlanItem(int position, String rowKey, Route route, TranslationUnit unit, EffectiveInput input,
         String localApply, String remoteTranslation, String remoteVerification, String reuseText,
-        List<String> reuseEvidenceIds) {
+        List<String> reuseEvidenceIds, String flatParentRowKey, boolean segmentStrategy) {
+
+    public StoredPlanItem(int position, String rowKey, Route route, TranslationUnit unit, EffectiveInput input,
+            String localApply, String remoteTranslation, String remoteVerification, String reuseText,
+            List<String> reuseEvidenceIds) {
+        this(position, rowKey, route, unit, input, localApply, remoteTranslation, remoteVerification, reuseText,
+                reuseEvidenceIds, null, false);
+    }
 
     public StoredPlanItem {
         Objects.requireNonNull(rowKey, "rowKey");

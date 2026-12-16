@@ -84,7 +84,7 @@ A field named like a credential (such as `apiKey`, `key`, `token`, `secret` or `
 
 | Section | Fields (default) |
 |---|---|
-| `dispatch` | `permitTtlSeconds` 1–300 (60) |
+| `dispatch` | `permitTtlSeconds` 1–300 (60); `minIntervalMillis` 0–60000 (0). When positive, runs start each external transmission at least that long after the previous one completed. The wait happens outside transactions, nothing is retried, and the setting is left out of the canonical settings when 0. DeepL Free returned `429` after about 74 quick requests, so use about 1000 for it. |
 | `deepl` | `plan` `PRO` or `FREE` (required); `modelType` `quality_optimized` or `prefer_quality_optimized` (required); `maxTextsPerRequest` 1–50 (50); `maxRequestBytes` ≤ 131,072 (131,072); `glossaries` (`false`); `flatPathContext` (`false`): send the flat-path chapter context. When `false` it is omitted from the canonical settings, so existing fingerprints are unchanged. `maxGlossaryCandidates` 1–10 (3); `connectTimeoutSeconds` (10); `requestTimeoutSeconds` (30); `totalDeadlineSeconds` (60); `responseCapBytes` ≤ 8 MiB (1 MiB) |
 | `openai` | `model` (required; no model is built in); `maxOutputTokens` ≥ 16 (required); `maxItemsPerRequest` ≤ 500 (50); `maxRequestBytes` (200,000); `requestOverheadTokens`; `reasoningEffort`; `temperature` 0–2 as a decimal string; `serviceTier`, only `default`; `connectTimeoutSeconds` (10); `requestTimeoutSeconds` (120); `totalDeadlineSeconds` (180); `responseCapBytes` ≤ 8 MiB (1 MiB) |
 | `mock` | no fields |

@@ -16,7 +16,7 @@ class MemoryFixturesTest {
     Path workspace;
 
     @ParameterizedTest
-    @CsvSource({"mem-a, 26, 0", "mem-b, 8, 0", "mem-de, 4, 0", "mem-flat, 4, 0"})
+    @CsvSource({"mem-a, 26, 0", "mem-b, 8, 0", "mem-de, 4, 0", "mem-flat, 4, 0", "mem-segments, 4, 0"})
     void fixtureImports(String dataset, long rows, long quarantined) {
         SnapshotCounts counts = TestMemory.importMemoryFixture(dataset, workspace).snapshot().counts();
         assertThat(counts.rubrics()).isEqualTo(rows);

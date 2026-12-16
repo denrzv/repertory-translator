@@ -10,6 +10,7 @@ import com.github.denrzv.repertorytranslator.domain.planning.CodePointOrder;
 import com.github.denrzv.repertorytranslator.domain.planning.ContextHash;
 import com.github.denrzv.repertorytranslator.domain.planning.DispatchEligibility;
 import com.github.denrzv.repertorytranslator.domain.planning.EffectiveInput;
+import com.github.denrzv.repertorytranslator.domain.planning.FlatStrategy;
 import com.github.denrzv.repertorytranslator.domain.planning.GlossaryApplicability;
 import com.github.denrzv.repertorytranslator.domain.planning.HintSelection;
 import com.github.denrzv.repertorytranslator.domain.planning.Mode;
@@ -44,6 +45,7 @@ final class PlanComputation {
     static final List<String> RULES = List.of(TermMatch.VERSION, GlossaryApplicability.VERSION,
             TranslationUnit.VERSION, HintSelection.VERSION, EffectiveInput.VERSION, DispatchEligibility.VERSION,
             ContextHash.VERSION, "tm-key-v1", "agree-v1", "upstream-v1", com.github.denrzv.repertorytranslator.domain.estimate.Estimate.RULE, PlanReport.FORMAT);
+    static final String FLAT_SEGMENT_RULE = "tp-flat-seg-v1";
 
     private PlanComputation() {
     }
@@ -189,6 +191,9 @@ final class PlanComputation {
         definition.put("languages", List.of(inputs.sourceLanguage(), PlanInputs.TARGET_LANGUAGE));
         definition.put("mode", List.of(inputs.mode().name()));
         definition.put("memoryOnly", List.of(Boolean.toString(inputs.memoryOnly())));
+        if (inputs.flatStrategy() == FlatStrategy.SEGMENTS) {
+            definition.put("flatStrategy", List.of(inputs.flatStrategy().name()));
+        }
         inputs.selection().definition().forEach((name, values) -> definition.put("filter." + name, values));
         definition.put("priority", List.of(inputs.priority().name()));
         definition.put("rankBatchSize", List.of(Integer.toString(inputs.rankBatchSize())));
@@ -196,7 +201,7 @@ final class PlanComputation {
         definition.put("glossaryVersion", List.of(Integer.toString(inputs.glossaryVersion())));
         definition.put("profileSha256", List.of(inputs.profile() == null ? NONE : inputs.profile().sha256()));
         definition.put("budget", List.of(inputs.budget() == null ? NONE : inputs.budget().text()));
-        definition.put("rules", RULES);
+        definition.put("rules", inputs.planRules());
         return definition;
     }
 }

@@ -54,11 +54,12 @@ final class Plans {
         Integer glossaryVersion;
         Path profile;
         String budget;
+        String flatStrategy;
 
         PlanRequest build(Path workspace) {
             return new PlanRequest(dataset, null, new PlanRequest.Filters(allScopes, chapters, subtrees, subtreeIds,
                     rows, ids, terms, states, decisions), mode, memoryOnly, priority, batch, revision,
-                    glossaryVersion, profile, budget, workspace);
+                    glossaryVersion, profile, budget, workspace, flatStrategy);
         }
     }
 

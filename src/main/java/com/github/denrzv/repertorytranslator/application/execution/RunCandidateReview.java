@@ -40,9 +40,9 @@ public final class RunCandidateReview {
     private static final String LIVE_BINDING = " live plan binding ";
     private static final int[] HEADING_LEVELS = {1, 2};
 
-    /** One verified candidate, its context unit and its offline quality flags. */
+    /** One verified candidate, its context unit, offline quality flags and assembled target path (or null). */
     public record ReviewedCandidate(RunExportService.Candidate candidate, TranslationUnit unit,
-            List<QualityFlag> qualityFlags) {
+            List<QualityFlag> qualityFlags, String targetPath) {
 
         public ReviewedCandidate {
             Objects.requireNonNull(candidate, "candidate");
@@ -87,12 +87,63 @@ public final class RunCandidateReview {
             recordCandidate(seen, candidate, item);
             TranslationUnit unit = item.unit();
             List<QualityFlag> flags = QualityCheck.check(unit.sourceText(), unit.context(), candidate.targetText(),
-                    unit.strategy());
-            reviewed.add(new ReviewedCandidate(candidate, unit, flags));
+                    unit.strategy(), item.segmentStrategy());
+            reviewed.add(new ReviewedCandidate(candidate, unit, flags, null));
         }
         verifyCompleteness(expectedPositions(succeeded), seen);
+        applySegmentPaths(reviewed, planItems);
         applyInconsistentHeadings(reviewed);
         return new Review(data.status(), reviewed);
+    }
+
+    private static void applySegmentPaths(List<ReviewedCandidate> reviewed, PlanItemIndex planItems) {
+        Map<String, String> targetTexts = new HashMap<>();
+        for (ReviewedCandidate entry : reviewed) {
+            targetTexts.put(entry.candidate().rowKey(), entry.candidate().targetText());
+        }
+        Map<String, String> memo = new HashMap<>();
+        Set<String> resolved = new HashSet<>();
+        Set<String> visiting = new HashSet<>();
+        for (int index = 0; index < reviewed.size(); index++) {
+            ReviewedCandidate entry = reviewed.get(index);
+            PlanItem item = planItems.items().get(entry.candidate().rowKey());
+            if (item == null || !item.segmentStrategy()) {
+                continue;
+            }
+            String targetPath = resolveTargetPath(entry.candidate().rowKey(), planItems, targetTexts, memo, resolved,
+                    visiting);
+            List<QualityFlag> flags = targetPath == null
+                    ? withFlag(entry.qualityFlags(), QualityFlag.PATH_INCOMPLETE) : entry.qualityFlags();
+            reviewed.set(index, new ReviewedCandidate(entry.candidate(), entry.unit(), flags, targetPath));
+        }
+    }
+
+    /** Resolves an assembled segment path from successful candidates of the same run, memoized per row key. */
+    private static String resolveTargetPath(String rowKey, PlanItemIndex planItems, Map<String, String> targetTexts,
+            Map<String, String> memo, Set<String> resolved, Set<String> visiting) {
+        if (resolved.contains(rowKey)) {
+            return memo.get(rowKey);
+        }
+        if (!visiting.add(rowKey)) {
+            return null;
+        }
+        PlanItem item = planItems.items().get(rowKey);
+        String path = null;
+        if (item != null && item.segmentStrategy() && targetTexts.containsKey(rowKey)) {
+            String parentKey = item.flatParentRowKey();
+            if (parentKey == null) {
+                path = targetTexts.get(rowKey);
+            } else {
+                String parentPath = resolveTargetPath(parentKey, planItems, targetTexts, memo, resolved, visiting);
+                if (parentPath != null) {
+                    path = parentPath + ", " + targetTexts.get(rowKey);
+                }
+            }
+        }
+        visiting.remove(rowKey);
+        resolved.add(rowKey);
+        memo.put(rowKey, path);
+        return path;
     }
 
     private static void applyInconsistentHeadings(List<ReviewedCandidate> reviewed) {
@@ -100,7 +151,7 @@ public final class RunCandidateReview {
         for (int index : flagged) {
             ReviewedCandidate entry = reviewed.get(index);
             reviewed.set(index, new ReviewedCandidate(entry.candidate(), entry.unit(),
-                    withFlag(entry.qualityFlags(), QualityFlag.INCONSISTENT_HEADING)));
+                    withFlag(entry.qualityFlags(), QualityFlag.INCONSISTENT_HEADING), entry.targetPath()));
         }
     }
 

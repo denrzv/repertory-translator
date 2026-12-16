@@ -61,7 +61,8 @@ public final class JsonProviderSettingsReader implements ProviderSettingsReader 
     private static final String CAP = "responseCapBytes";
     private static final String MAX_BYTES_FIELD = "maxRequestBytes";
     private static final Set<String> ROOT = Set.of(FORMAT, VERSION, "note", DISPATCH, MOCK, DEEPL, OPENAI);
-    private static final Set<String> DISPATCH_FIELDS = Set.of("permitTtlSeconds");
+    private static final String MIN_INTERVAL = "minIntervalMillis";
+    private static final Set<String> DISPATCH_FIELDS = Set.of("permitTtlSeconds", MIN_INTERVAL);
     private static final Set<String> DEEPL_FIELDS = Set.of("plan", "modelType", "maxTextsPerRequest",
             MAX_BYTES_FIELD, "glossaries", "maxGlossaryCandidates", CONNECT, REQUEST, TOTAL, CAP,
             DeepLSettings.FLAT_PATH_CONTEXT);
@@ -105,6 +106,9 @@ public final class JsonProviderSettingsReader implements ProviderSettingsReader 
     private ObjectNode dispatch(DispatchSettings settings) {
         ObjectNode node = mapper.createObjectNode();
         node.put("permitTtlSeconds", settings.permitTtlSeconds());
+        if (settings.minIntervalMillis() > 0) {
+            node.put(MIN_INTERVAL, settings.minIntervalMillis());
+        }
         return node;
     }
 
@@ -208,7 +212,8 @@ public final class JsonProviderSettingsReader implements ProviderSettingsReader 
             return DispatchSettings.DEFAULT;
         }
         object(node, DISPATCH_FIELDS, DISPATCH);
-        return new DispatchSettings(intOr(node, "permitTtlSeconds", DISPATCH, DispatchSettings.DEFAULT_TTL));
+        return new DispatchSettings(intOr(node, "permitTtlSeconds", DISPATCH, DispatchSettings.DEFAULT_TTL),
+                intOr(node, MIN_INTERVAL, DISPATCH, DispatchSettings.DEFAULT_MIN_INTERVAL));
     }
 
     private static DeepLSettings deepl(JsonNode node) {

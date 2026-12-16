@@ -8,8 +8,10 @@ import com.github.denrzv.repertorytranslator.domain.memory.ReuseDecision;
 import com.github.denrzv.repertorytranslator.domain.planning.ContextHash;
 import com.github.denrzv.repertorytranslator.domain.planning.DispatchEligibility;
 import com.github.denrzv.repertorytranslator.domain.planning.EffectiveInput;
+import com.github.denrzv.repertorytranslator.domain.planning.FlatStrategy;
 import com.github.denrzv.repertorytranslator.domain.planning.GlossaryApplicability;
 import com.github.denrzv.repertorytranslator.domain.planning.HintSelection;
+import com.github.denrzv.repertorytranslator.domain.planning.PathGraph;
 import com.github.denrzv.repertorytranslator.domain.planning.PlanRow;
 import com.github.denrzv.repertorytranslator.domain.planning.Route;
 import com.github.denrzv.repertorytranslator.domain.planning.Strategy;
@@ -44,17 +46,48 @@ final class ItemBinder {
         return inputs.memoryOnly() ? Route.UNMATCHED : Route.PROVIDER;
     }
 
+    /** A parented segment's memory result describes the whole path, so it never routes to memory. */
+    private Route route(MatchResult result, boolean parentedSegment) {
+        if (!parentedSegment) {
+            return route(result);
+        }
+        return inputs.memoryOnly() ? Route.UNMATCHED : Route.PROVIDER;
+    }
+
     PlannedItem bind(int i) {
         PlanRow row = model.row(i);
         MatchResult result = memory.result(i);
-        Route route = route(result);
-        List<String> ancestors = model.ancestors(i);
-        Strategy strategy = row.kind() == PathKind.RESOLVED ? Strategy.TREE_LABEL : Strategy.FLAT_PATH;
+        boolean segment = row.kind() == PathKind.FLAT && inputs.flatStrategy() == FlatStrategy.SEGMENTS;
+        List<String> ancestors;
+        String unitText;
+        String flatParentRowKey = null;
+        if (row.kind() == PathKind.RESOLVED) {
+            ancestors = model.ancestors(i);
+            unitText = row.sourceText();
+        } else if (segment) {
+            SnapshotModel.FlatSegment derived = model.flatSegment(i);
+            if (derived.parent() == PathGraph.NONE) {
+                ancestors = List.of();
+            } else {
+                ancestors = List.of(model.row(derived.parent()).sourceText());
+                flatParentRowKey = model.row(derived.parent()).rowKey();
+            }
+            unitText = derived.text();
+        } else {
+            ancestors = List.of();
+            unitText = row.sourceText();
+        }
+        boolean parentedSegment = flatParentRowKey != null;
+        Route route = route(result, parentedSegment);
+        Strategy strategy = row.kind() == PathKind.RESOLVED || segment ? Strategy.TREE_LABEL : Strategy.FLAT_PATH;
         TranslationUnit unit = TranslationUnit.of(inputs.sourceLanguage(), PlanInputs.TARGET_LANGUAGE, strategy,
-                ancestors, row.sourceText());
-        String rootText = ancestors.isEmpty() ? row.sourceText() : ancestors.getFirst();
-        List<GlossaryEntry> entries = glossary.applicable(TermMatch.words(row.sourceText()), row.kind(), rootText);
-        HintSelection.Hints hints = HintSelection.select(result, memory::transmittableAssumingTarget);
+                ancestors, unitText);
+        String rootText = row.kind() == PathKind.RESOLVED
+                ? (ancestors.isEmpty() ? row.sourceText() : ancestors.getFirst()) : row.sourceText();
+        String glossaryText = segment ? unitText : row.sourceText();
+        List<GlossaryEntry> entries = glossary.applicable(TermMatch.words(glossaryText), row.kind(), rootText);
+        HintSelection.Hints hints = parentedSegment ? HintSelection.Hints.NONE
+                : HintSelection.select(result, memory::transmittableAssumingTarget);
         EffectiveInput input = EffectiveInput.of(unit.unitId(), entries.stream().map(EffectiveInput.Term::of)
                 .toList(), hints.texts());
         MatchForm reused = route == Route.MEMORY ? result.forms().getFirst() : null;
@@ -67,7 +100,7 @@ final class ItemBinder {
                 result.decision().name(), tier(result), digest, eligibility);
         return new PlannedItem(i, route, result, digest, unit, entryIds, input, hints.excludedByRights(),
                 reused == null ? null : reused.text(), reused == null ? null : reused.evidenceIds(), eligibility,
-                hypotheticalBlock(route, reused), contextHash);
+                hypotheticalBlock(route, reused), contextHash, flatParentRowKey, segment);
     }
 
     static String tier(MatchResult result) {
