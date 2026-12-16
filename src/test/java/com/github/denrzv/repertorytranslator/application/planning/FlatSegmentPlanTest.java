@@ -2,9 +2,11 @@ package com.github.denrzv.repertorytranslator.application.planning;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.github.denrzv.repertorytranslator.application.glossary.GlossaryService;
 import com.github.denrzv.repertorytranslator.domain.planning.Strategy;
 import com.github.denrzv.repertorytranslator.domain.planning.TranslationUnit;
 import com.github.denrzv.repertorytranslator.support.TestImports;
+import com.github.denrzv.repertorytranslator.support.TestMemory;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -149,6 +151,88 @@ class FlatSegmentPlanTest {
         for (int index = 0; index < items.size(); index++) {
             assertThat(stored.get(index)).isEqualTo(items.get(index).get("strategy").stringValue());
         }
+    }
+
+    @Test
+    void parentedSegmentRowsNeverReuseWholePathMemoryOrTransmitHints() throws IOException {
+        TestMemory.importMemoryFixture("mem-segments", workspace);
+        TestMemory.build("mem-segments", workspace);
+        Plans.Request request = new Plans.Request();
+        request.dataset = "mem-segments";
+        request.flatStrategy = "segments";
+        PlanService.Rendered plan = Plans.service().preview(request.build(workspace));
+        Map<String, JsonNode> items = byRowKey(plan);
+
+        JsonNode child = items.get("g-child");
+        assertThat(child.get("route").stringValue()).isEqualTo("PROVIDER");
+        assertThat(child.get("memoryDecision").stringValue()).isEqualTo("REUSABLE");
+        assertThat(child.get("memoryTier").stringValue()).isNotEqualTo("NONE");
+        assertThat(child.get("memoryResultSha256").stringValue()).hasSize(64);
+        assertThat(child.get("reuseText").isNull()).isTrue();
+        assertThat(child.get("reuseEvidenceIds").isNull()).isTrue();
+        assertThat(child.get("hintsTransmitted").intValue()).isZero();
+        assertThat(child.get("hintsExcludedByRights").intValue()).isZero();
+        assertThat(child.get("flatParentRowKey").stringValue()).isEqualTo("g-root");
+        assertThat(child.get("strategy").stringValue()).isEqualTo("TREE_LABEL");
+        assertThat(child.get("eligibility").get("localApply").stringValue()).isEqualTo("NOT_APPLICABLE");
+
+        JsonNode root = items.get("g-root");
+        assertThat(root.get("route").stringValue()).isEqualTo("MEMORY");
+        assertThat(root.get("memoryDecision").stringValue()).isEqualTo("REUSABLE");
+        assertThat(root.get("reuseText").stringValue()).isEqualTo("Сон");
+        assertThat(root.get("reuseEvidenceIds").isArray()).isTrue();
+        assertThat(root.get("reuseEvidenceIds").isEmpty()).isFalse();
+        assertThat(root.get("hintsTransmitted").intValue()).isZero();
+        assertThat(root.get("flatParentRowKey").isNull()).isTrue();
+        assertThat(root.get("eligibility").get("localApply").stringValue()).isEqualTo("ELIGIBLE");
+
+        JsonNode routes = Plans.json(plan.reportJson()).get("routes");
+        assertThat(routes.get("byRoute").get("MEMORY").longValue()).isEqualTo(1);
+        assertThat(routes.get("byRoute").get("PROVIDER").longValue()).isEqualTo(1);
+        assertThat(routes.get("byMemoryDecision").get("REUSABLE").longValue()).isEqualTo(2);
+    }
+
+    @Test
+    void memoryOnlySegmentsRouteParentedChildToUnmatchedAndKeepRootMemory() throws IOException {
+        TestMemory.importMemoryFixture("mem-segments", workspace);
+        TestMemory.build("mem-segments", workspace);
+        Plans.Request request = new Plans.Request();
+        request.dataset = "mem-segments";
+        request.flatStrategy = "segments";
+        request.memoryOnly = true;
+        Map<String, JsonNode> items = byRowKey(Plans.service().preview(request.build(workspace)));
+
+        JsonNode child = items.get("g-child");
+        assertThat(child.get("route").stringValue()).isEqualTo("UNMATCHED");
+        assertThat(child.get("memoryDecision").stringValue()).isEqualTo("REUSABLE");
+        assertThat(child.get("reuseText").isNull()).isTrue();
+        assertThat(child.get("reuseEvidenceIds").isNull()).isTrue();
+        assertThat(child.get("hintsTransmitted").intValue()).isZero();
+        assertThat(child.get("eligibility").get("localApply").stringValue()).isEqualTo("NOT_APPLICABLE");
+
+        JsonNode root = items.get("g-root");
+        assertThat(root.get("route").stringValue()).isEqualTo("MEMORY");
+        assertThat(root.get("reuseText").stringValue()).isEqualTo("Сон");
+    }
+
+    @Test
+    void glossaryTermOnlyInTheParentAppliesOnlyToTheRootSegmentUnit() throws IOException {
+        String dataset = "glossary-segments";
+        importRows(dataset, List.of(flatRow(dataset, "r1", "Sleep"), flatRow(dataset, "r2", "Sleep, deep")));
+        Plans.Request request = new Plans.Request();
+        request.dataset = dataset;
+        request.flatStrategy = "segments";
+        Map<String, JsonNode> before = byRowKey(Plans.service().preview(request.build(workspace)));
+
+        new GlossaryService(TestMemory.mutation(), TestMemory.STORAGE).approve(new GlossaryService.ApproveRequest(
+                "en", "ru", "sleep", "сон", null, null, null, workspace));
+        Map<String, JsonNode> after = byRowKey(Plans.service().preview(request.build(workspace)));
+
+        assertThat(after.get("r1").get("glossaryEntryIds").toString()).isEqualTo("[\"g1\"]");
+        assertThat(after.get("r2").get("glossaryEntryIds").toString()).isEqualTo("[]");
+        assertThat(after.get("r1").get("unitId")).isEqualTo(before.get("r1").get("unitId"));
+        assertThat(after.get("r1").get("effectiveInputId")).isNotEqualTo(before.get("r1").get("effectiveInputId"));
+        assertThat(after.get("r2").get("effectiveInputId")).isEqualTo(before.get("r2").get("effectiveInputId"));
     }
 
     @Test

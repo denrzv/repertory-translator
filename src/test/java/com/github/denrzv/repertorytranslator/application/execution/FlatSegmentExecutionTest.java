@@ -240,6 +240,27 @@ class FlatSegmentExecutionTest {
     }
 
     @Test
+    void mockRunExportsParentRenderingOnceWhenWholePathMemoryIsReusable() throws Exception {
+        TestMemory.importMemoryFixture("mem-segments", workspace, ProviderPlans.PERMITTED);
+        TestMemory.build("mem-segments", workspace);
+        long runId = runMock(createPlan("mem-segments", List.of(), "segments"));
+
+        RunCandidateReview.Review review = review(runId);
+        String childTarget = MockProvider.translate("ru", "deep");
+        String expectedPath = "Сон, " + childTarget;
+
+        assertThat(candidate(review, "g-root").candidate().targetText()).isEqualTo("Сон");
+        assertThat(candidate(review, "g-root").targetPath()).isEqualTo("Сон");
+        assertThat(candidate(review, "g-child").candidate().targetText()).isEqualTo(childTarget);
+        assertThat(candidate(review, "g-child").targetPath()).isEqualTo(expectedPath);
+        assertThat(expectedPath.indexOf("Сон")).isEqualTo(expectedPath.lastIndexOf("Сон"));
+        Map<String, JsonNode> rows = export(runId, "out-memory-segments");
+        assertThat(rows.get("g-child").get("targetText").stringValue()).isEqualTo(childTarget);
+        assertThat(rows.get("g-child").get("targetPath").stringValue()).isEqualTo(expectedPath);
+        assertThat(rows.get("g-root").get("targetPath").stringValue()).isEqualTo("Сон");
+    }
+
+    @Test
     void segmentsMergedAppliesToSegmentLabelsAndHeadingsStayFlatPathOnly() throws Exception {
         String dataset = "segment-flags";
         importRows(dataset, List.of(flatRow(dataset, "r1", "Sleep"), flatRow(dataset, "r2", "Sleep, deep"),

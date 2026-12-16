@@ -33,3 +33,17 @@ Each scheduled item SHALL reference a translation unit identified by `tu-id-v1`.
 - **GIVEN** a snapshot with explicit parents
 - **WHEN** a plan is created with `--flat-strategy segments`
 - **THEN** its `RESOLVED` rows remain `TREE_LABEL` units
+
+### Requirement: No whole-path memory reuse for segment units
+A segment-strategy row with a derived parent SHALL NOT route to `MEMORY` and SHALL transmit no memory hints, because its memory result describes the whole path, not its unit text. Its applicable glossary entries SHALL be matched against its unit text only. It SHALL route to `PROVIDER`, or to `UNMATCHED` in a memory-only plan, and keep its memory decision for reporting. A segment-strategy row without a parent keeps normal memory routing.
+
+#### Scenario: Reusable whole-path evidence for a child segment
+- **GIVEN** reusable exact-path evidence translating `Sleep, deep` as `Сон, глубокий`, and rows `Sleep` and `Sleep, deep`
+- **WHEN** a plan is created with `--flat-strategy segments`
+- **THEN** the item for `Sleep, deep` routes to `PROVIDER` with no reuse text and no hints, while its memory decision is still reported
+- **AND** a mock run exports `Sleep, deep` with a `targetPath` that contains `Сон` exactly once from its parent
+
+#### Scenario: Glossary term only in the parent
+- **GIVEN** an approved glossary entry for `sleep` and rows `Sleep` and `Sleep, deep`
+- **WHEN** a plan is created with `--flat-strategy segments`
+- **THEN** the entry applies to the item of `Sleep` and not to the item of `Sleep, deep`

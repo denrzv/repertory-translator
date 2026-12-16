@@ -46,10 +46,17 @@ final class ItemBinder {
         return inputs.memoryOnly() ? Route.UNMATCHED : Route.PROVIDER;
     }
 
+    /** A parented segment's memory result describes the whole path, so it never routes to memory. */
+    private Route route(MatchResult result, boolean parentedSegment) {
+        if (!parentedSegment) {
+            return route(result);
+        }
+        return inputs.memoryOnly() ? Route.UNMATCHED : Route.PROVIDER;
+    }
+
     PlannedItem bind(int i) {
         PlanRow row = model.row(i);
         MatchResult result = memory.result(i);
-        Route route = route(result);
         boolean segment = row.kind() == PathKind.FLAT && inputs.flatStrategy() == FlatStrategy.SEGMENTS;
         List<String> ancestors;
         String unitText;
@@ -70,13 +77,17 @@ final class ItemBinder {
             ancestors = List.of();
             unitText = row.sourceText();
         }
+        boolean parentedSegment = flatParentRowKey != null;
+        Route route = route(result, parentedSegment);
         Strategy strategy = row.kind() == PathKind.RESOLVED || segment ? Strategy.TREE_LABEL : Strategy.FLAT_PATH;
         TranslationUnit unit = TranslationUnit.of(inputs.sourceLanguage(), PlanInputs.TARGET_LANGUAGE, strategy,
                 ancestors, unitText);
         String rootText = row.kind() == PathKind.RESOLVED
                 ? (ancestors.isEmpty() ? row.sourceText() : ancestors.getFirst()) : row.sourceText();
-        List<GlossaryEntry> entries = glossary.applicable(TermMatch.words(row.sourceText()), row.kind(), rootText);
-        HintSelection.Hints hints = HintSelection.select(result, memory::transmittableAssumingTarget);
+        String glossaryText = segment ? unitText : row.sourceText();
+        List<GlossaryEntry> entries = glossary.applicable(TermMatch.words(glossaryText), row.kind(), rootText);
+        HintSelection.Hints hints = parentedSegment ? HintSelection.Hints.NONE
+                : HintSelection.select(result, memory::transmittableAssumingTarget);
         EffectiveInput input = EffectiveInput.of(unit.unitId(), entries.stream().map(EffectiveInput.Term::of)
                 .toList(), hints.texts());
         MatchForm reused = route == Route.MEMORY ? result.forms().getFirst() : null;

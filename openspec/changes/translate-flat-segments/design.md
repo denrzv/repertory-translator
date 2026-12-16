@@ -39,7 +39,8 @@
    - A row without a parent uses its own text. A row whose parent has no successful candidate, or whose parent's `targetPath` is null, gets `targetPath` null and `PATH_INCOMPLETE`.
    - Candidates stay immutable: `targetText` remains the provider's text for the unit, and `targetPath` is derived output.
    - Export writes `targetPath` right after `targetText`, and `null` for every other unit. The SQLite export proposal (#26) will carry it as a column.
-6. **Flags.** `PATH_INCOMPLETE` is inserted alphabetically into `QualityFlag`. `SEGMENTS_MERGED` uses each candidate's own source and target texts, for `FLAT_PATH` and for segment-strategy rows, but not for tree labels of explicit trees. `INCONSISTENT_HEADING` stays limited to `FLAT_PATH`.
+6. **Memory.** For a segment row with a derived parent, memory results describe the whole path, not the unit text. Codex review found that reusing them would assemble paths such as `Сон, Сон, глубокий`. Such rows therefore never route to `MEMORY` and never transmit hints. The decision stays in reports, and roots keep normal routing. Unit-level memory matching is deferred, because OOREP has no supplied labels. For the same reason, glossary entries for segment rows are matched on the unit text, not the whole path. Otherwise an approved term in a parent heading would attach to every child request, and with external DeepL glossaries disabled that would refuse the whole subtree.
+7. **Flags.** `PATH_INCOMPLETE` is inserted alphabetically into `QualityFlag`. `SEGMENTS_MERGED` uses each candidate's own source and target texts, for `FLAT_PATH` and for segment-strategy rows, but not for tree labels of explicit trees. `INCONSISTENT_HEADING` stays limited to `FLAT_PATH`.
 
 ## Risks / Trade-offs
 

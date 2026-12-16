@@ -20,6 +20,7 @@ The owner chose to translate each path node once, with its parent path as contex
   - Their text is the multi-segment remainder, usually two segments, such as `banquet, of being at a`, sent as one text. DeepL can still merge segments inside it, and `SEGMENTS_MERGED` reports this.
   - Shared headings stay consistent, because every heading shared by several rubrics exists as a rubric. In Sleep, the 447 missing in-between paths serve 404 rows.
   - Translation-only nodes for those paths would need plan entries that are not source rows, together with a migration and accounting changes. They are deferred until the Sleep measurement shows they are needed.
+- **Memory:** segment rows that have a parent never reuse or hint whole-path memory, because that evidence translates the whole path, not the segment. They route to the provider, or to `UNMATCHED` in a memory-only plan. This was found by Codex review.
 - **DeepL:** as tree-label items, segment items share a request with their siblings and carry the parent path as `context`. `flatPathContext` does not apply to them.
 - **Review and export:** each segment-strategy row (its plan item records `flatParentRowKey`) gains `targetPath`. It is the assembled Russian path, built from the same run's successful candidates of its ancestors and itself and joined with `, `.
   - When an ancestor has no successful candidate, `targetPath` is null and the row carries the advisory flag `PATH_INCOMPLETE`.
